@@ -358,9 +358,11 @@ class DiffusionDriverStepper:
         if reanchor:
             self._t_anchor, self._n_anchor, self._dt_anchor = t_before, n_before, dt
         its = self._march.step_iterations()
+        feedback = self._march.feedback_iterations()
         return StepInfo(time=self.time, dt=dt, power=self.power,
                         sweeps=int(its[-1]) if its else 0,
-                        seconds=_time.perf_counter() - t0)
+                        seconds=_time.perf_counter() - t0,
+                        feedback_iterations=int(feedback[-1]) if feedback else None)
 
     def restart(self) -> None:
         self._march.restart_next()

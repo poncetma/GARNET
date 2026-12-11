@@ -173,6 +173,52 @@ def test_bdf_restart_must_be_aligned_with_the_step_schedule():
                      bdf_restart_times=[0.045])
 
 
+def test_adaptive_bdf_reports_the_feedback_iterations_of_rejected_steps():
+    """Work accounting: every call of the feedback hook belongs to an accepted
+    step (feedback_iterations) or to a rejected one
+    (rejected_feedback_iterations), as in the loop before the march moved to
+    garnet.time_march (garnet.reference.diffusion_loop). The hook accepts on
+    its second call, so every trial costs two. Before (2026-12-11): the
+    controller restored the stepper without reading the trial's count, the
+    list stayed empty and 10 of 36 calls were unaccounted for."""
+    from garnet.reference.diffusion_loop import TransientSolver as FrozenSolver
+    cache = {}
+
+    def ramp_problem(t):
+        fraction = min(float(t) / 0.01, 1.0)
+        key = round(fraction, 12)
+        if key not in cache:
+            cache[key] = [Material(
+                diffusion=[D], sigma_a=[SIGMA_A - 0.0005 * fraction],
+                nu_sigma_f=[NU_SIGMA_F])]
+        return cache[key], None
+
+    def run(cls):
+        calls = []
+
+        def feedback_iteration(_t, _flux, _power, iteration):
+            calls.append(iteration)
+            return iteration >= 2
+
+        result = cls(GRID, ramp_problem, KIN, device="cpu",
+                     xs_update_at=lambda _t: (lambda _fields: None),
+                     feedback_iteration=feedback_iteration).solve(
+            t_end=0.02, dt=0.01, time_scheme="bdf3", bdf_restart_times=[0.01],
+            step_solver="monolithic",
+            adaptive_bdf={"rtol": 1e-2, "min_dt": 1e-6, "max_dt": 0.01},
+            tol_step=1e-9, multigroup_kwargs={"rtol": 1e-11})
+        return result, len(calls)
+
+    result, calls = run(TransientSolver)
+    assert result.rejected_steps > 0
+    assert list(result.rejected_feedback_iterations) == [2] * result.rejected_steps
+    assert calls == sum(result.feedback_iterations) + sum(result.rejected_feedback_iterations)
+    frozen, frozen_calls = run(FrozenSolver)
+    assert calls == frozen_calls
+    assert list(result.rejected_feedback_iterations) == list(frozen.rejected_feedback_iterations)
+    assert list(result.feedback_iterations) == list(frozen.feedback_iterations)
+
+
 def test_adaptive_bdf_rejects_aligns_event_and_restarts_order():
     """Accepted history advances once; a ramp corner is hit exactly."""
     cache = {}

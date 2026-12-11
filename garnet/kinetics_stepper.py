@@ -44,6 +44,9 @@ class StepInfo:
     power: float             # total fission source, P(0) = 1
     sweeps: int              # within-step fixed-point iterations
     seconds: float
+    # coupled feedback iterations of the step (the diffusion march with
+    # feedback_iteration); None where the stepper has no such loop
+    feedback_iterations: int | None = None
 
 
 class KineticsStepper(StateCheckpointMixin):

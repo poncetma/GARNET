@@ -30,8 +30,8 @@ Axial closures: finite-difference diffusion or SP3, and the nodal (NEM)
 closures (``axial_discretization="nodal"``), whose leakage is the FD operator
 plus the drift fitted to the nodal currents. In the transient the drift is
 refitted once per step, at its start, from the latest flux (the previous
-step's; after an adaptive rejection, the rejected attempt's: an O(dt)
-change of a closure coefficient), with the
+step's, also after an adaptive rejection or a checkpoint restore: the
+closure's state is part of the checkpoint), with the
 steady nodal source (fission at k0, in-scatter, nodal source moments) and the
 effective transverse leakage
 
@@ -43,7 +43,9 @@ terms), which the planar balance of the step folds into one node-average
 source; the nodal solve gives it the quadratic intra-node shape of a
 transverse leakage. At equilibrium it is the steady radial leakage, so an
 unperturbed core stays at P = 1. The drift and the nodal source moments
-carry over from the steady solve and from step to step.
+carry over from the steady solve and from step to step; with the flux of
+the last group solves they are the closure's carried state, which
+:class:`SN2D1DTransientStepper` checkpoints with the march.
 
 Grids: an extruded :class:`~garnet.tri.TriGrid` (step or SCB, LU or level
 engine) or a Cartesian :class:`~garnet.grid.Grid` (diamond difference, the
@@ -414,6 +416,18 @@ class _Engine2D1D:
                                             cond[g] if s2d.axial_drift_positive else None)
         self._save_nodal()
 
+    def _restore_nodal(self, state):
+        """Put a checkpoint's closure state (:meth:`_save_nodal`) back into
+        this engine. The next step refits the drift from it, as the step
+        after the checkpoint did."""
+        nod = self.s2d.axial_nodal
+        if nod is None or state is None:
+            return
+        self.s2d._drift_cur = list(state["drift"])
+        nod.moments[...] = nod.xp.asarray(state["moments"])
+        self._phi_now = None if state.get("phi") is None else list(state["phi"])
+        self._step_marker = None
+
     def _save_nodal(self):
         nod = self.s2d.axial_nodal
         if nod is None:
@@ -432,7 +446,30 @@ class SN2D1DTransientStepper(SNTransientStepper):
     coupling map (``CellFieldMap``) indexes the grid's cells, so the stacked
     layout would be refused (triangular: another size) or, worse, read in
     another cell order (Cartesian). The checkpoint stays in the engine
-    layout (it is restored into the same stepper type)."""
+    layout (it is restored into the same stepper type).
+
+    The checkpoint also holds the nodal axial closure's carried state
+    (``_nodal``: the drift, the nodal source moments and the flux of the last
+    group solves; None with a finite-difference closure). It lives on the
+    solver and its engine, not in the stepper's own march arrays, and every
+    step's drift refit starts from it: without it a restore after discarded
+    steps, or onto a fresh stepper, refitted from the other march's closure
+    (power off by 2e-4 to 7e-3 on the first steps after the restore)."""
+
+    _MARCH_KEYS = SNTransientStepper._MARCH_KEYS + ("_nodal",)
+
+    @property
+    def _nodal(self):
+        return self.solver._nodal_state
+
+    @_nodal.setter
+    def _nodal(self, state):
+        # restore_state: back on the solver (an engine built later loads it
+        # in its constructor) and into the live engine
+        self.solver._nodal_state = state
+        engine = getattr(self, "_eng", None)
+        if engine is not None:
+            engine._restore_nodal(state)
 
     @property
     def flux(self):
@@ -473,6 +510,10 @@ class TransientSN2D1DSolver:
 
     def __init__(self, grid, problem_at, kinetics: Kinetics, *, on_step=None, **solver_kwargs):
         from .grid import Grid
+        from .transient import _require_global_kinetics
+        # the march is SNTransientStepper's: one beta per family, one shared
+        # chi_delayed (as TransientSNSolver)
+        _require_global_kinetics(kinetics, "TransientSN2D1DSolver")
         if solver_kwargs.get("scattering_order", 0):
             raise NotImplementedError("the 2D/1D transient takes isotropic scattering only")
         self.grid = grid

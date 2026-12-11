@@ -331,6 +331,7 @@ class _DiffusionMarch:
     error_state: object = None       # flux + precursors (adaptive error fields)
     startup_rates: object = None     # startup_rates(h): explicit-Euler start rates
     step_iterations: object = None   # the accepted steps' iteration counts
+    feedback_iterations: object = None  # ... and their feedback iteration counts
     startup_prediction: object = None  # startup_prediction(h): flux + precursors
 
 
@@ -2414,7 +2415,12 @@ class TransientSolver:
                 frequency_refinements=frequency_refinements,
                 frequency_log_defects=frequency_log_defects,
                 ftm_fallback_reasons=ftm_fallback_reasons,
-                precursor_productions=precursor_productions))
+                precursor_productions=precursor_productions,
+                # the steps marked to restart the multistep history
+                # (restart_next, bdf_restart_times): step indices repeat
+                # after a restore, so a mark set by a discarded branch
+                # would fire on another step of the re-march
+                restart_steps=restart_steps))
 
         def restore(snapshot):
             """Return to a captured march state (the snapshot is not consumed).
@@ -2453,6 +2459,8 @@ class TransientSolver:
             startup_cache.clear()
             startup_cache.update(snap.get('startup_cache', {}))
             restarted_events = snap['restarted_events']
+            restart_steps.clear()               # in place: the closures hold the set
+            restart_steps.update(snap['restart_steps'])
             ftm_history = snap['ftm_history']
             ftm_attempt = snap['ftm_attempt']
             next_adaptive_dt = snap['next_adaptive_dt']
@@ -2611,6 +2619,7 @@ class TransientSolver:
                                 startup_rates=march_startup_rates,
                                 startup_prediction=march_startup_prediction,
                                 step_iterations=lambda: step_its,
+                                feedback_iterations=lambda: feedback_its,
                                 step_count=lambda: n, time=lambda: times[-1],
                                 power=lambda: power[-1], flux=lambda: phi,
                                 fission_source=lambda: fission_source, scheme=lambda: scheme)

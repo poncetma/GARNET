@@ -621,3 +621,55 @@ def test_2d1d_stepper_is_the_transient_in_the_grid_layout(make):
     assert values.size == model.field_map().n and values.max() > 0
     stacked = np.asarray(asnumpy(stepper._S)).reshape(-1)
     assert stacked.size != density.size or not np.array_equal(stacked, density.reshape(-1))
+
+
+@pytest.mark.parametrize("axial", ["diffusion", "sdp1"])
+@pytest.mark.parametrize("make", [_extruded, _cartesian3d], ids=["tri", "cartesian"])
+def test_2d1d_nodal_checkpoint_continues_the_saved_march(make, axial):
+    """The nodal axial closure carries a drift, nodal source moments and a
+    flux copy from step to step, on the 2D/1D engine; the stepper's
+    checkpoint holds them, so a rollback over discarded steps and a restore
+    of the bytes onto a fresh stepper both continue the saved march bit for
+    bit, as the finite-difference closure does. Without them
+    (SN2D1DTransientStepper._MARCH_KEYS as SNTransientStepper's, 2026-12-11)
+    the next step refitted the drift from the discarded steps' closure, or
+    the fresh stepper's t = 0 one: the rollback missed the power by 5.3e-3
+    (tri) and 5.3e-3 (Cartesian) with axial diffusion, 8.8e-3 and 8.0e-3
+    with SDP1. With them: 0 on Cartesian planes, 6e-11 and 1e-10 on
+    triangular ones, where two uninterrupted marches of two builds already
+    differ by 4e-12 on the same machine."""
+    model = make().set_kinetics(KIN)
+    nodal = SN2D1D(n_polar=2, n_azi=4, axial=axial, axial_discretization="nodal")
+
+    def stepper():
+        return model.stepper(5 * DT, DT, materials_at=_hot, device=DEVICE, method="sn-2d1d",
+                             transport=nodal, tol_step=1e-8)
+
+    def end(march):
+        result = march.result()
+        return np.asarray(result.power), np.asarray(asnumpy(result.flux))
+
+    whole = stepper()
+    for _ in range(5):
+        whole.advance(DT)
+    power, flux = end(whole)
+    assert power[-1] > 1.01 and abs(power[-1] / power[2] - 1) > 1e-3     # still moving after step 2
+
+    first = stepper()
+    for _ in range(2):
+        first.advance(DT)
+    snapshot, data = first.save_state(), first.state_to_bytes()
+    for _ in range(2):                                   # discarded
+        first.advance(DT)
+    first.restore_state(snapshot)
+    fresh = stepper()
+    fresh.restore_state(fresh.state_from_bytes(data))
+    # Cartesian planes: bit for bit. Two builds of the triangular planes
+    # differ at round-off on some CPUs, so 1e-9 there.
+    rtol = 0.0 if make is _cartesian3d else 1e-9
+    for name, march in (("rollback", first), ("fresh stepper", fresh)):
+        for _ in range(3):
+            march.advance(DT)
+        p, f = end(march)
+        np.testing.assert_allclose(p, power, rtol=rtol, atol=0, err_msg=name)
+        np.testing.assert_allclose(f, flux, rtol=rtol, atol=rtol * np.max(flux), err_msg=name)

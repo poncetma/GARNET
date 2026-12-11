@@ -30,6 +30,8 @@ factorisation. Power iteration drives the outer fission source.
 
 from __future__ import annotations
 
+import math
+import numbers
 import time
 from collections import defaultdict
 from dataclasses import dataclass
@@ -820,8 +822,10 @@ class MeshGrid:
                 bc = "zero-flux"
             specs = [bc] * len(self.mesh.bfaces)
         else:
-            # inf = zero flux, per face as for a scalar
-            specs = ["zero-flux" if (not isinstance(s, str) and np.isinf(s) and s > 0) else s
+            # inf = zero flux, per face as for a scalar. Only a real number is
+            # tested; any other entry goes to _face_valid, which names it.
+            specs = ["zero-flux" if (isinstance(s, numbers.Real) and not isinstance(s, bool)
+                                     and math.isinf(s) and s > 0) else s
                      for s in bc]
             if len(specs) != len(self.mesh.bfaces):
                 raise ValueError("mesh boundary_conditions must have one entry per boundary face")

@@ -26,6 +26,8 @@ With one moment (T = 1, unit weights) every expression is the diffusion one.
 
 from __future__ import annotations
 
+from collections import OrderedDict
+
 import numpy as np
 
 from .backend import asnumpy
@@ -492,28 +494,42 @@ class SNShapeFamily:
 
     name = "sn"
 
+    #: Engines kept per cache (forward, adjoint): the most recently used.
+    #: The driver works with the anchor's, the current shape's and the
+    #: current step's operators; a spec that returns after its engine was
+    #: dropped gets a new one (a construction, no solve is lost). Unbounded,
+    #: a ramp whose materials are new objects at every time kept one or two
+    #: forward engines per fine step and an adjoint one per shape update for
+    #: the whole transient (16 MiB each on 2048 triangles, level engine).
+    ENGINE_CACHE = 4
+
     def __init__(self, transient, corrector_options=None):
         self.transient = transient
         self.corrector_options = dict(corrector_options or {})
-        self._engines, self._adjoints = {}, {}
+        self._engines, self._adjoints = OrderedDict(), OrderedDict()
 
     # ---- engines (cached by the identity of the problem spec) -----------------
-    def engine(self, prob):
+    def _cached(self, cache, prob, build):
         key = tuple(id(a) for a in prob)
-        if key not in self._engines:
-            self._engines[key] = (prob, self.transient._engine(prob))
-        return self._engines[key][1]
+        if key in cache:
+            cache.move_to_end(key)
+        else:
+            # prob is kept with its engine: the ids stay unique while cached
+            cache[key] = (prob, build(prob))
+            while len(cache) > self.ENGINE_CACHE:
+                cache.popitem(last=False)
+        return cache[key][1]
+
+    def engine(self, prob):
+        return self._cached(self._engines, prob, self.transient._engine)
 
     def adjoint_engine(self, prob):
-        key = tuple(id(a) for a in prob)
-        if key not in self._adjoints:
+        def build(prob):
             from .tri_sn import TriSNTransportSolver
             if issubclass(self.transient.engine_cls, TriSNTransportSolver):
-                eng = self.transient._engine(prob, adjoint=True)
-            else:
-                eng = _transposed_engine(self.transient._engine(prob))
-            self._adjoints[key] = (prob, eng)
-        return self._adjoints[key][1]
+                return self.transient._engine(prob, adjoint=True)
+            return _transposed_engine(self.transient._engine(prob))
+        return self._cached(self._adjoints, prob, build)
 
     def build(self, ctx, spec, hook):
         if hook is not None:

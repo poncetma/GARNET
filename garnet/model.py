@@ -174,6 +174,19 @@ def _quasistatic_choice(call, time, quasistatic, shape_dt, shape_method):
     return QuasiStatic(shape_dt=shape_dt, method=shape_method)
 
 
+def _with_on_step(solver_kwargs, on_step):
+    """``solver_kwargs`` (a copy) with transient()'s ``on_step``: given once,
+    by either route, and callable."""
+    options = dict(solver_kwargs or {})
+    if on_step is not None:
+        if "on_step" in options:
+            raise ValueError("on_step was supplied both directly and in solver_kwargs")
+        options["on_step"] = on_step
+    if options.get("on_step") is not None and not callable(options["on_step"]):
+        raise TypeError("on_step must be callable")
+    return options
+
+
 _IQS_TIME_KEYWORDS = ("time_scheme", "bdf_startup")
 
 
@@ -882,9 +895,7 @@ class _CoupledModel:
                 dt, solve_kwargs = transient_schedule(t_end, dt, event_times, solve_kwargs)
                 if not own_step_solver:        # a diffusion default, not a transport one
                     solve_kwargs.pop("step_solver", None)
-            options = dict(solver_kwargs or {})
-            if on_step is not None:
-                options["on_step"] = on_step
+            options = _with_on_step(solver_kwargs, on_step)
             solver = _transport.transient_solver(self, method, problem_at, kinetics_data,
                                                  device, transport, options)
             # the transport solvers take their time controls typed (their loose
@@ -929,13 +940,7 @@ class _CoupledModel:
         constructor_options.pop("grid")
         if isinstance(self.grid, TriGrid):
             constructor_options["group_operator"] = TriGroupOperator
-        options = dict(solver_kwargs or {})
-        if on_step is not None:
-            if "on_step" in options:
-                raise ValueError("on_step was supplied both directly and in solver_kwargs")
-            options["on_step"] = on_step
-        if options.get("on_step") is not None and not callable(options["on_step"]):
-            raise TypeError("on_step must be callable")
+        options = _with_on_step(solver_kwargs, on_step)
         solver = TransientSolver(self.grid, problem_at, kinetics_data,
                                  **solver_options(constructor_options, options))
         return solver, options
@@ -2091,9 +2096,7 @@ class MeshModel:
                 return cache[key], self._cellmat, self._mix_material, self._mix_weight
         elif not callable(at):
             raise TypeError("at must be callable")
-        options = dict(solver_kwargs or {})
-        if on_step is not None:
-            options["on_step"] = on_step
+        options = _with_on_step(solver_kwargs, on_step)
         solver = _Transient(self._mesh_grid(), at, self._kinetics,
                             **solver_options(dict(device=device, group_operator=MeshGroupOperator,
                                                   eig_solver=MeshDiffusionEigenSolver,

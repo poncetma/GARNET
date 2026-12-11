@@ -374,3 +374,65 @@ def test_model_sn_quasistatic_is_the_sn_transient_at_shape_dt_dt():
                           iqs_kwargs={"tol_step": 1e-10}, **kw)
     assert full.power[-1] > 1.5
     np.testing.assert_allclose(iqs.power, full.power, rtol=5e-9)
+
+
+def test_sn_shape_family_keeps_a_bounded_number_of_engines(monkeypatch):
+    """A ramp whose materials are new objects at every time gives every fine
+    step its own problem spec, and SNShapeFamily caches engines by the spec's
+    identity. The caches keep the ENGINE_CACHE most recently used engines;
+    the transient is the one with every engine kept (same power, bit for
+    bit) and builds no engine twice. Before (2026-12-11, plain dicts): 8
+    fine steps with a shape every 2 left 10 forward and 5 adjoint engines
+    alive until the transient returned, one or two more per fine step."""
+    import test_transient_tri_sn_levels as TS
+    from garnet import SN, Grid as CartGrid, Model, _qs_shapes
+    grid = CartGrid(shape=(8, 8, 1), size=(12.0, 12.0, 1.0))
+    mmap = np.zeros(grid.shape, int)
+    mmap[:2] = 1
+    mmap[:, :2] = 1
+
+    def ramp(t):                                  # new Material objects at every call
+        if t <= 0:
+            return {}
+        return {"fuel": TS._mat("fuel~", [0.5, 1.2], TS.FUEL_S0, TS.FUEL_S1,
+                                [0.008, 0.20 + 0.0008 * min(float(t), 1.0)])}
+
+    def run(limit):
+        families, held = [], []
+        init, cached = _qs_shapes.SNShapeFamily.__init__, _qs_shapes.SNShapeFamily._cached
+
+        def catch(self, *args, **kwargs):
+            init(self, *args, **kwargs)
+            families.append(self)
+
+        def count(self, cache, prob, build):
+            def counted(prob):
+                builds.append(cache is self._adjoints)
+                return build(prob)
+            engine = cached(self, cache, prob, counted)
+            held.append((len(self._engines), len(self._adjoints)))
+            return engine
+
+        builds = []
+        monkeypatch.setattr(_qs_shapes.SNShapeFamily, "__init__", catch)
+        monkeypatch.setattr(_qs_shapes.SNShapeFamily, "_cached", count)
+        monkeypatch.setattr(_qs_shapes.SNShapeFamily, "ENGINE_CACHE", limit)
+        model = Model.from_grid(grid, TS.BASE, mmap, bc="vacuum", kinetics=TS.KIN)
+        result = model.transient(
+            0.08, 0.01, materials_at=ramp, device=DEVICE, method="sn",
+            transport=SN(n_polar=2, n_azi=8), steady_kwargs=TS.STEADY,
+            time=TimeControl(quasistatic=QuasiStatic(shape_dt=0.02)),
+            iqs_kwargs={"tol_step": 1e-8})
+        monkeypatch.undo()
+        assert len(families) == 1
+        return (np.asarray(result.power), max(h[0] for h in held), max(h[1] for h in held),
+                len(builds))
+
+    limit = _qs_shapes.SNShapeFamily.ENGINE_CACHE
+    power, forward, adjoint, builds = run(limit)
+    power_all, forward_all, adjoint_all, builds_all = run(10**9)
+    assert forward_all > limit and adjoint_all > limit      # the case overflows the bound
+    assert forward <= limit and adjoint <= limit
+    assert builds == builds_all                              # nothing dropped was needed again
+    assert power[-1] > 1.01
+    assert np.array_equal(power, power_all)

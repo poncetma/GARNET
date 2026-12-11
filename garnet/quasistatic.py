@@ -777,6 +777,14 @@ def _coupled_quasistatic(
     if shapes is not None:
         if has_thermal:
             raise NotImplementedError("transport quasi-static shapes are neutron-only so far")
+        startup = (iqs_kwargs or {}).get("bdf_startup")
+        if startup not in (None, "uniform", "graded"):
+            raise ValueError("startup must be 'uniform' or 'graded'")
+        if startup == "graded":
+            # shapes.corrector marches uniform substeps (garnet._qs_shapes)
+            raise NotImplementedError("a graded start-up of the IQS corrector is available "
+                                      "with diffusion shapes only; the transport shape "
+                                      "correctors march uniformly")
         if initial_coupled is not None:
             raise NotImplementedError("transport quasi-static shapes solve their own "
                                       "initial state")

@@ -77,3 +77,33 @@ The work plan and its rationale are in
     out-scatter sums.
 - A transient refuses a mesh eigen solver with discontinuity factors, which
   the time steps would not carry.
+- Inputs a transient cannot honour are refused where they are given:
+  - the 2D/1D transient refuses per-material kinetics and a per-family
+    `chi_delayed`, as `TransientSNSolver` does (it failed with a NumPy
+    conversion error);
+  - `transient(on_step=...)` given both directly and in `solver_kwargs` raises
+    on every path (the transport and mesh paths dropped the second one), and
+    a non-callable `on_step` raises before anything is solved;
+  - quasi-static SP_N/SDP_N/S_N shapes refuse `TimeControl(startup="graded")`
+    (it ran with the uniform start-up) and an unknown start-up name.
+- A per-face mesh boundary entry that is not a boundary law is named in a
+  `ValueError` again (`None` raised a NumPy `TypeError`), and a
+  `fractions.Fraction` coefficient is accepted again.
+- A 2D/1D stepper with a nodal axial closure continues the saved march
+  after a restore: its checkpoint now holds the closure's drift, source
+  moments and flux copy. A rollback over discarded steps, or a restore onto
+  a fresh stepper, used to refit the drift from the other march's closure
+  (power off by up to 9e-3 on the following steps).
+- An adaptive-BDF diffusion stepper no longer restarts its history on the
+  wrong step after a rollback: the steps marked for a restart (window
+  starts, events) are part of the checkpoint. A mark left by a discarded
+  iteration made BDF2 and higher raise "insufficient accepted step-width
+  history" when a host sub-cycled an iterated coupling window.
+- Both change the checkpoint content: the format is 2; regenerate stored
+  checkpoints.
+- An adaptive-BDF diffusion result reports the feedback iterations of
+  rejected steps again (`rejected_feedback_iterations` had stayed empty
+  since the adaptive march moved to `garnet.time_march`).
+- A quasi-static S_N transient with time-dependent materials no longer keeps
+  an engine for every fine step until it returns: the shape family holds the
+  four most recently used forward and adjoint engines.
