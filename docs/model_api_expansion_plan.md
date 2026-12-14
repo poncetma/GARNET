@@ -655,7 +655,8 @@ can copy a pattern and see that it gives the published or verified number.
      for bit.
    - `twigl_ramp.py` (twigl-langenbuch): within 2.2e-6 of the record.
    - `anl7416_8a1.py` (anl7416-8a1): within 4.3e-5 of the record.
-   Still open: SDP3 pin-resolved (414 s, too heavy for a test) and Takeda
+   SDP3 pin-resolved (414 s on one core) runs as a GPU-only test since
+   2026-12-14 (67 s on a GH200, skipped without a GPU). Still open: Takeda
    through `sn-2d1d` (`Takeda1Problem` has no `to_model()`).
 
 #### Future: one set of time-integration schemes for every method (added 2026-12-07)

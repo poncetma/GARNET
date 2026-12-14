@@ -93,7 +93,8 @@ def _carreno_run(name):
 
 def test_c5g7_homogenized_example_reproduces_its_record(monkeypatch):
     # The record's 1-cell-per-pin rows (volume-homogenized pin cells, Marshak
-    # vacuum); SDP3 at 4 cells per pin takes ~7 min on one core (record: 414 s).
+    # vacuum); SDP3 at 4 cells per pin takes ~7 min on one core (record: 414 s):
+    # it runs on the GPU only, below.
     rows = {m: _carreno_run(f"c5g7-hom-{m.upper()}-marshak-s1") for m in ("sp3", "sdp3")}
     ex = _example("c5g7_sp3_sdp3")
     out = ex.run(1, pin_resolved=False)
@@ -128,6 +129,33 @@ def test_c5g7_pin_resolved_sp3_example_reproduces_its_record():
     # the record's mesh limit (k falls as the pins are refined).
     limit_gap = (ladder["kinf"] - out["k_mcnp"]) * 1e5
     assert limit_gap - 10.0 < out["gap_pcm"]["sp3"] < 0.0
+    assert -450.0 < limit_gap < -350.0
+
+
+def _gpu_or_skip():
+    try:
+        import cupy as cp
+        if cp.cuda.runtime.getDeviceCount() < 1:
+            pytest.skip("no GPU device")
+    except Exception as exc:                                # no CuPy or no runtime
+        pytest.skip(f"GPU unavailable: {exc}")
+
+
+def test_c5g7_pin_resolved_sdp3_example_reproduces_its_record_on_the_gpu():
+    # GPU only: 414 s on one core, 67 s on a GH200 (record runs-gh200, same
+    # k to 7e-16 and the same 106 outers and 22,254 inners as the CPU run).
+    _gpu_or_skip()
+    row = _record("validation/carreno2024-sdpn/data/runs-gh200/"
+                  "c5g7-pin-SDP3-marshak-s4.json")["runs"][0]
+    cpu = _carreno_run("c5g7-pin-SDP3-marshak-s4")
+    ladder = _record("validation/carreno2024-sdpn/data/summary.json")["c5g7"]["ladder"]["SDP3"]
+    out = _example("c5g7_sp3_sdp3").run(4, methods=("sdp3",), device="gpu")
+    assert out["k"]["sdp3"] == pytest.approx(row["k"], abs=1e-9)
+    assert out["k"]["sdp3"] == pytest.approx(cpu["k"], abs=1e-9)
+    # MCNP: SDP3 sits 194 pcm below it at 4 cells per pin and 411 pcm below
+    # in the record's mesh limit (k falls as the pins are refined).
+    limit_gap = (ladder["kinf"] - out["k_mcnp"]) * 1e5
+    assert limit_gap - 10.0 < out["gap_pcm"]["sdp3"] < 0.0
     assert -450.0 < limit_gap < -350.0
 
 
