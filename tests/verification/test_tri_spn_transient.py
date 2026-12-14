@@ -86,7 +86,9 @@ def test_sp1_is_the_triangular_diffusion_transient(core):
                          steady_kwargs=TIGHT)
     diffusion = core.transient(**STEP, materials_at=_hot, device="cpu", steady_kwargs=TIGHT)
     assert sp1.k0 == pytest.approx(diffusion.k0, rel=1e-12)
-    np.testing.assert_allclose(sp1.power, diffusion.power, rtol=1e-11)   # 4.7e-14
+    # Two code paths each converged to tol_step 1e-10: 4.7e-14 apart on x86,
+    # 2.4e-11 on Grace (job 910315)
+    np.testing.assert_allclose(sp1.power, diffusion.power, rtol=1e-9)
 
 
 def test_the_u_form_is_another_vacuum_term_on_triangles(core):

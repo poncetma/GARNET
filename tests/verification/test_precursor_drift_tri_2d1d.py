@@ -402,8 +402,14 @@ def test_2d1d_axial_flow_null_transient_and_rest(kind, axial):
             t_end=0.3, dt=0.025, tol_step=tol, time=TimeControl(scheme="bdf2"),
             steady_kwargs=STEADY)
     plain, still, moving = run(None), run(0.0), run(40.0)
-    assert still.k0 == plain.k0
-    np.testing.assert_array_equal(still.power, plain.power)
+    if kind == "cartesian":
+        assert still.k0 == plain.k0
+        np.testing.assert_array_equal(still.power, plain.power)
+    else:
+        # two builds of the triangular 2D/1D path are not bit-equal on some
+        # CPUs, flow or no flow (issue #6: 3e-16 in k on Grace, job 909117)
+        assert still.k0 == pytest.approx(plain.k0, rel=1e-9)
+        np.testing.assert_allclose(still.power, plain.power, rtol=1e-9)
     assert 1e5 * (plain.k0 - moving.k0) / plain.k0 == pytest.approx(effect, abs=0.5)
     floor = np.abs(np.asarray(plain.power) - 1.0).max()
     assert np.abs(np.asarray(moving.power) - 1.0).max() < max(3 * floor, 30 * tol)
