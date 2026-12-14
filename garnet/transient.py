@@ -264,6 +264,13 @@ def _volume_weights(grid, xp, dtype):
     return None if met is None else xp.asarray(met[0], dtype=dtype)
 
 
+def _tri_moment_operator(grid):
+    """The per-moment stencil of the SP_N/SDP_N transients: TriGroupOperator
+    on a triangular lattice, None (the structured GroupOperator) otherwise."""
+    from .tri import TriGrid, TriGroupOperator
+    return TriGroupOperator if isinstance(grid, TriGrid) else None
+
+
 def _masked_fields(xp, grid, materials, material_map, dtype, active, **kwargs):
     """Fields for a rebuilt step, with excised cells' sources removed.
 
@@ -2912,6 +2919,7 @@ class TransientSDP1Solver:
         self.active = active
         self.mask_bc = mask_bc
         self.precond_degree = int(precond_degree)
+        self._op_cls = _tri_moment_operator(grid)
         self._linsolve = get_linear_solver("cg")
         self.xp = get_backend(device)
         self.device = device_name(self.xp)
@@ -2925,7 +2933,8 @@ class TransientSDP1Solver:
         ops = [SP3GroupOperator(xp, self.grid, fields.diffusion[g],
                                 fields.sigma_t[g], fields.removal[g], bc=self.bc,
                                 active=self.active, mask_bc=self.mask_bc,
-                                variant="sdp1", theta=inv_vdt[g])
+                                variant=self._variant, theta=inv_vdt[g],
+                                op_cls=self._op_cls)
                for g in range(G)]
         preconds = [neumann_preconditioner(op.apply, op.inv_diag,
                                            self.precond_degree) for op in ops]
@@ -2938,9 +2947,18 @@ class TransientSDP1Solver:
     # [[1, -2], [-2, 9]] on (Phi1, phi2).
     order = 1
     _moment_weights = ([1.0, -2.0], [1.0, -2.0], [[1.0, -2.0], [-2.0, 9.0]])
+    #: the block's second-moment closure (SP3GroupOperator ``variant``): the
+    #: time and source weights above are the same for "sp3" and "sdp1"
+    _variant = "sdp1"
 
     def _initial_eigen_solver(self, mats, mmap):
-        return SDP1EigenSolver(self.grid, mats, mmap, bc=self.bc,
+        from .solver import SP3EigenSolver
+        from .tri import TriSDP1EigenSolver, TriSP3EigenSolver
+        tri = self._op_cls is not None                # the triangular lattice
+        cls = {("sdp1", False): SDP1EigenSolver, ("sdp1", True): TriSDP1EigenSolver,
+               ("sp3", False): SP3EigenSolver, ("sp3", True): TriSP3EigenSolver}[
+            (self._variant, tri)]
+        return cls(self.grid, mats, mmap, bc=self.bc,
                                device="cpu" if self.xp is np else "gpu",
                                dtype=self.dtype, active=self.active, mask_bc=self.mask_bc)
 
@@ -2977,6 +2995,22 @@ class TransientSDP1Solver:
                                   restart_times=bdf_restart_times)
         return march(stepper, t_end, dt, restart_times=bdf_restart_times,
                      startup=bdf_startup)
+
+
+class TransientSP3Solver(TransientSDP1Solver):
+    """Time-dependent multigroup SP3 on the two-moment block (Phi1 = phi0 +
+    2 phi2, phi2) of :class:`~garnet.SP3EigenSolver` -- its transient
+    counterpart, as :class:`TransientSDP1Solver` is SDP1's: the same block
+    with the Brantley-Larsen second-moment diffusion coefficient, the same
+    time and source weights, the same march. ``TransientSPNSolver(order=1)``
+    is SP3 in the U-form instead: the same equations, but on a triangular
+    lattice (no coupled Marshak face term) its per-moment vacuum term is
+    another approximation than the block's (2.5 pcm on a small hex core), so
+    a ``TriReactor``'s "sp3" transient is this one, starting from its steady
+    ``TriSP3EigenSolver`` state. On Cartesian grids both carry the coupled
+    Marshak vacuum and agree."""
+
+    _variant = "sp3"
 
 
 class TransientSDPNSolver:
@@ -3030,6 +3064,9 @@ class TransientSDPNSolver:
         self.active = active
         self.mask_bc = mask_bc
         self.precond_degree = int(precond_degree)
+        # the per-moment stencil: TriGroupOperator on a triangular lattice (as
+        # the steady TriSDPN/TriSPN solvers), the structured one otherwise
+        self._op_cls = _tri_moment_operator(grid)
         # Symmetrize like the steady solver (the exact time matrix
         # theta * sum_m c^(m) transforms along with A, so the transient block
         # is symmetric exactly when the steady one is) and run CG; otherwise
@@ -3046,7 +3083,7 @@ class TransientSDPNSolver:
         from .spn import _SDPN_C, _congruence_available, _diag_similarity
         if marshak_vacuum is None:
             marshak_vacuum = symmetrize is not True and _marshak_applies(
-                grid, bc, active, mask_bc)
+                grid, bc, active, mask_bc, self._op_cls)
         self.marshak_vacuum = bool(marshak_vacuum)
         tabs = (self._coeffs if self._coeffs is not None else _SDPN_C)[self.order]
         r = _diag_similarity(tabs)
@@ -3086,7 +3123,7 @@ class TransientSDPNSolver:
                                          active=self.active,
                                          mask_bc=self.mask_bc,
                                          coeffs=self._coeffs,
-                                         theta=inv_vdt[g])
+                                         theta=inv_vdt[g], op_cls=self._op_cls)
                    for g in range(G)]
         else:
             ops = [SDPNGroupOperator(xp, self.grid, fields.diffusion[g],
@@ -3094,7 +3131,7 @@ class TransientSDPNSolver:
                                      order=self.order, bc=self.bc,
                                      active=self.active, mask_bc=self.mask_bc,
                                      coeffs=self._coeffs, theta=inv_vdt[g],
-                                     symmetrize=self._symmetrize,
+                                     symmetrize=self._symmetrize, op_cls=self._op_cls,
                                      boundary_g=(self._g_coeffs[self.order]
                                                  if self.marshak_vacuum else None))
                for g in range(G)]

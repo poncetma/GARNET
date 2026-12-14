@@ -937,7 +937,7 @@ default stays diffusion:
 | `method` | Models | Time stepping | Not available (raises) |
 |---|---|---|---|
 | `"diffusion"` | all, `MeshModel` included | every scheme, adaptive, events | |
-| `"sp1"`, `"sp3"`, `"sp5"`, `"sp7"`, `"sdp1"`, `"sdp2"`, `"sdp3"` | `Model`, `CylindricalModel` | backward Euler, BDF1-6 (graded start), theta/CN; step-width lists; events; adaptive BDF | adaptive FTM, the FTM schemes; volume mix, per-material kinetics |
+| `"sp1"`, `"sp3"`, `"sp5"`, `"sp7"`, `"sdp1"`, `"sdp2"`, `"sdp3"` | `Model`, `CylindricalModel`, `TriReactor` (2-D and prisms, periodic lattices included) | backward Euler, BDF1-6 (graded start), theta/CN; step-width lists; events; adaptive BDF | adaptive FTM, the FTM schemes; volume mix, per-material kinetics |
 | `"sn"` (`transport=SN(...)`) | `TriReactor`, 2-D `Model` | as for SP_N | adaptive FTM, the FTM schemes; as for the steady S_N |
 | `"sn-2d1d"` (`transport=SN2D1D(...)`) | extruded `TriReactor`, 3-D `Model` | as for SP_N | adaptive FTM, the FTM schemes; anisotropic scattering; as for the steady 2D/1D |
 
@@ -949,7 +949,16 @@ the operators must agree on the given state, the steady SP3 block mapped to
 the transient's moment form and checked against its eigen equation; S_N and
 2D/1D: the same engine, quadrature, cross sections, axial operator). With `TimeControl(quasistatic=QuasiStatic(...))` the flux shape may also
 come from `"sp1"`-`"sp7"`, `"sdp2"`, `"sdp3"` or `"sn"` (neutron-only; with
-`shape_dt == dt` IQS reproduces that method's full transient).
+`shape_dt == dt` IQS reproduces that method's full transient; on a
+`TriReactor` not `"sp3"`).
+
+On a `TriReactor` the SP_N/SDP_N transients use the triangular moment stencil
+of the steady `TriSP*`/`TriSDP*` solvers, and each starts from
+`steady(method)`'s state bit for bit. `"sp3"` there is
+`TransientSP3Solver`, the two-moment block of the steady `TriSP3EigenSolver`:
+without a coupled Marshak face term on triangles, the moment form of
+`TransientSPNSolver(order=1)` carries another per-moment vacuum term (2.5 pcm
+on a small hex core). On Cartesian grids both carry Marshak and agree.
 
 ```python
 result = core.transient(0.5, 0.01, method="sn", transport=SN(n_polar=2, n_azi=8),

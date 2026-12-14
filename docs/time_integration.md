@@ -368,7 +368,8 @@ for the algorithm and measured accuracy.
 
 ## Moving precursors (liquid fuel)
 
-With `precursor_flow` (diffusion, SP_N/SDP_N, Cartesian S_N), the precursors
+With `precursor_flow` (diffusion, SP_N/SDP_N, S_N and 2D/1D, on Cartesian,
+r-z and triangular grids), the precursors
 are advected by a velocity field and returned through an external loop
 ([precursor_drift.md](precursor_drift.md)).
 - **Time schemes:** backward Euler, BDF and the theta-method, with fixed,

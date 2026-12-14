@@ -253,7 +253,9 @@ class SDPNTransientStepper(KineticsStepper):
         else:
             eig_cls = type(f"_SDPN{s.order}Eig", (SDPNEigenSolver,),
                            {"_order": s.order, "_coeffs": s._coeffs,
-                            "_g_coeffs": s._g_coeffs})
+                            "_g_coeffs": s._g_coeffs,
+                            # TriGroupOperator on a triangular lattice
+                            "_moment_op_cls": getattr(s, "_op_cls", None)})
             # The steady state seeds the marching state, so it must live in the
             # same (possibly symmetrized) moment basis as the transient operators.
             eig = eig_cls(s.grid, mats, mmap, bc=s.bc,

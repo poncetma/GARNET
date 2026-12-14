@@ -464,6 +464,9 @@ r = core.steady(method="2d1d", transport=garnet.SN2D1D(axial="sp3"))
      diffusion-only (transient.py `_require_global_kinetics`).
    - **Tri grids.** Confirm SPN-transient support on `TriGrid`
      (transient.py:2620-2640 builds `SDPNGroupOperator` directly), or raise.
+     Raised until 2026-12-14; since then supported (the triangular moment
+     stencil; `TransientSP3Solver` for "sp3", tests in
+     test_tri_spn_transient.py).
 2. **`time=TimeControl(...)`.** A typed container for `time_scheme`,
    `time_weight`, `adaptive_bdf`, `adaptive_ftm`, `ftm_kwargs`,
    `bdf_startup` and `step_solver`. The old keywords still work; supplying
@@ -1211,6 +1214,22 @@ User page: [precursor_drift.md](precursor_drift.md).
   - `Model.stepper(precursor_flow=)` for `sn-2d1d` and on `TriReactor`.
   - Verification: test_precursor_drift_tri_2d1d.py (docs/precursor_drift.md,
     "Verification"), five breaks each caught.
+  - SP_N/SDP_N transients on triangular lattices (maintainer, 2026-12-14),
+    drift included: `TransientSPNSolver`/`TransientSDPNSolver`/
+    `TransientSDP1Solver` take the triangular moment stencil
+    (TriGroupOperator, as the steady TriSP*/TriSDP* solvers), and so does
+    the march's t = 0 eigen solver and the quasi-static shapes'. A
+    TriReactor's `transient()`/`stepper()` of every SP_N/SDP_N method is
+    the hand-built solver bit for bit and starts from `steady(method)`
+    exactly. "sp3" on triangles is the new `TransientSP3Solver` (the
+    two-moment block of the steady TriSP3EigenSolver): the U-form of order
+    1 carries another per-moment vacuum term there (2.1e-5 in k on the
+    test core), while where no vacuum term enters, or both carry Marshak
+    (Cartesian), block and U-form agree as SDP1's do (4e-11 in k, 1.4e-8
+    in power, at any tolerance). IQS on triangles: sdp2/sdp3/sp1/sp5/sp7
+    (the shape_dt == dt identity 2.1e-8 and 1.7e-9), not "sp3" (the
+    block, as sdp1). Tests: test_tri_spn_transient.py; four breaks each
+    caught.
 
 ### Backwards compatibility
 
@@ -1345,7 +1364,8 @@ P3 landed on 2026-12-07 (`tests/verification/test_model_analysis_api.py`):
 P4, first part, landed on 2026-12-07 (`test_model_transient_methods.py`,
 `test_model_mesh_kinetics.py`):
 - `transient(method=...)`: SP_N/SDP_N on Cartesian and r-z models (backward
-  Euler, fixed dt; the SDPN transient has no triangular operator) and S_N on
+  Euler, fixed dt; the SDPN transient has no triangular operator -- added
+  2026-12-14, below) and S_N on
   TriReactor and 2-D Model (`transport=SN(...)`, BE or BDF). Bit-identical
   to the hand-built solvers; k0 equals `steady(method)`; settings a solver
   lacks raise.

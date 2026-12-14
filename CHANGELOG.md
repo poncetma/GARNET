@@ -23,6 +23,13 @@ The work plan and its rationale are in
     ...)` builds a `TriPrecursorFlow` on the lattice's faces).
   - Needs `kinetics.chi_delayed`. Zero velocity is today's solver bit for bit
     ([docs/precursor_drift.md](docs/precursor_drift.md)).
+- **SP_N/SDP_N transients on triangular lattices:** `TransientSPNSolver`,
+  `TransientSDPNSolver` and `TransientSDP1Solver` take a `TriGrid` (2-D,
+  prisms, periodic lattices) with the triangular moment stencil of the steady
+  `TriSP*`/`TriSDP*` solvers; `TriReactor.transient(method="sp3", ...)` /
+  `stepper(...)` for every SP_N/SDP_N method, moving precursors and
+  quasi-static shapes (not "sp3") included. `TransientSP3Solver`: SP3 on the
+  two-moment block of `SP3EigenSolver` (a `TriReactor`'s "sp3" transient).
 - `garnet.time_march`'s start-up predictor subtracts a stepper's
   `precursor_transport_rates()` when it has one (moving fuel); the base
   `KineticsStepper` returns None without a moving field.

@@ -172,9 +172,9 @@ def test_unsupported_transient_requests_raise(make, kw, error, match):
         make().transient(**kw)
 
 
-def test_methods_without_a_triangular_operator_raise(lattice_core):
-    with pytest.raises(NotImplementedError, match="triangular SP_N transient"):
-        lattice_core.transient(0.02, 0.01, method="sp3", device="cpu")
+def test_a_tri_sn_transient_needs_a_vacuum_core_edge(lattice_core):
+    # (the triangular SP_N/SDP_N transients, refused here until 2026-12-14:
+    # test_tri_spn_transient.py)
     edged = lattice_core.with_materials({}).set_boundary("reflective")
     with pytest.raises(ValueError, match="vacuum core edge"):
         edged.transient(0.02, 0.01, method="sn", device="cpu")

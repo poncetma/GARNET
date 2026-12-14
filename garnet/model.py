@@ -1160,10 +1160,13 @@ class _CoupledModel:
         from .quasistatic import quasistatic_coupled_transient
 
         shapes = None
-        if method in ("sdp1", _transport.SN2D1D_METHOD):
+        if method in ("sdp1", _transport.SN2D1D_METHOD) or (
+                method == "sp3" and isinstance(self.grid, TriGrid)):
+            # (the two-moment block transients: sdp1, and sp3 on triangles)
             raise NotImplementedError(
                 "quasi-static shapes are available for diffusion, the SP_N/SDP_N methods "
-                f"(sdp2, sdp3, sp1-sp7) and sn, not {method!r} yet")
+                "(sdp2, sdp3, sp1-sp7; on triangles not sp3) and sn, "
+                f"not {method!r} yet")
         if method == "sn":
             # S_N shapes (garnet._qs_shapes.SNShapeFamily): scalar adjoint
             # weight, an S_N IQS corrector started from the angular flux

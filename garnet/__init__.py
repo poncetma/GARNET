@@ -68,7 +68,7 @@ from .tri import (TriDiffusionEigenSolver, TriGrid, TriSDP1EigenSolver,
                   TriSDP2EigenSolver, TriSDP3EigenSolver, TriSP1EigenSolver,
                   TriSP3EigenSolver, TriSP5EigenSolver, TriSP7EigenSolver)
 try:
-    from .transient import (TransientResult, TransientSDP1Solver,
+    from .transient import (TransientResult, TransientSDP1Solver, TransientSP3Solver,
                             TransientSDP3Solver, TransientSDPNSolver,
                             TransientSNSolver, TransientSPNSolver,
                             TransientSolver)
@@ -127,6 +127,7 @@ __all__ = [
     "HexDiffusionEigenSolver",
     "TransientSolver",
     "TransientSDP1Solver",
+    "TransientSP3Solver",
     "TransientSDPNSolver",
     "TransientSDP3Solver",
     "TransientSPNSolver",

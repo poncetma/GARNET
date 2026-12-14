@@ -329,12 +329,22 @@ def transient_solver(model, method, problem_at, kinetics, device, transport, sol
         if transport is not None:
             raise TypeError(f"transport= applies to method='sn', not {method!r}")
         if isinstance(model.grid, TriGrid):
-            raise NotImplementedError("SP_N/SDP_N transients run on Cartesian and r-z grids; "
-                                      "the triangular SP_N transient is not implemented")
-        if model._mix_material is not None:
+            # the triangular moment stencil (TriGroupOperator), the lattice's
+            # boundaries, active region and mask law, as the steady TriSDPN
+            refuse_periodic(model, method)
+            mix = getattr(model, "mix_material", None)
+            kw = dict(bc=model.bc, active=model.active, mask_bc=model.mask_bc, device=device)
+        else:
+            mix = model._mix_material
+            kw = dict(bc=model._full_bc(), device=device)
+        if mix is not None:
             raise NotImplementedError("SP_N/SDP_N transients have no volume mixing")
         name, order = SPN_TRANSIENTS[method]
-        kw = dict(bc=model._full_bc(), device=device)
+        if method == "sp3" and isinstance(model.grid, TriGrid):
+            # the block form of the steady TriSP3EigenSolver: on triangles the
+            # U-form's per-moment vacuum term is another approximation
+            # (TransientSP3Solver)
+            name, order = "TransientSP3Solver", None
         if order is not None:
             kw["order"] = order
 

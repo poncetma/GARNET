@@ -235,7 +235,8 @@ def sdpn_eigen_solver(transient, materials, material_map):
     from .solver import SDPNEigenSolver
     eig_cls = type(f"_SDPN{transient.order}Eig", (SDPNEigenSolver,),
                    {"_order": transient.order, "_coeffs": transient._coeffs,
-                    "_g_coeffs": transient._g_coeffs})
+                    "_g_coeffs": transient._g_coeffs,
+                    "_moment_op_cls": getattr(transient, "_op_cls", None)})
     return eig_cls(transient.grid, materials, material_map, bc=transient.bc,
                    device="cpu" if transient.xp is np else "gpu", dtype=transient.dtype,
                    active=transient.active, mask_bc=transient.mask_bc,
