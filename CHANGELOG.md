@@ -13,11 +13,14 @@ The work plan and its rationale are in
   through a delay-line loop, in the diffusion steady state and transient
   (`TransientSolver(precursor_flow=)`, `Model.stepper(precursor_flow=)`).
   `coupled_flow` builds the field from MOOSE input fields.
-  - Methods: diffusion, SP_N/SDP_N and the Cartesian S_N transients and their
-    steppers.
+  - Methods: diffusion, SP_N/SDP_N, S_N (2-D Cartesian, triangular 2-D and
+    prisms) and 2D/1D (FD, SP3 and nodal axial closures) transients and their
+    steppers; `Model.stepper(precursor_flow=)` on `TriReactor` and for
+    `method="sn-2d1d"`.
   - Time schemes: backward Euler, BDF and the theta-method; fixed-point and
     monolithic steps, adaptive BDF, implicit feedback.
-  - Grids: Cartesian and r-z.
+  - Grids: Cartesian, r-z and triangular lattices (`PrecursorFlow(tri_grid,
+    ...)` builds a `TriPrecursorFlow` on the lattice's faces).
   - Needs `kinetics.chi_delayed`. Zero velocity is today's solver bit for bit
     ([docs/precursor_drift.md](docs/precursor_drift.md)).
 - `garnet.time_march`'s start-up predictor subtracts a stepper's

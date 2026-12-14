@@ -192,22 +192,26 @@ class KineticsStepper(StateCheckpointMixin):
     # ---- moving fuel (garnet.precursor_drift) ----------------------------------------
     _drift = None
 
-    def _make_drift(self, field_shape=None):
+    def _make_drift(self, field_shape=None, index=None):
         """The solver's ``precursor_flow`` as a DriftCoupling (None without
-        one); its delay line joins this instance's checkpoint."""
+        one); its delay line joins this instance's checkpoint.
+        ``field_shape``/``index``: the solver's cell layout
+        (:meth:`DriftCoupling.set_layout`)."""
         solver = self.solver
         if getattr(solver, "precursor_flow", None) is None:
             return
         from .grid import Grid
         from .precursor_drift import DriftCoupling
+        from .tri import TriGrid
         if solver.kinetics.chi_delayed is None:
             raise ValueError("precursor drift needs kinetics.chi_delayed: precursors "
                              "carried out of the fuel emit with it, not a material chi")
-        if not isinstance(solver.grid, Grid):
-            raise NotImplementedError("precursor drift: structured grids only")
+        if not isinstance(solver.grid, (Grid, TriGrid)):
+            raise NotImplementedError("precursor drift: structured and triangular grids only")
         self._drift = DriftCoupling(solver.precursor_flow, solver.grid,
                                     getattr(solver, "active", None), solver.kinetics,
-                                    self.xp, solver.dtype, field_shape=field_shape)
+                                    self.xp, solver.dtype, field_shape=field_shape,
+                                    index=index)
         self._STATE_KEYS = type(self)._STATE_KEYS + ("_drift_snapshot",)
 
     @property

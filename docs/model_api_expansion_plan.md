@@ -890,11 +890,19 @@ in this round.
     both nodes, test_precice_sn_transient in 4.0 / 5.4 min. Both nodes are
     shared and loaded (load average 170-240 on 128 cores, > 3,400 processes
     of other users), which explains the earlier slowdowns; timings of our
-    jobs on the daily partition vary that much. Still open: on cn020
+    jobs on the daily partition vary that much. On cn020
     test_transient_coupling_windows[diffusion-adaptive] (a legitimately
     long test, > 10 min on both nodes) ended in a segmentation fault in
-    stencil._apply; that copy held the uncommitted edits of the day; rerun
-    on the current tree in results/time-unify-check22.
+    stencil._apply. Closed (2026-12-14): not GARNET's. The fault is
+    CPython's faulthandler dumping the running thread's stack from its
+    watchdog (pytest's faulthandler_timeout=600 of coupling_check.sh fired
+    in the 17 min test; the log stops inside the second frame of the dump).
+    Reproduced on Python 3.12 with repeated dumps: a GARNET transient
+    crashes 3 of 3 and runs clean without them; without GARNET, a NumPy
+    solve loop and a thread start/join loop crash under the dumps too,
+    while plain Python recursion survives. check22 passed the
+    module 16/16; the test is slow-marked and CPU-only since 2026-12-11 and
+    the GPU regression scripts set no faulthandler_timeout.
   - Full GH200 regression of 325b854, pinned with git archive (array
     786995, results/time-unify-gpu23): 149 of 151 modules pass, none fails
     (the first attempt, array 758713, copied the working tree during edits
@@ -1168,9 +1176,11 @@ User page: [precursor_drift.md](precursor_drift.md).
 - **Next, in order:**
   1. ~~Monolithic steps with drift~~ (done).
   2. ~~The theta-method form~~ (done).
-  3. ~~The SP_N/SDP_N and S_N steppers~~ (done; 2D/1D and triangular S_N
-     remain).
-  4. Face flows on triangular, hex and unstructured meshes; 2D/1D.
+  3. ~~The SP_N/SDP_N and S_N steppers~~ (done; 2D/1D and triangular S_N:
+     the third increment below).
+  4. Face flows on triangular and hex-lattice grids, and 2D/1D (done, third
+     increment); unstructured meshes (`MeshModel`) remain, worth it for
+     curved fuel volumes (the MSFR torus) or a CFD field on the same mesh.
   5. The adjoint (flow reversed), beta_eff and IQS with drift; CMFD (S_N
      eigen and step) with the drift in its coarse problem.
   6. A device-resident level sweep (today the solve runs on the host).
@@ -1179,6 +1189,27 @@ User page: [precursor_drift.md](precursor_drift.md).
 
   FTM stays refused, since its analytic precursor integration assumes the
   local ODE.
+- **Third increment (2026-12-14, branch `feature/drift-tri-2d1d`):**
+  triangular lattices and 2D/1D (maintainer, 2026-12-14: item 6 not needed
+  for now; item 7's MSRE case parked -- the published comparisons use a
+  fixed flow shape scaled by the measured pump flow rate, which
+  `PrecursorFlow` supports on r-z, but the MSRE cross sections are a
+  modelling project).
+  - `TriPrecursorFlow` (`PrecursorFlow(tri_grid, ...)`): the upwind operator
+    on the lattice's three in-plane face families and the axial faces, from
+    cell or face velocities in the rasterizer's frame. The Cartesian
+    assembly now goes through the same face list, bit for bit (15 random
+    fields, walls and r-z).
+  - Triangular diffusion (the generic transient with `TriGroupOperator`) and
+    the triangular S_N engine (2-D and prisms; t = 0 by power iteration, as
+    the Cartesian engine).
+  - 2D/1D: the t = 0 eigenproblem keeps its CMFD; the drift rides in a
+    per-cell fission spectrum chi_eff = chi + D(F)/F refreshed every outer
+    (sweeps, CMFD, nodal closure), and the nodal refit takes the t = 0
+    chi_eff. `DriftCoupling.set_layout` maps the stacked planes to the grid.
+  - `Model.stepper(precursor_flow=)` for `sn-2d1d` and on `TriReactor`.
+  - Verification: test_precursor_drift_tri_2d1d.py (docs/precursor_drift.md,
+    "Verification"), five breaks each caught.
 
 ### Backwards compatibility
 

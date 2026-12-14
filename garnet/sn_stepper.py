@@ -115,14 +115,22 @@ class SNTransientStepper(KineticsStepper):
         # width changes: backward Euler always, any other scheme with variable_dt
         self._be = type(scheme) is TimeScheme
         self._bdf = isinstance(scheme, BDF)
-        # Moving fuel (garnet.precursor_drift): the 2-D engine's (nx, ny)
-        # fields on an nz = 1 grid; refused on the triangular engines.
-        grid = solver.grid
+        # Moving fuel (garnet.precursor_drift), in the engine's cell layout:
+        # (nx, ny) on the 2-D Cartesian engine (an nz = 1 grid), the grid's
+        # shape on the triangular engines; an engine with another layout
+        # (the 2D/1D stacked planes) gives it once built (t_drift_layout)
         if getattr(solver, "precursor_flow", None) is not None:
-            if getattr(grid, "shape", (0, 0, 0))[-1:] != (1,):
-                raise NotImplementedError("precursor drift with S_N: the 2-D Cartesian "
-                                          "engine (a Grid with nz = 1) only")
-            self._make_drift(field_shape=tuple(grid.shape[:2]))
+            self._make_drift(field_shape=self._drift_field_shape(solver.grid))
+
+    def _drift_field_shape(self, grid):
+        from .grid import Grid
+        if isinstance(grid, Grid):
+            if tuple(grid.shape)[-1] != 1:
+                raise NotImplementedError(
+                    "precursor drift with S_N on a Cartesian grid: the 2-D engine (a Grid "
+                    "with nz = 1), or the 2D/1D transient (method='sn-2d1d') in 3-D")
+            return tuple(grid.shape[:2])
+        return None
 
     def _accepts_width(self, dt) -> bool:
         return self._be or self.variable_dt
@@ -321,6 +329,9 @@ class SNTransientStepper(KineticsStepper):
         eng = s._engine(prob)
         G = self.G = eng.G
         kin = s.kinetics
+        layout = getattr(eng, "t_drift_layout", None)
+        if self._drift is not None and layout is not None:
+            self._drift.set_layout(*layout())
         if kin.velocities.shape[-1] != G:
             raise ValueError("kinetics.velocities must have one entry per group")
         # CMFD needs face currents, which only the wavefront sweep accumulates.
@@ -346,6 +357,10 @@ class SNTransientStepper(KineticsStepper):
         if drift is not None and drift.moving(0.0):
             from ._kinetics import DelayedEmission
             drift_hook = drift.eigen_hook(self.beta, None, DelayedEmission(kin, G))
+        if self.initial_steady is not None and drift_hook is not None:
+            raise NotImplementedError(
+                "initial_steady with a moving precursor field: a steady result does not "
+                "carry the drift; let the stepper solve its own t = 0 state")
         if self.initial_steady is not None:
             adopt = getattr(eng, "t_adopt_steady", None)
             if adopt is not None:                       # the 2D/1D engine
@@ -356,13 +371,18 @@ class SNTransientStepper(KineticsStepper):
             # The eigenproblem emits the drifting families' decay. Its CMFD
             # outer acceleration solves a coarse problem without the drift
             # (a wrong eigenpair), so this solve is plain power iteration.
+            # (An engine whose acceleration carries the drift keeps it: the
+            # 2D/1D engine, whose CMFD is its axial coupling.)
+            keep = getattr(eng, "T_DRIFT_IN_ACCELERATION", False)
             eng.delayed_drift = drift_hook
-            outer, eng.outer_acceleration = eng.outer_acceleration, "power"
+            if not keep:
+                outer, eng.outer_acceleration = eng.outer_acceleration, "power"
             try:
                 from .precursor_drift import DRIFT_STEADY_TOLERANCE
                 steady = eng.solve(**(self.steady_kwargs or DRIFT_STEADY_TOLERANCE))
             finally:
-                eng.outer_acceleration = outer
+                if not keep:
+                    eng.outer_acceleration = outer
                 eng.delayed_drift = None
         else:
             steady = eng.solve(**(self.steady_kwargs or dict(tol_k=1e-8, tol_source=1e-7)))

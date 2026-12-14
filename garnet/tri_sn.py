@@ -4080,6 +4080,12 @@ class TriSNTransportSolver:
         G, N = self.G, self.N
         sweeps0 = self._sweep_count
         self.t_groups = self.t_cmfd = self.t_power = 0.0   # component wall times
+        # Moving fuel (garnet.precursor_drift): F -> per-group extra emission,
+        # set by the transient that owns the flow (as the Cartesian engine)
+        drift = getattr(self, "delayed_drift", None)
+        if drift is not None and (self.outer_acceleration == "cmfd" or self.adjoint):
+            raise NotImplementedError("precursor drift in the S_N eigenproblem: forward "
+                                      "power iteration only (no CMFD outer acceleration)")
         if phi0 is None:
             phi = [np.where(self._act_flat, 1.0, 0.0) for _ in range(G)]
         else:
@@ -4114,8 +4120,11 @@ class TriSNTransportSolver:
             phi_new = [None] * G
             mom_new = [None] * G
             tg = time.perf_counter()
+            extra = None if drift is None else drift(fs)
             for g in order:
                 q = chi[g] * fs
+                if extra is not None and np.ndim(extra[g]):
+                    q = q + np.asarray(asnumpy(extra[g]), dtype=float).reshape(-1)
                 for gf in range(G):
                     if gf != g and scat[gf][g] is not None:
                         src = phi[gf] if phi_new[gf] is None else phi_new[gf]

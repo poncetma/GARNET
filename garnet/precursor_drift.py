@@ -45,7 +45,7 @@ import scipy.sparse.linalg as spla
 
 from .grid import Grid
 
-__all__ = ["ExternalLoop", "PrecursorFlow", "DelayLine", "coupled_flow"]
+__all__ = ["ExternalLoop", "PrecursorFlow", "TriPrecursorFlow", "DelayLine", "coupled_flow"]
 
 #: The t = 0 eigen tolerance of a transient whose field moves (when the caller
 #: gives none). Without drift any converged flux gives an exact local
@@ -125,11 +125,17 @@ class PrecursorFlow:
     it.
     """
 
+    def __new__(cls, grid=None, *args, **kwargs):
+        from .tri import TriGrid
+        if cls is PrecursorFlow and isinstance(grid, TriGrid):
+            cls = TriPrecursorFlow                  # the triangular lattice's faces
+        return super().__new__(cls)
+
     def __init__(self, grid: Grid, velocity=None, *, face_velocity=None,
                  fluid=None, loop: ExternalLoop | None = None):
         if not isinstance(grid, Grid):
-            raise TypeError("PrecursorFlow needs a structured garnet.grid.Grid "
-                            "(triangular and unstructured meshes: not yet)")
+            raise TypeError("PrecursorFlow needs a garnet.grid.Grid or a garnet.tri.TriGrid "
+                            "(unstructured meshes: not yet)")
         if (velocity is None) == (face_velocity is None):
             raise ValueError("give exactly one of velocity and face_velocity")
         if loop is not None and not isinstance(loop, ExternalLoop):
@@ -222,47 +228,51 @@ class PrecursorFlow:
                 np.full((nx, ny, nz + 1), dx * dy))
 
     # ---- the upwind operator -----------------------------------------------------------
+    def _faces(self):
+        """The faces in assembly order: ``("interior", lo, hi, q)`` (flat cell
+        indices, q the flow from lo to hi) and ``("boundary", cells, q_out)``
+        (q_out the outward flow, negative for inflow)."""
+        shape = self.shape
+        index = np.arange(int(np.prod(shape))).reshape(shape)
+        for axis in range(3):
+            q = self.face_flows[axis]
+            m = shape[axis]
+            sl = lambda a, b: tuple(slice(a, b) if k == axis else slice(None) for k in range(3))
+            # interior faces: between cell (lo) and its +axis neighbour (hi)
+            yield ("interior", index[sl(0, m - 1)].ravel(), index[sl(1, m)].ravel(),
+                   q[sl(1, m)].ravel())
+            # boundary faces: low (index 0, outward -x) and high (index m)
+            yield "boundary", index[sl(0, 1)].ravel(), -q[sl(0, 1)].ravel()
+            yield "boundary", index[sl(m - 1, m)].ravel(), q[sl(m, m + 1)].ravel()
+
     def _assemble(self):
         shape, n = self.shape, int(np.prod(self.shape))
         self.n = n
-        index = np.arange(n).reshape(shape)
         vol = self.volumes.ravel()
         diag = np.zeros(n)                 # outflow / V
         b_in = np.zeros(n)                 # boundary inflow / V (inlet weight)
         outlet = np.zeros(n)               # boundary outflow Q (outlet weight)
         rows, cols, vals = [], [], []
         up_edges, down_edges = [], []
-        for axis in range(3):
-            q = self.face_flows[axis]
-            m = shape[axis]
-            sl = lambda a, b: tuple(slice(a, b) if k == axis else slice(None) for k in range(3))
-            # interior faces: between cell (lo) and its +axis neighbour (hi)
-            qi = q[sl(1, m)].ravel()
-            lo = index[sl(0, m - 1)].ravel()
-            hi = index[sl(1, m)].ravel()
-            pos, neg = qi > 0.0, qi < 0.0
-            up = np.concatenate((lo[pos], hi[neg]))
-            down = np.concatenate((hi[pos], lo[neg]))
-            flow = np.concatenate((qi[pos], -qi[neg]))
-            np.add.at(diag, up, flow / vol[up])
-            rows.append(down)
-            cols.append(up)
-            vals.append(-flow / vol[down])
-            up_edges.append(up)
-            down_edges.append(down)
-            # boundary faces: low (index 0) and high (index m)
-            qlo = q[sl(0, 1)].ravel()
-            qhi = q[sl(m, m + 1)].ravel()
-            clo = index[sl(0, 1)].ravel()
-            chi = index[sl(m - 1, m)].ravel()
-            np.add.at(b_in, clo, np.where(qlo > 0.0, qlo, 0.0) / vol[clo])
-            np.add.at(b_in, chi, np.where(qhi < 0.0, -qhi, 0.0) / vol[chi])
-            out_lo = np.where(qlo < 0.0, -qlo, 0.0)
-            out_hi = np.where(qhi > 0.0, qhi, 0.0)
-            np.add.at(diag, clo, out_lo / vol[clo])
-            np.add.at(diag, chi, out_hi / vol[chi])
-            np.add.at(outlet, clo, out_lo)
-            np.add.at(outlet, chi, out_hi)
+        for kind, *face in self._faces():
+            if kind == "interior":
+                lo, hi, qi = face
+                pos, neg = qi > 0.0, qi < 0.0
+                up = np.concatenate((lo[pos], hi[neg]))
+                down = np.concatenate((hi[pos], lo[neg]))
+                flow = np.concatenate((qi[pos], -qi[neg]))
+                np.add.at(diag, up, flow / vol[up])
+                rows.append(down)
+                cols.append(up)
+                vals.append(-flow / vol[down])
+                up_edges.append(up)
+                down_edges.append(down)
+            else:
+                cells, q_out = face
+                np.add.at(b_in, cells, np.where(q_out < 0.0, -q_out, 0.0) / vol[cells])
+                out = np.where(q_out > 0.0, q_out, 0.0)
+                np.add.at(diag, cells, out / vol[cells])
+                np.add.at(outlet, cells, out)
         rows, cols, vals = (np.concatenate(x) for x in (rows, cols, vals))
         self.diag = diag
         self.offdiag = sp.csr_matrix((vals, (rows, cols)), shape=(n, n))
@@ -450,6 +460,155 @@ class PrecursorFlow:
         return out, np.array(c_outs), np.array(c_ins)
 
 
+_SQRT3 = math.sqrt(3.0)
+#: unit normals (x, y) of the triangular lattice's in-plane face families,
+#: from the lower-indexed cell to the higher (the frame of
+#: :class:`garnet.hexraster.TriRaster`): "hyp" from down (a, b) to up (a, b),
+#: "v" from up (a-1, b) to down (a, b), "h" from up (a, b-1) to down (a, b)
+TRI_FACE_NORMALS = {"hyp": (0.5, 0.5 * _SQRT3), "v": (-0.5, 0.5 * _SQRT3), "h": (1.0, 0.0)}
+
+
+class TriPrecursorFlow(PrecursorFlow):
+    """A velocity field carrying precursors on a triangular lattice
+    (:class:`~garnet.tri.TriGrid`, 2-D or extruded prisms): the operator,
+    sweeps, loop and checks of :class:`PrecursorFlow` on the lattice's faces.
+    ``PrecursorFlow(tri_grid, ...)`` builds one.
+
+    grid : the TriGrid of the neutronics, shape (nr, nc, 2) or (nr, nc, 2, nz).
+    velocity : cell-centred velocity (3, *grid.shape) in cm/s, x and y in the
+        frame of :class:`~garnet.hexraster.TriRaster` (the HexLattice /
+        TriReactor rasterizer: cell (a, b, t) has the vertices of
+        ``TriRaster.cell_vertices``; :func:`garnet.coupling.cell_centroids`
+        gives the centroids to evaluate a field at), z along the extrusion.
+        A 2-D grid takes no z flow. Face normal velocities are the mean of the
+        two cells (the cell's own value on the lattice edge).
+    face_velocity : instead, the normal velocity on every face, a tuple
+        (u_hyp (nr, nc[, nz]), u_v (nr+1, nc[, nz]), u_h (nr, nc+1[, nz])
+        [, u_z (nr, nc, 2, nz+1)]) along the normals of
+        :data:`TRI_FACE_NORMALS` (u_v[a]: from up (a-1, b) to down (a, b);
+        rows 0 and nr are the lattice's lower and upper edges, likewise the
+        columns of u_h) and +z.
+    fluid, loop : as for :class:`PrecursorFlow` (fluid on grid.shape). The
+        lattice edges (and the z ends) are the inlet and outlet faces; the
+        flow does not wrap around a periodic lattice.
+    """
+
+    def __init__(self, grid, velocity=None, *, face_velocity=None, fluid=None,
+                 loop: ExternalLoop | None = None):
+        from .tri import TriGrid
+        if not isinstance(grid, TriGrid):
+            raise TypeError("TriPrecursorFlow needs a garnet.tri.TriGrid")
+        if (velocity is None) == (face_velocity is None):
+            raise ValueError("give exactly one of velocity and face_velocity")
+        if loop is not None and not isinstance(loop, ExternalLoop):
+            raise TypeError("loop must be an ExternalLoop or None")
+        self.grid, self.loop = grid, loop
+        shape = tuple(int(n) for n in grid.shape)
+        self.shape = shape
+        self._prisms = len(shape) == 4
+        nr, nc = shape[:2]
+        nz = shape[3] if self._prisms else 1
+        if fluid is None:
+            fluid = np.ones(shape, dtype=bool)
+        else:
+            fluid = np.asarray(fluid)
+            if fluid.shape != shape:
+                raise ValueError(f"fluid mask shape {fluid.shape} != grid shape {shape}")
+            fluid = fluid.astype(bool)
+        self.fluid = fluid
+        # internal layout: (nr, nc, 2, nz) also in 2-D (nz = 1)
+        fl = fluid.reshape(nr, nc, 2, nz)
+        expected = ((nr, nc, nz), (nr + 1, nc, nz), (nr, nc + 1, nz), (nr, nc, 2, nz + 1))
+        if velocity is not None:
+            velocity = np.asarray(velocity, dtype=float)
+            if velocity.shape != (3,) + shape:
+                raise ValueError(f"velocity shape {velocity.shape} != {(3,) + shape}")
+            if not np.all(np.isfinite(velocity)):
+                raise ValueError("velocity must be finite")
+            u = velocity.reshape(3, nr, nc, 2, nz)
+            if not self._prisms and np.any(u[2] != 0.0):
+                raise ValueError("a 2-D triangular grid has no z flow: the z velocity "
+                                 "must be zero")
+            faces = self._faces_from_cells(u)
+        else:
+            face_velocity = tuple(face_velocity)
+            if len(face_velocity) != (4 if self._prisms else 3):
+                raise ValueError("face_velocity is a tuple (u_hyp, u_v, u_h"
+                                 + (", u_z)" if self._prisms else ")"))
+            faces = []
+            for f, (u, exp) in enumerate(zip(face_velocity, expected)):
+                u = np.asarray(u, dtype=float)
+                want = exp if self._prisms else exp[:-1]
+                if f == 3:
+                    want = shape[:3] + (nz + 1,)
+                if u.shape != want:
+                    raise ValueError(f"face_velocity[{f}] shape {u.shape} != {want}")
+                if not np.all(np.isfinite(u)):
+                    raise ValueError("face_velocity must be finite")
+                faces.append(u.reshape(exp).copy())
+            if len(faces) == 3:
+                faces.append(np.zeros(expected[3]))
+        # walls: a face carries flow only between two fluid cells (interior)
+        # or out of a fluid cell (lattice edge, z ends)
+        down, up = fl[:, :, 0], fl[:, :, 1]                      # (nr, nc, nz)
+        wall_v = np.ones(expected[1], bool)
+        wall_v[1:-1] = up[:-1] & down[1:]
+        wall_v[0], wall_v[-1] = down[0], up[-1]
+        wall_h = np.ones(expected[2], bool)
+        wall_h[:, 1:-1] = up[:, :-1] & down[:, 1:]
+        wall_h[:, 0], wall_h[:, -1] = down[:, 0], up[:, -1]
+        wall_z = np.ones(expected[3], bool)
+        wall_z[..., 1:-1] = fl[..., :-1] & fl[..., 1:]
+        wall_z[..., 0], wall_z[..., -1] = fl[..., 0], fl[..., -1]
+        masks = (down & up, wall_v, wall_h, wall_z)
+        faces = [f * m for f, m in zip(faces, masks)]
+        h, dz = float(grid.side), float(grid.dz)
+        area_xy, area_z = h * dz, 0.25 * _SQRT3 * h * h
+        self.volumes = np.full(shape, area_z * dz)
+        #: signed face flows Q (cm^3/s) of the families hyp, v, h, z (the
+        #: (nr, nc, 2, nz) layout's: a trailing nz axis also in 2-D)
+        self.face_flows = (faces[0] * area_xy, faces[1] * area_xy, faces[2] * area_xy,
+                           faces[3] * area_z)
+        self._assemble()
+
+    def _faces_from_cells(self, u):
+        """Face normal velocities from the cell-centred field u (3, nr, nc, 2, nz)."""
+        nr, nc, _, nz = u.shape[1:]
+        un = {k: n[0] * u[0] + n[1] * u[1] for k, n in TRI_FACE_NORMALS.items()}
+        hyp = 0.5 * (un["hyp"][:, :, 0] + un["hyp"][:, :, 1])
+        uv = un["v"]
+        v = np.empty((nr + 1, nc, nz))
+        v[1:-1] = 0.5 * (uv[:-1, :, 1] + uv[1:, :, 0])
+        v[0], v[-1] = uv[0, :, 0], uv[-1, :, 1]
+        uh = un["h"]
+        hh = np.empty((nr, nc + 1, nz))
+        hh[:, 1:-1] = 0.5 * (uh[:, :-1, 1] + uh[:, 1:, 0])
+        hh[:, 0], hh[:, -1] = uh[:, 0, 0], uh[:, -1, 1]
+        uz = u[2]
+        z = np.empty((nr, nc, 2, nz + 1))
+        z[..., 1:-1] = 0.5 * (uz[..., :-1] + uz[..., 1:])
+        z[..., 0], z[..., -1] = uz[..., 0], uz[..., -1]
+        return [hyp, v, hh, z]
+
+    def _faces(self):
+        nr, nc = self.shape[:2]
+        nz = self.shape[3] if self._prisms else 1
+        idx = np.arange(nr * nc * 2 * nz).reshape(nr, nc, 2, nz)
+        down, up = idx[:, :, 0], idx[:, :, 1]
+        q_hyp, q_v, q_h, q_z = self.face_flows
+        yield "interior", down.ravel(), up.ravel(), q_hyp.ravel()
+        yield "interior", up[:-1].ravel(), down[1:].ravel(), q_v[1:-1].ravel()
+        yield "boundary", down[0].ravel(), -q_v[0].ravel()
+        yield "boundary", up[-1].ravel(), q_v[-1].ravel()
+        yield "interior", up[:, :-1].ravel(), down[:, 1:].ravel(), q_h[:, 1:-1].ravel()
+        yield "boundary", down[:, 0].ravel(), -q_h[:, 0].ravel()
+        yield "boundary", up[:, -1].ravel(), q_h[:, -1].ravel()
+        if nz > 1:
+            yield "interior", idx[..., :-1].ravel(), idx[..., 1:].ravel(), q_z[..., 1:-1].ravel()
+        yield "boundary", idx[..., 0].ravel(), -q_z[..., 0].ravel()
+        yield "boundary", idx[..., -1].ravel(), q_z[..., -1].ravel()
+
+
 class DelayLine:
     """The loop's state in a transient: outlet concentrations at accepted
     times, returned at the inlet after the loop delay (plug flow).
@@ -557,13 +716,10 @@ class DriftCoupling:
     the whole-core rebalance sees the drift (an adjoint precursor solve).
     """
 
-    def __init__(self, flow_spec, grid, active, kinetics, xp, dtype, field_shape=None):
+    def __init__(self, flow_spec, grid, active, kinetics, xp, dtype, field_shape=None,
+                 index=None):
         self.spec, self.grid, self.xp, self.dtype = flow_spec, grid, xp, np.dtype(dtype)
-        # the solver's cell-field layout: the grid's (nx, ny, nz), or the 2-D
-        # S_N engine's (nx, ny) on an nz = 1 grid (the same flat order)
-        self.field_shape = tuple(grid.shape) if field_shape is None else tuple(field_shape)
-        if int(np.prod(self.field_shape)) != int(np.prod(grid.shape)):
-            raise ValueError("field_shape must hold the grid's cells")
+        self.set_layout(field_shape, index)
         self.active = None if active is None else np.asarray(
             active.get() if hasattr(active, "get") else active, dtype=bool)
         self.lam = np.asarray(kinetics.decay, dtype=float)
@@ -576,6 +732,28 @@ class DriftCoupling:
         # time's field (the theta-method's explicit half, the start-up
         # predictor): arrays, so they are checkpointed with the march
         self._old_rate = [np.zeros(int(np.prod(grid.shape))) for _ in range(self.families)]
+
+    def set_layout(self, field_shape=None, index=None):
+        """The solver's cell-field layout: the grid's shape (default), the 2-D
+        S_N engine's (nx, ny) on an nz = 1 grid (the same flat order), or,
+        with ``index``, an engine layout holding the grid's cells at
+        ``index[i]`` (flat; grid cell i in C order) -- the stacked planes of
+        the 2D/1D engine, whose other entries (gap rows) carry nothing."""
+        n_grid = int(np.prod(self.grid.shape))
+        self.field_shape = (tuple(self.grid.shape) if field_shape is None
+                            else tuple(int(n) for n in field_shape))
+        n_field = int(np.prod(self.field_shape))
+        if index is None:
+            if n_field != n_grid:
+                raise ValueError("field_shape must hold the grid's cells")
+            self.index = None
+        else:
+            index = np.asarray(index, dtype=np.intp).ravel()
+            if index.size != n_grid or index.min() < 0 or index.max() >= n_field \
+                    or np.unique(index).size != n_grid:
+                raise ValueError("index must place every grid cell in the field layout once")
+            self.index = index
+        self._n_field = n_field
 
     # ---- flow --------------------------------------------------------------------------
     def moving(self, t) -> bool:
@@ -612,11 +790,21 @@ class DriftCoupling:
         return flow
 
     def _host(self, value):
+        """A scalar, or a field in the solver's layout as a host array in the
+        grid's cell order."""
         from .backend import asnumpy
-        return np.asarray(asnumpy(value), dtype=float)
+        value = np.asarray(asnumpy(value), dtype=float)
+        if self.index is not None and value.size == self._n_field:
+            return value.ravel()[self.index]
+        return value
 
     def _device(self, flat):
-        return self.xp.asarray(np.asarray(flat).reshape(self.field_shape), dtype=self.dtype)
+        flat = np.asarray(flat)
+        if self.index is not None:
+            out = np.zeros(self._n_field)
+            out[self.index] = flat.ravel()
+            flat = out
+        return self.xp.asarray(flat.reshape(self.field_shape), dtype=self.dtype)
 
     # ---- steady state ------------------------------------------------------------------
     def eigen_hook(self, beta, chi, emission):

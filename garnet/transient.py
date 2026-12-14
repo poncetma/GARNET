@@ -1116,8 +1116,10 @@ class TransientSolver:
             if kin.chi_delayed is None:
                 raise ValueError("precursor drift needs kinetics.chi_delayed: precursors "
                                  "carried out of the fuel emit with it, not a material chi")
-            if not isinstance(self.grid, Grid):
-                raise NotImplementedError("precursor drift: structured grids only")
+            from .tri import TriGrid
+            if not isinstance(self.grid, (Grid, TriGrid)):
+                raise NotImplementedError("precursor drift: structured and triangular "
+                                          "grids only")
             from .precursor_drift import DriftCoupling
             drift = DriftCoupling(self.precursor_flow, self.grid, self.active, kin,
                                   xp, self.dtype)

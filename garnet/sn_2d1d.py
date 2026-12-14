@@ -618,6 +618,12 @@ class TriSN2D1DSolver:
     footprint must be the same in every layer; materials may vary by layer.
     """
 
+    #: moving fuel: F -> per-group extra emission (garnet.precursor_drift),
+    #: set by the 2D/1D transient for its t = 0 eigenproblem
+    delayed_drift = None
+    _chi_drift = None
+    last_drift_spectrum = None
+
     def __init__(self, grid: TriGrid, materials, material_map=None, *, active=None,
                  axial_bc="vacuum", n_polar: int = 3, n_azi: int = 12,
                  scheme: str = "step", engine: str | None = None,
@@ -1354,6 +1360,97 @@ class TriSN2D1DSolver:
         It changes the path, not the fixed point."""
         if not 0.0 < relaxation <= 1.0:
             raise ValueError("relaxation must be in (0, 1]")
+        drift = getattr(self, "delayed_drift", None)
+        self.last_drift_spectrum = None
+        if drift is None:
+            return self._solve(tol_k, tol_source, max_outer, verbose, relaxation)
+        if self.planar._aniso:
+            raise NotImplementedError("precursor drift in the 2D/1D eigenproblem: "
+                                      "isotropic scattering only")
+        # Moving fuel (garnet.precursor_drift): the delayed emission of the
+        # drifting precursors rides in a per-cell fission spectrum,
+        #     chi_eff = chi + D(F) / F,   D(F) = sum_i chi_d,i (lambda_i C_i(F) - beta_i F),
+        # refreshed from every outer's fission source F: the transport sweeps,
+        # the CMFD (fine, coarse or device) and the nodal closure all see it,
+        # and at the fixed point chi_eff F = chi F + D(F) exactly. Restored on
+        # exit (the transient's own fields keep the material chi).
+        self._chi_drift = drift
+        saved = self._chi_state()
+        try:
+            result = self._solve(tol_k, tol_source, max_outer, verbose, relaxation)
+            #: the converged chi_eff (planar layout, host): the transient's
+            #: nodal refit takes it, so its t = 0 refit is this solve's
+            self.last_drift_spectrum = np.array(self.planar.chi, dtype=float, copy=True)
+            return result
+        finally:
+            self._set_chi(saved)
+            self._chi_drift = None
+
+    def _chi_state(self):
+        p = self.planar
+        stacked = self._stacked_cmfd
+        coarse_dev = getattr(self._coarse, "_devdata", None) if self._coarse is not None else None
+        return dict(planar=p.chi,
+                    stacked=None if stacked is None else list(stacked.chi),
+                    coarse=None if coarse_dev is None else list(coarse_dev["chi"]),
+                    nodal=None if self.axial_nodal is None else self.axial_nodal.chi)
+
+    def _set_chi(self, state):
+        self.planar.chi = state["planar"]
+        stacked = self._stacked_cmfd
+        if stacked is not None:
+            # built during the solve (from chi_eff): the material chi again
+            stacked.chi = (list(state["stacked"]) if state["stacked"] is not None else
+                           [stacked.xp.asarray(np.asarray(state["planar"][g]).reshape(-1))
+                            for g in range(self.G)])
+        dev = getattr(self._coarse, "_devdata", None) if self._coarse is not None else None
+        if dev is not None:
+            if state["coarse"] is not None:
+                dev["chi"] = list(state["coarse"])
+            else:
+                self._coarse._devdata = None           # rebuilt from planar.chi
+        if self.axial_nodal is not None:
+            self.axial_nodal.chi = state["nodal"]
+
+    def _drift_spectrum(self, chi_material, fs):
+        """chi_eff (host, the planar layout) for the fission source fs (flat)."""
+        from .backend import asnumpy
+        extra = self._chi_drift(fs)
+        out = np.array(chi_material, dtype=float, copy=True)
+        positive = fs > 0.0
+        for g in range(self.G):
+            if not np.ndim(extra[g]):
+                continue
+            e = np.asarray(asnumpy(extra[g]), dtype=float).reshape(-1)
+            stray = ~positive & (np.abs(e) > 0.0)
+            if np.any(stray):
+                raise ValueError("precursor drift in the 2D/1D eigenproblem: precursors "
+                                 "reach cells without fission (the drift's emission rides "
+                                 "in the fission spectrum)")
+            ratio = np.divide(e, fs, out=np.zeros_like(e), where=positive)
+            out[g] = out[g] + ratio.reshape(out[g].shape)
+        return out
+
+    def _apply_spectrum(self, chi_eff, base):
+        """Install chi_eff in every consumer of the fission spectrum."""
+        p = self.planar
+        p.chi = chi_eff
+        xp_stacked = None if self._stacked_cmfd is None else self._stacked_cmfd.xp
+        if self._stacked_cmfd is not None:
+            self._stacked_cmfd.chi = [xp_stacked.asarray(chi_eff[g].reshape(-1))
+                                      for g in range(self.G)]
+        dev = getattr(self._coarse, "_devdata", None) if self._coarse is not None else None
+        if dev is not None:
+            fxp = self._coarse.fxp
+            dev["chi"] = [fxp.asarray(chi_eff[g].reshape(-1)) for g in range(self.G)]
+        if self.axial_nodal is not None:
+            cols = self._cols
+            nod = self.axial_nodal
+            nod.chi = nod.xp.asarray(np.stack([chi_eff[g].reshape(-1)[cols]
+                                               for g in range(self.G)]))
+        return [chi_eff[g].reshape(-1) for g in range(self.G)]
+
+    def _solve(self, tol_k, tol_source, max_outer, verbose, relaxation):
         t0 = time.perf_counter()
         p = self.planar
         G, N = self.G, p.N
@@ -1385,8 +1482,11 @@ class TriSN2D1DSolver:
         w_drift = (1.0 if self.axial_drift_relaxation == "auto"
                    else float(self.axial_drift_relaxation))
         n_alt = 0
+        chi_material = None if self._chi_drift is None else np.asarray(p.chi, dtype=float)
         for outer in range(1, max_outer + 1):
             fs = fiss / k
+            if chi_material is not None:
+                chi = self._apply_spectrum(self._drift_spectrum(chi_material, fs), chi_material)
             tol = min(1e-3, max(0.05 * prev_rel, 0.01 * tol_k, 1e-10))
             ta = time.perf_counter()
             phi_L = [x.copy() for x in phi] if outer == 1 else [

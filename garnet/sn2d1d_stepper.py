@@ -130,6 +130,12 @@ class _Engine2D1D:
     construction)."""
 
     T_SHIFT_AT_CONSTRUCTION = True
+    #: the steady solve keeps its CMFD with precursor drift (the drift rides
+    #: in the CMFD's fission spectrum, TriSN2D1DSolver.solve)
+    T_DRIFT_IN_ACCELERATION = True
+    #: moving fuel: F -> per-group extra emission, set by the stepper for the
+    #: t = 0 eigenproblem (stacked layout)
+    delayed_drift = None
 
     def __init__(self, transient, prob, sigma_t_shift=None):
         from .cart_2d1d import CartSN2D1DSolver
@@ -230,7 +236,16 @@ class _Engine2D1D:
 
     # ---- steady -----------------------------------------------------------------
     def solve(self, **kwargs):
-        return self._steady(self.s2d.solve(**kwargs))
+        self.s2d.delayed_drift = self.delayed_drift
+        try:
+            return self._steady(self.s2d.solve(**kwargs))
+        finally:
+            self.s2d.delayed_drift = None
+
+    def t_drift_layout(self):
+        """The stepper's cell layout for precursor drift: the stacked planes
+        and the stacked position of every grid cell."""
+        return self.layout, np.asarray(self.transient._index).ravel()
 
     def t_adopt_steady(self, initial):
         """A converged steady 2D/1D solve (``initial.solver``, ``initial.raw``)
@@ -274,6 +289,9 @@ class _Engine2D1D:
         flux = [np.asarray(self.s2d.to_stacked(result.flux[g])).reshape(self.layout)
                 for g in range(self.G)]
         self.transient._k0 = float(result.k_eff)
+        # moving fuel: the steady solve's fission spectrum chi_eff (the
+        # drift's emission in it), for the nodal refit; None at rest
+        self.transient._chi_refit = getattr(self.s2d, "last_drift_spectrum", None)
         self._phi_now = [f.reshape(-1).copy() for f in flux]
         self._save_nodal()
         return _SteadyResult(result, [self.xp.asarray(f) for f in flux])
@@ -392,7 +410,14 @@ class _Engine2D1D:
         st = [np.asarray(b.st[g], float).reshape(-1) for g in range(G)]
         ss = [np.asarray(b.ss_self[g], float).reshape(-1) for g in range(G)]
         nsf = [np.asarray(b.nsf[g], float).reshape(-1) for g in range(G)]
-        chi = [np.asarray(b.chi[g], float).reshape(-1) for g in range(G)]
+        # Moving fuel: the t = 0 solve's chi_eff (TriSN2D1DSolver.solve), in
+        # TL and in the nodal solve alike -- at equilibrium the refit is then
+        # that solve's nodal problem (with the material chi the drift's
+        # emission took TL's quadratic shape instead of the fission source's,
+        # and a null transient drifted 7e-3)
+        chi_eff = self.transient._chi_refit
+        spectrum = b.chi if chi_eff is None else chi_eff
+        chi = [np.asarray(spectrum[g], float).reshape(-1) for g in range(G)]
         fission = sum(nsf[g] * phi[g] for g in range(G)) / k0
         leak = s2d.axial_leakage(phi)
         tl = []
@@ -405,9 +430,15 @@ class _Engine2D1D:
             tl.append(r)
         cols = s2d._cols
         nod = s2d.axial_nodal
-        J = asnumpy(nod.currents(np.stack([f[cols] for f in phi]), k0,
-                                 np.stack([t[cols] for t in tl]), s2d.nodal_sweeps,
-                                 tl_shape=s2d.nodal_transverse))
+        material_chi = nod.chi
+        if chi_eff is not None:
+            nod.chi = nod.xp.asarray(np.stack([c[cols] for c in chi]))
+        try:
+            J = asnumpy(nod.currents(np.stack([f[cols] for f in phi]), k0,
+                                     np.stack([t[cols] for t in tl]), s2d.nodal_sweeps,
+                                     tl_shape=s2d.nodal_transverse))
+        finally:
+            nod.chi = material_chi
         avg = asnumpy(nod.average)
         Jfd = s2d.axial.currents(avg)
         cond = s2d.axial.face_conductance
@@ -481,6 +512,10 @@ class SN2D1DTransientStepper(SNTransientStepper):
         :attr:`power`)."""
         return self.solver.to_grid([self._S])[0]
 
+    def _drift_field_shape(self, grid):
+        # the stacked planes: set once the engine exists (t_drift_layout)
+        return None
+
     def _after_restore(self):
         # the 2D/1D engine reads k0 from its transient (the nodal axial
         # currents): the restored one, not the replacement's own
@@ -508,9 +543,17 @@ class TransientSN2D1DSolver:
     ``Kinetics`` and ``TransientResult`` as the other transients.
     """
 
-    def __init__(self, grid, problem_at, kinetics: Kinetics, *, on_step=None, **solver_kwargs):
+    def __init__(self, grid, problem_at, kinetics: Kinetics, *, on_step=None,
+                 precursor_flow=None, **solver_kwargs):
         from .grid import Grid
+        from .precursor_drift import PrecursorFlow
         from .transient import _require_global_kinetics
+        if precursor_flow is not None and not callable(precursor_flow) \
+                and not isinstance(precursor_flow, PrecursorFlow):
+            raise TypeError("precursor_flow must be a PrecursorFlow or a callable "
+                            "t -> PrecursorFlow")
+        #: moving fuel (garnet.precursor_drift), on ``grid``
+        self.precursor_flow = precursor_flow
         # the march is SNTransientStepper's: one beta per family, one shared
         # chi_delayed (as TransientSNSolver)
         _require_global_kinetics(kinetics, "TransientSN2D1DSolver")
@@ -531,9 +574,11 @@ class TransientSN2D1DSolver:
         self.device_arg = solver_kwargs.get("device", "cpu")
         self.xp = get_backend(self.device_arg)
         self.device = "cpu" if self.xp is np else "gpu"
+        self.dtype = np.dtype(np.float64)
         self._cmfd_events = []
         self._nodal_state = None
         self._k0 = None
+        self._chi_refit = None
 
     def to_grid(self, fields):
         """Stacked-plane fields (..., *planar layout) -> the grid layout
@@ -574,6 +619,7 @@ class TransientSN2D1DSolver:
         24 layers), 120 falling to 12 with these defaults (depth 5 with
         rebalance: 196 to 35)."""
         self._nodal_state = None
+        self._chi_refit = None
         return SN2D1DTransientStepper(
             self, tol_step=tol_step, max_sweeps=max_sweeps, anderson_depth=anderson_depth,
             steady_kwargs=steady_kwargs, time_scheme=time_scheme, time_weight=time_weight,

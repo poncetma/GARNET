@@ -990,9 +990,10 @@ class _CoupledModel:
         Material objects while nothing changed (operators are rebuilt on a
         new object).
 
-        ``precursor_flow``: moving fuel (diffusion, SP_N/SDP_N and the
-        Cartesian S_N; not 2D/1D), a
-        :class:`~garnet.precursor_drift.PrecursorFlow`, a callable
+        ``precursor_flow``: moving fuel (diffusion, SP_N/SDP_N, S_N on
+        2-D Cartesian and triangular grids, and 2D/1D), a
+        :class:`~garnet.precursor_drift.PrecursorFlow` (on a triangular
+        lattice built with the grid's TriGrid), a callable
         ``t -> PrecursorFlow`` or, with ``with_inputs=True``, ``(t, inputs)
         -> PrecursorFlow`` (a velocity from the host code, e.g. MOOSE
         variables mapped to inputs by ``moose_app(fields_in=...)``). Return
@@ -1025,9 +1026,6 @@ class _CoupledModel:
         if np.ndim(dt) != 0 or not float(dt) > 0.0:
             raise ValueError("dt must be one positive step width")
         if precursor_flow is not None:
-            if method == _transport.SN2D1D_METHOD:
-                raise NotImplementedError("precursor_flow (moving fuel) is not yet available "
-                                          f"for the {method!r} stepper")
             solver_kwargs = dict(solver_kwargs or {})
             if "precursor_flow" in solver_kwargs:
                 raise ValueError("precursor_flow was supplied both directly and in "

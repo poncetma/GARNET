@@ -9,14 +9,16 @@ transient model this as
 
 with a velocity field `u` given by the user or a coupled flow code (MOOSE),
 and an external loop that returns the fuel to the core inlet after a delay.
-It is available for diffusion, SP_N/SDP_N and the Cartesian S_N transients
-and their steppers.
+It is available for diffusion, SP_N/SDP_N, S_N (2-D Cartesian and
+triangular, 2-D or prisms) and 2D/1D transients and their steppers, on
+Cartesian, r-z and triangular (hex-lattice) grids.
 
 - **Code:** `garnet/precursor_drift.py`.
 - **Plan:** [model_api_expansion_plan.md](model_api_expansion_plan.md),
   "Future: moving precursors for liquid-fuelled reactors". Status is at the
   end of this page.
-- **Tests:** `tests/verification/test_precursor_drift.py`.
+- **Tests:** `tests/verification/test_precursor_drift.py`; triangular grids
+  and 2D/1D: `tests/verification/test_precursor_drift_tri_2d1d.py`.
 
 ## Use
 
@@ -57,6 +59,16 @@ zero in a reflector.
   those with outflow form the outlet.
 - **r-z grids:** the x axis is r and the y velocity must be zero. Volumes and
   areas are full annuli.
+- **Triangular lattices:** `PrecursorFlow(tri_grid, velocity)` builds a
+  `TriPrecursorFlow` on the `TriGrid` of a `TriReactor` (2-D or prisms),
+  `velocity` of shape `(3, *grid.shape)`. x and y are in the rasterizer's
+  frame (`garnet.hexraster.TriRaster`; `garnet.coupling.cell_centroids(grid,
+  raster)` gives the cell centroids to evaluate a field at), z along the
+  extrusion; a 2-D lattice takes no z flow. `face_velocity=(u_hyp, u_v, u_h[,
+  u_z])` gives the normal velocities per face family instead, along
+  `garnet.precursor_drift.TRI_FACE_NORMALS`. The lattice edges and the z ends
+  are the inlet and outlet: the flow does not wrap around a periodic
+  lattice.
 
 ### Coupled to MOOSE
 
@@ -173,7 +185,22 @@ rejected 12 times.
   including the drift's emission.
 - **The S_N step CMFD:** with `step_acceleration="auto"` it is used only on
   steps whose field is at rest; an explicit `"cmfd"` is refused.
-- **Rebalancing:** both transport steppers rebalance the steps that move.
+- **Triangular S_N:** the same as the Cartesian engine: the t = 0
+  eigenproblem by power iteration (Anderson-accelerated) with the drift's
+  emission in each group source; there is no step CMFD on triangles.
+- **2D/1D:** the t = 0 eigenproblem keeps its CMFD, which carries the axial
+  coupling. The drift's emission rides in a per-cell fission spectrum,
+  `chi_eff = chi + D(F) / F`, refreshed from every outer's fission source F
+  and seen by the planar sweeps, the CMFD (fine, coarse or device) and the
+  nodal closure alike; at the fixed point `chi_eff F = chi F + D(F)`
+  exactly. It needs F > 0 wherever precursors go (fuel cells): a flow into
+  non-fissile cells is refused. The nodal closure's per-step refit takes the
+  t = 0 `chi_eff` too, so at equilibrium it is the steady nodal problem
+  (with the material chi the drift's emission took the transverse leakage's
+  shape, and a null transient drifted 7e-3). The march is the S_N
+  stepper's, in the engine's stacked-plane layout (`DriftCoupling` maps it
+  to the grid's cells).
+- **Rebalancing:** the transport steppers rebalance the steps that move.
 
 **Rebalance.** The part of D linear in S is added to the rebalance's emission
 weight through one adjoint precursor solve per family, so the whole-core
@@ -191,13 +218,13 @@ start from rest matches the solver without flow until the pump starts.
 
 | | |
 |---|---|
-| Methods | diffusion (`TransientSolver`), SP_N/SDP_N (`TransientSPNSolver`, `TransientSDPNSolver`, `TransientSDP1Solver`), Cartesian S_N (`TransientSNSolver`, 2-D engine); their steppers; `Model.stepper(precursor_flow=)` and `Model.transient(solver_kwargs=dict(precursor_flow=...))` |
-| Grids | structured `Grid`: Cartesian and r-z (S_N: nz = 1) |
+| Methods | diffusion (`TransientSolver`), SP_N/SDP_N (`TransientSPNSolver`, `TransientSDPNSolver`, `TransientSDP1Solver`), S_N (`TransientSNSolver`: the 2-D Cartesian engine, the triangular engine in 2-D and on prisms), 2D/1D (`TransientSN2D1DSolver`, FD, SP3 and nodal axial closures); their steppers; `Model.stepper(precursor_flow=)` (`TriReactor` included) and `Model.transient(solver_kwargs=dict(precursor_flow=...))` |
+| Grids | structured `Grid`: Cartesian and r-z (S_N: nz = 1; 3-D through 2D/1D); `TriGrid` (diffusion, S_N, 2D/1D; the SP_N transients do not run on triangles) |
 | Time schemes | backward Euler, BDF2-BDF6, the theta-method / Crank-Nicolson; fixed or variable steps, graded BDF start, restarts, alignment times, adaptive BDF (diffusion: monolithic steps) |
 | Step solvers | diffusion: fixed point and monolithic, implicit feedback included |
 | Devices | CPU and GPU (the precursor solve runs on the host; fields move each sweep or product) |
-| Refused, with the reason | the FTM family; the adjoint, Wielandt shift and CMFD in the eigenproblem with drift (the S_N transient switches its t = 0 solve to power iteration); the S_N step CMFD on moving steps (explicit `"cmfd"`); flow into inactive cells; missing `chi_delayed` |
-| Not yet | 2D/1D, triangular S_N, hex and unstructured meshes, IQS, beta_eff and perturbation theory with drift |
+| Refused, with the reason | the FTM family; the adjoint, Wielandt shift and CMFD in the eigenproblem with drift (the S_N transients switch their t = 0 solve to power iteration; 2D/1D keeps its CMFD through chi_eff); the S_N step CMFD on moving steps (explicit `"cmfd"`); flow into inactive cells; 2D/1D: precursors reaching non-fissile cells; `initial_steady` with a moving field (S_N, 2D/1D); missing `chi_delayed` |
+| Not yet | unstructured meshes (`MeshModel`), IQS, beta_eff and perturbation theory with drift |
 
 ## Verification
 
@@ -273,6 +300,32 @@ the calibration, is predicted:
 
 Case: `garnet.benchmarks.msfr_cavity`; tests: `tests/benchmarks/test_msfr_cavity.py`; report: [vv/verification/code-to-code/msfr-cavity-drift](../vv/verification/code-to-code/msfr-cavity-drift/msfr-cavity-drift.pdf).
 
+**Triangular grids and 2D/1D** (`test_precursor_drift_tri_2d1d.py`):
+
+- **The lattice operator:** a uniform in-plane field is divergence-free to
+  1e-15 at any angle (per face or per cell alike); axial flow on prisms is
+  the Cartesian column to 1e-14; flow along the rows converges at first
+  order to the analytic once-through profile (0.153, 0.083, 0.043 at 8, 16,
+  32 rhombi a side); the level sweep and its adjoint are the LU solves; a
+  vortex (cycles) goes to the sparse LU.
+- **Triangular diffusion:** a radial torus of prisms with axial flow is the
+  Cartesian column with drift (k to 4e-12); the analytic 204.84 pcm loss to
+  1.5e-3 and 7.6e-4 at 100 and 200 layers.
+- **Triangular S_N:** the same analytic loss in an optically thin periodic
+  medium, to 3.0e-3 and 1.5e-3 at 50 and 100 layers; null transient 3e-12;
+  bit for bit at rest; the drift costs a fuel band 236 pcm.
+- **2D/1D:** identical layers with reflective ends and the same in-plane
+  flow are the 2-D S_N engine with drift, Cartesian and triangular, FD and
+  nodal: k to 3e-12 and 1e-13, a step-insertion transient's power to 9e-11
+  and 6e-11. Axial flow (130-137 pcm): null transients flat to their step
+  tolerance (FD 1e-9, nodal 5e-9 and 1.4e-8, as without flow), bit for bit
+  at rest. Checkpoint rollback and a fresh stepper restored from the bytes
+  continue the march to 1e-12.
+- **Broken on purpose:** a lattice face normal flipped; the drift's emission
+  left out of the triangular S_N eigenproblem; chi_eff kept out of the 2D/1D
+  CMFD; the nodal refit with the material chi; the stacked-layout index
+  ignored -- each fails tests.
+
 ## Limits
 
 - **Numerical diffusion:** first-order upwinding smears sharp concentration
@@ -282,7 +335,8 @@ Case: `garnet.benchmarks.msfr_cavity`; tests: `tests/benchmarks/test_msfr_cavity
   host and back, which is small next to the group solves for few families,
   but not free.
 - **Slower S_N start:** the S_N t = 0 eigenproblem with a moving field runs
-  without CMFD outer acceleration, so the steady solve is slower.
+  without CMFD outer acceleration, so the steady solve is slower (not
+  2D/1D, whose CMFD carries the drift).
 - **Adaptive start through a step:** the adaptive BDF start cannot get through
   an instantaneous large perturbation at t = 0 on the test slab
   (-500 pcm in one step: error 28 at min_dt), with or without flow. That is
