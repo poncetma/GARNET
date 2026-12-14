@@ -477,6 +477,55 @@ def test_gpu_backend_cmfd_and_amg_match_host():
     assert out[1][1] == pytest.approx(out[0][1], rel=1e-8)
 
 
+def test_amg_cmfd_is_the_same_for_two_builds():
+    """Two builds of one problem have the same AMG hierarchy and reach the
+    same eigenpair bit for bit on the CPU (issue 6). pyamg estimates the
+    spectral radius that weights its prolongation smoother from a random
+    start vector of NumPy's global generator;
+    ``garnet.linalg.smoothed_aggregation`` seeds the generator for the build
+    and puts its state back, so the caller's stream is the one it would have
+    been. The stacked mesh (860 cells) is larger than the coarsest level
+    pyamg may keep (500): on a smaller one there is no prolongation and
+    nothing is drawn.
+
+    Broken on purpose (scratch controls, 2026-12-14). The plain pyamg call:
+    the caller's next draw changes, the prolongations of the two builds
+    differ by 5e-5 to 5e-3 and the fluxes by 3e-11 to 2e-9 (five pairs; k
+    agrees to 6e-17, so the flux is the check). The state not put back: the
+    caller's draw changes. The seed left out, the state put back: the
+    prolongations differ, because the test draws between the two builds."""
+    pytest.importorskip("pyamg")
+    mats = isotropic_materials()
+    grid = TriGrid((10, 10, 2, 4), 2.1, height=5.4)
+    material_map = np.zeros(grid.shape, int)
+    material_map[6:, 6:] = 1
+
+    def build():
+        return TriSN2D1DSolver(grid, mats, material_map, n_polar=1, n_azi=4, device="cpu",
+                               axial_bc=("reflective", "vacuum"), cmfd_precond="amg")
+
+    first, second = build(), build()
+    state = np.random.get_state()
+    try:
+        np.random.seed(7)
+        expected = np.random.rand(4)
+        np.random.seed(7)
+        levels_1, coarse_1 = first._device_cmfd()._amg_hierarchy(0)
+        assert np.array_equal(np.random.rand(4), expected)      # the caller's stream
+        levels_2, coarse_2 = second._device_cmfd()._amg_hierarchy(0)
+    finally:
+        np.random.set_state(state)
+    assert len(levels_1) == len(levels_2) >= 1                  # pyamg coarsened
+    for (_, _, P_1, _), (_, _, P_2, _) in zip(levels_1, levels_2):
+        np.testing.assert_array_equal(P_1.toarray(), P_2.toarray())
+    np.testing.assert_array_equal(coarse_1, coarse_2)
+    a = first.solve(tol_k=1e-9, tol_source=1e-8)
+    b = second.solve(tol_k=1e-9, tol_source=1e-8)
+    assert a.converged and b.converged
+    assert a.k_eff == b.k_eff and a.n_sweeps == b.n_sweeps
+    np.testing.assert_array_equal(a.flux, b.flux)
+
+
 @pytest.mark.parametrize("k_factor", [0.6, 0.85])
 def test_wielandt_cmfd_finds_the_fundamental_mode_from_a_low_k(k_factor):
     """A k guess far below the CMFD eigenvalue puts a small shift below it,

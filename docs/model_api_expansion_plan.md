@@ -1006,6 +1006,24 @@ in this round.
       baseline), uninitialized buffers (bit-equal with every np.empty
       filled with NaN), process-wide caches (none on the path). The source
       is still open.
+    - 2026-12-14, later (issue #6, jin-li): the source is pyamg. With pyamg
+      installed, `cmfd_precond="auto"` is the AMG V-cycle, and pyamg weights
+      its prolongation smoother by a spectral radius estimated from a
+      random start vector of NumPy's global generator. Two hierarchies of
+      one matrix differ (prolongation entries by 2e-6 to 5e-3), and the
+      solves they precondition differ by their Krylov tolerance: up to 4e-9
+      in the steady flux on the Zen 5, where the 1e-9 comparison failed in
+      4 of 8 runs. With `cmfd_precond="lu"`, or without pyamg, two builds
+      are bit-equal there. The same on an Intel x86 with pyamg (2e-9; the
+      comparison failed in 5 of 6 runs) and on its CUDA GPU (3e-9, against
+      1e-14 with the generator seeded or with the LU).
+      `garnet.linalg.smoothed_aggregation` now builds the hierarchy with
+      the generator seeded and puts its state back (2D/1D CMFD and
+      `cmfd_solver="mg"`): two builds are bit-equal on the CPU with pyamg
+      too, and agree to round-off on the GPU. Both tests, and the
+      triangular cases of the nodal checkpoint test, compare bit for bit
+      on the CPU again (`_same`, `_same_tri` removed): 10 of 10 runs pass
+      on the Zen 5 and 4 of 4 on the Intel machine. Not checked on Grace.
   - Removal of the deprecated spellings: a later round.
 
 Verification for every method/scheme pair:

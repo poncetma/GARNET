@@ -57,17 +57,6 @@ def _same(a, b):
                                    atol=1e-12 * np.abs(b).max())
 
 
-def _same_tri(a, b):
-    """_same for the triangular 2D/1D path, which is not deterministic on the
-    CPU: two builds in one process differ by up to 4e-12 on an AMD Zen 5
-    (issue #6) and 9e-10 on Grace; bit-equal on an Intel x86 and on the GPU.
-    Compared to 1e-9 on every platform; the source is open
-    (docs/model_api_expansion_plan.md, T7 notes)."""
-    a, b = np.asarray(asnumpy(a)), np.asarray(asnumpy(b))
-    rtol = 1e-9 if DEVICE == "cpu" else TOL["tol_source"]     # the GPU: as _same
-    np.testing.assert_allclose(a, b, rtol=rtol, atol=1e-12 * np.abs(b).max())
-
-
 def _hot(t):
     return {FUEL.name: HOT} if t > 0 else {}
 
@@ -545,10 +534,11 @@ def test_tri_2d1d_is_the_hand_built_solver():
     raw = TriSN2D1DSolver(reactor.grid, reactor.materials, reactor.material_map,
                           active=reactor.active, axial_bc="vacuum", n_polar=2, n_azi=4,
                           device=DEVICE).solve(**TOL)
-    assert result.method == "sn-2d1d" and raw.n_sweeps > 0
-    # the sweep count follows the iterates: not compared (issue #6)
-    _same_tri(result.k_eff, raw.k_eff)
-    _same_tri(result.flux, np.asarray(asnumpy(raw.flux)).reshape(result.flux.shape))
+    assert result.method == "sn-2d1d" and result.sweeps == raw.n_sweeps > 0
+    # bit for bit on the CPU, also with the AMG preconditioner that pyamg
+    # brings: its hierarchy is built with a seeded generator (issue #6)
+    _same(result.k_eff, raw.k_eff)
+    _same(result.flux, np.asarray(asnumpy(raw.flux)).reshape(result.flux.shape))
     # Broken on purpose: reflective axial faces instead of the model's vacuum.
     reflected = _extruded("reflective").steady("sn-2d1d", device=DEVICE, transport=QUAD, **TOL)
     assert abs(1 / reflected.k_eff - 1 / raw.k_eff) * 1e5 > 1000
@@ -558,7 +548,7 @@ def test_tri_2d1d_is_the_hand_built_solver():
     raw_sp3 = TriSN2D1DSolver(reactor.grid, reactor.materials, reactor.material_map,
                               active=reactor.active, axial_bc="vacuum", n_polar=2, n_azi=4,
                               axial_solver="sp3", device=DEVICE).solve(**TOL)
-    _same_tri(sp3.k_eff, raw_sp3.k_eff)
+    _same(sp3.k_eff, raw_sp3.k_eff)
     assert sp3.k_eff != result.k_eff
 
 
@@ -621,10 +611,9 @@ def test_2d1d_stepper_is_the_transient_in_the_grid_layout(make):
     for _ in range(3):
         stepper.advance(DT)
     result = stepper.result()
-    same = _same_tri if make is _extruded else _same      # issue #6
     _same(result.times, whole.times)
-    same(result.power, whole.power)
-    same(result.flux, whole.raw.flux)
+    _same(result.power, whole.power)
+    _same(result.flux, whole.raw.flux)
     assert whole.power[-1] > 1.01                        # the step does something
     shape = tuple(model.grid.shape)
     density = np.asarray(asnumpy(stepper.fission_rate_density()))
@@ -648,9 +637,9 @@ def test_2d1d_nodal_checkpoint_continues_the_saved_march(make, axial):
     the next step refitted the drift from the discarded steps' closure, or
     the fresh stepper's t = 0 one: the rollback missed the power by 5.3e-3
     (tri) and 5.3e-3 (Cartesian) with axial diffusion, 8.8e-3 and 8.0e-3
-    with SDP1. With them: 0 on Cartesian planes, 6e-11 and 1e-10 on
-    triangular ones, where two uninterrupted marches of two builds already
-    differ by 4e-12 on the same machine."""
+    with SDP1. With them: 0 on Cartesian and on triangular planes (the
+    triangular 6e-11 and 1e-10 of 2026-12-11 were the AMG hierarchy of
+    issue #6, which differed from build to build)."""
     model = make().set_kinetics(KIN)
     nodal = SN2D1D(n_polar=2, n_azi=4, axial=axial, axial_discretization="nodal")
 
@@ -677,15 +666,11 @@ def test_2d1d_nodal_checkpoint_continues_the_saved_march(make, axial):
     first.restore_state(snapshot)
     fresh = stepper()
     fresh.restore_state(fresh.state_from_bytes(data))
-    # Cartesian planes: bit for bit on the CPU. Two builds of the triangular
-    # planes differ at round-off on some CPUs, so 1e-9 there. On the GPU two
-    # uninterrupted Cartesian marches already differ by 2.2e-9 from the first
-    # step (GH200, 2026-12-14), so the file's GPU tolerance; the missing
-    # checkpoint keys missed by 5.3e-3, 5e4 times that.
-    if DEVICE != "cpu":
-        rtol = TOL["tol_source"]
-    else:
-        rtol = 0.0 if make is _cartesian3d else 1e-9
+    # Bit for bit on the CPU. On the GPU two uninterrupted Cartesian marches
+    # already differ by 2.2e-9 from the first step (GH200, 2026-12-14), so
+    # the file's GPU tolerance; the missing checkpoint keys missed by
+    # 5.3e-3, 5e4 times that.
+    rtol = 0.0 if DEVICE == "cpu" else TOL["tol_source"]
     for name, march in (("rollback", first), ("fresh stepper", fresh)):
         for _ in range(3):
             march.advance(DT)

@@ -232,13 +232,13 @@ class StackedCMFD:
         operator, built once on the host and moved to the backend; coarsest
         level inverted densely on the backend."""
         if self._amg[g] is None:
-            import pyamg
+            from .linalg import smoothed_aggregation
             xp = self.xp
             ones = np.where(self.p._act_flat, 1.0, 0.0)
             A = asnumpy(self.matrix(g, ones, self.marshak_currents(g)).data)
             A = sp.csr_matrix((A, asnumpy(self._indices), asnumpy(self._indptr)),
                               shape=(self.N, self.N))
-            ml = pyamg.smoothed_aggregation_solver(A, max_coarse=500)
+            ml = smoothed_aggregation(A, max_coarse=500)
             if _debug():
                 print(f"    amg g={g}: levels={len(ml.levels)} "
                       f"operator complexity={ml.operator_complexity():.2f} "

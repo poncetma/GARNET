@@ -324,6 +324,25 @@ def test_3d_cmfd_multigrid_solver_matches_lu():
     assert mg.k_eff == pytest.approx(lu.k_eff, abs=1e-6)
 
 
+def test_3d_cmfd_multigrid_solver_is_the_same_for_two_builds():
+    # Two builds reach the same eigenpair bit for bit on the CPU: the pyamg
+    # hierarchy is built with a seeded generator
+    # (garnet.linalg.smoothed_aggregation). The mesh (768 cells) is larger
+    # than the coarsest level pyamg may keep (400), so pyamg coarsens and
+    # draws its random start vector. Broken on purpose (the plain pyamg call,
+    # 2026-12-14): 5 of 5 pairs differ, k by up to 9e-13 and the flux by up
+    # to 3e-11.
+    pytest.importorskip("pyamg")
+    grid = TriGrid(shape=(8, 8, 2, 6), side=3.0, height=18.0)
+    kw = dict(n_polar=4, n_azi=4, bc="vacuum", outer_acceleration="cmfd", cmfd_solver="mg",
+              device="cpu")
+    a = TriSNTransportSolver(grid, M1, **kw).solve(tol_k=1e-7, tol_source=1e-6)
+    b = TriSNTransportSolver(grid, M1, **kw).solve(tol_k=1e-7, tol_source=1e-6)
+    assert a.converged and b.converged
+    assert a.k_eff == b.k_eff
+    np.testing.assert_array_equal(a.flux, b.flux)
+
+
 def test_3d_levels_scb_matches_lu():
     # The 3D level-scheduled SCB sweep (engine="levels", GPU path) runs the
     # batched 3x3 corner-block solve with the corner DAG extended by axial cap

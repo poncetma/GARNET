@@ -3971,12 +3971,13 @@ class TriSNTransportSolver:
             xp = self.xp
             return lambda b: xp.asarray(solve(asnumpy(b)))
         try:
-            import pyamg
+            import pyamg  # noqa: F401
         except ImportError as e:                             # optional dependency
             raise ImportError("cmfd_solver='mg' needs pyamg (pip install pyamg) "
                               "-- the O(N) CMFD solve for large 3D meshes") from e
+        from .linalg import smoothed_aggregation
         xp = self.xp
-        ml = pyamg.smoothed_aggregation_solver(A.tocsr(), max_coarse=400)
+        ml = smoothed_aggregation(A.tocsr(), max_coarse=400)
         if xp is np:
             return lambda b: ml.solve(b, tol=1e-9, accel="bicgstab", maxiter=200)
         import cupyx.scipy.sparse as csp

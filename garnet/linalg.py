@@ -173,6 +173,29 @@ def clip_roundoff_negatives(X, rel=1e-10):
     return True
 
 
+def smoothed_aggregation(A, **options):
+    """pyamg's smoothed-aggregation hierarchy of ``A``, the same one for the
+    same matrix.
+
+    pyamg weights the Jacobi prolongation smoother by a spectral radius that
+    it estimates from a random start vector, drawn from NumPy's global
+    generator (Notes of ``pyamg.aggregation.jacobi_prolongation_smoother``).
+    Two hierarchies of one matrix therefore differ, and so does every solve
+    they precondition, by its Krylov tolerance and not by round-off: two
+    triangular 2D/1D eigensolves in one process differed by up to 4e-9 in the
+    flux (issue 6). The generator is seeded for the build and its state is put
+    back afterwards, so the caller's random stream is the one it would have
+    been without the call.
+    """
+    import pyamg
+    state = np.random.get_state()
+    np.random.seed(0)
+    try:
+        return pyamg.smoothed_aggregation_solver(A, **options)
+    finally:
+        np.random.set_state(state)
+
+
 def pcg_workspaces(operators, templates, *, fallback=False):
     """Build one compatible :class:`PCGWorkspace` per energy group."""
     if len(operators) != len(templates):
