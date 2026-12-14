@@ -150,8 +150,11 @@ def test_c5g7_pin_resolved_sdp3_example_reproduces_its_record_on_the_gpu():
     cpu = _carreno_run("c5g7-pin-SDP3-marshak-s4")
     ladder = _record("validation/carreno2024-sdpn/data/summary.json")["c5g7"]["ladder"]["SDP3"]
     out = _example("c5g7_sp3_sdp3").run(4, methods=("sdp3",), device="gpu")
-    assert out["k"]["sdp3"] == pytest.approx(row["k"], abs=1e-9)
-    assert out["k"]["sdp3"] == pytest.approx(cpu["k"], abs=1e-9)
+    # Both solves stop at tol_k = 1e-9, along different paths (the model API
+    # here, the record's own script there): measured 2.4e-9 apart on the
+    # GH200 (2026-12-14). Robin instead of Marshak vacuum moves k by ~3e-6.
+    assert out["k"]["sdp3"] == pytest.approx(row["k"], abs=5e-9)
+    assert out["k"]["sdp3"] == pytest.approx(cpu["k"], abs=5e-9)
     # MCNP: SDP3 sits 194 pcm below it at 4 cells per pin and 411 pcm below
     # in the record's mesh limit (k falls as the pins are refined).
     limit_gap = (ladder["kinf"] - out["k_mcnp"]) * 1e5
