@@ -13,7 +13,7 @@ The core solvers support:
 - SN transport on Cartesian, triangular/prism and 1-D spherical grids, hybrid
   SN/diffusion, and SN transients.
 - Neutron kinetics, coupled thermal transients, and quasi-static acceleration.
-- Frequency-domain neutron noise and first-order perturbation reactivity.
+- First-order perturbation reactivity.
 - SPH correction, including boundary discontinuity factors (hybrid SPH-DF),
   assembly discontinuity factors (ADF), pin-power reconstruction, and
   cross-section readers for Griffin, FEMFFUSION and Serpent 2 data.
@@ -100,7 +100,7 @@ published deterministic results, self-convergence) are *verification*;
 | Evidence | Report or study |
 |---|---|
 | Diffusion, SPN/SDPN, S_N, mesh convergence, adjoints, and SPH | [Core numerical verification](docs/verification_validation.md#core-numerical-verification) · [analytic records](vv/README.md#verification-analytic-exact-and-self-convergence) |
-| BIBLIS, IAEA-3D, VVER-440, TWIGL, Langenbuch, ANL kinetics, C5G7-TD, and noise (code-to-code) | [Reactor benchmark comparisons](docs/verification_validation.md#reactor-benchmark-comparisons) · [benchmark records](vv/README.md#verification-code-to-code-reactor-benchmarks) |
+| BIBLIS, IAEA-3D, VVER-440, TWIGL, Langenbuch, ANL kinetics, and C5G7-TD (code-to-code) | [Reactor benchmark comparisons](docs/verification_validation.md#reactor-benchmark-comparisons) · [benchmark records](vv/README.md#verification-code-to-code-reactor-benchmarks) |
 | Conduction, feedback, energy balance, and coupling | [Thermal and coupling checks](docs/verification_validation.md#thermal-and-coupling-checks) · [coupling records](vv/README.md#verification-coupling-and-multiphysics) |
 | Adaptive BDF, LRA-2D accuracy, and matched-error cost | [Rendered study (PDF)](vv/verification/code-to-code/lra2d-adaptive-bdf/lra2d-adaptive-bdf.pdf) · [data and reproduction](vv/verification/code-to-code/lra2d-adaptive-bdf/) |
 | 2D/1D transport on Takeda model 1 against MPACT on equal terms | [Rendered study (PDF)](vv/validation/takeda-2d1d-mpact/takeda-2d1d-mpact.pdf) · [data and reproduction](vv/validation/takeda-2d1d-mpact/) |
