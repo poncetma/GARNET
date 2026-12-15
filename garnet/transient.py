@@ -2969,7 +2969,8 @@ class TransientSDP1Solver:
               verbose: bool = False, time_scheme: str = "backward-euler",
               time_weight: float | None = None, bdf_restart_times=None,
               bdf_startup: str = "uniform", adaptive_bdf: dict | None = None,
-              initial_steady=None) -> TransientResult:
+              initial_steady=None, scatter_subsweeps: int | None = None,
+              rebalance: bool | None = None) -> TransientResult:
         """March from the steady SDP1 state at t=0 to t_end: the shared
         parameters and time schemes of :meth:`TransientSDPNSolver.solve`
         (BE, BDF1-6, theta/CN, adaptive BDF), the march of
@@ -2978,12 +2979,15 @@ class TransientSDP1Solver:
         stepper reproduces it to the step tolerance -- the same iteration, the
         time source summed in another order (x-z and r-z cores, tol_step 1e-10:
         6.4e-11 and 9.7e-12 relative after 8 steps;
-        results/time-unify/sdp1_snapshot.py). ``initial_steady``: as for
+        results/time-unify/sdp1_snapshot.py). ``initial_steady``,
+        ``scatter_subsweeps``, ``rebalance``: as for
         :meth:`TransientSDPNSolver.solve`."""
         from .spn_stepper import SDPNTransientStepper
         from .time_march import march
         stepper = SDPNTransientStepper(self, tol_step=tol_step, max_sweeps=max_sweeps,
                                        anderson_depth=anderson_depth,
+                                       scatter_subsweeps=scatter_subsweeps,
+                                       rebalance=rebalance,
                                        steady_kwargs=steady_kwargs, verbose=verbose,
                                        time_scheme=time_scheme, time_weight=time_weight,
                                        initial_steady=initial_steady)
@@ -3146,7 +3150,8 @@ class TransientSDPNSolver:
               verbose: bool = False, time_scheme: str = "backward-euler",
               time_weight: float | None = None, bdf_restart_times=None,
               bdf_startup: str = "uniform", adaptive_bdf: dict | None = None,
-              initial_steady=None) -> TransientResult:
+              initial_steady=None, scatter_subsweeps: int | None = None,
+              rebalance: bool | None = None) -> TransientResult:
         """March from the steady SDPN state at t=0 to t_end (see
         :meth:`TransientSolver.solve` for the shared parameters, with the same
         meaning: ``dt`` a constant width or a list of widths summing to
@@ -3161,11 +3166,22 @@ class TransientSDPNSolver:
         ``initial_steady``: a converged steady result of the same
         discretization (its ``solver`` and ``raw``, e.g. a model's
         ``steady(method)``) to start from instead of solving one; the
-        operators are checked to agree at t = 0."""
+        operators are checked to agree at t = 0.
+        ``scatter_subsweeps``, ``rebalance``: as for
+        :meth:`TransientSolver.solve` (Gauss-Seidel passes over the groups per
+        sweep, 6 by default with upscatter, else 1; whole-core rebalance, by
+        default with moving precursors only). On a strongly upscattering
+        library take the HP-MR settings of the diffusion step:
+        ``rebalance=True, anderson_depth=1, max_sweeps=4000`` (11-group HP-MR,
+        r1 z10, dt 0.1 s: 37 and 27 sweeps for the first two SP1 steps, as
+        diffusion, against 1339 and 1119 with the default Anderson step; one
+        pass per sweep did not converge in 4000)."""
         from .spn_stepper import SDPNTransientStepper
         from .time_march import march
         stepper = SDPNTransientStepper(self, tol_step=tol_step, max_sweeps=max_sweeps,
                                        anderson_depth=anderson_depth,
+                                       scatter_subsweeps=scatter_subsweeps,
+                                       rebalance=rebalance,
                                        steady_kwargs=steady_kwargs, verbose=verbose,
                                        time_scheme=time_scheme, time_weight=time_weight,
                                        initial_steady=initial_steady)

@@ -989,7 +989,7 @@ def _coupled_quasistatic(
         if shapes is not None:
             scheme = {k: v for k, v in (iqs_kwargs or {}).items()
                       if k in ("time_scheme", "time_weight", "tol_step", "max_sweeps",
-                               "anderson_depth")}
+                               "anderson_depth", "scatter_subsweeps", "rebalance")}
             return shapes.corrector(ctx, local_problem, width, substeps,
                                     start_flux if not hasattr(start_flux, "shape")
                                     else xp.asarray(start_flux), start_precursors,

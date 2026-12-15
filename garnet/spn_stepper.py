@@ -49,8 +49,8 @@ class SDPNTransientStepper(KineticsStepper):
 
     solver : a :class:`~garnet.transient.TransientSDPNSolver` (or SPN / SDP3
         subclass) -- grid, kinetics, order, boundary conditions, linear solver.
-    tol_step, max_sweeps, anderson_depth, steady_kwargs, verbose : as for
-        :meth:`TransientSDPNSolver.solve`.
+    tol_step, max_sweeps, anderson_depth, steady_kwargs, verbose,
+    scatter_subsweeps, rebalance : as for :meth:`TransientSDPNSolver.solve`.
     time_scheme, time_weight : the scheme, as for
         :func:`~garnet.timescheme.make_time_scheme` ("backward-euler",
         "bdf1".."bdf6", "crank-nicolson", "theta" with ``time_weight``).
@@ -63,12 +63,15 @@ class SDPNTransientStepper(KineticsStepper):
     def __init__(self, solver, *, tol_step: float = 1e-6, max_sweeps: int = 200,
                  anderson_depth: int = 5, steady_kwargs: dict | None = None,
                  verbose: bool = False, time_scheme: str = "backward-euler",
-                 time_weight: float | None = None, initial_steady=None):
+                 time_weight: float | None = None, initial_steady=None,
+                 scatter_subsweeps: int | None = None, rebalance: bool | None = None):
         from .timescheme import FrequencyTransform, ThetaMethod, make_time_scheme
         super().__init__(solver)
         self.tol_step = tol_step
         self.max_sweeps = max_sweeps
         self.anderson_depth = anderson_depth
+        self.scatter_subsweeps = scatter_subsweeps
+        self.rebalance = None if rebalance is None else bool(rebalance)
         self.steady_kwargs = steady_kwargs
         # a converged steady result of the same discretization (``solver``: its
         # eigen solver, ``raw``: its result; a garnet ModelResult has both):
@@ -461,7 +464,8 @@ class SDPNTransientStepper(KineticsStepper):
 
     # ---- one step ------------------------------------------------------------------
     def _step(self, t, n, dt):
-        from .transient import (_amplitude_error, _amplitude_tolerance, _anderson_mix,
+        from .transient import (_UPSCATTER_SUBSWEEPS,
+                                _amplitude_error, _amplitude_tolerance, _anderson_mix,
                                 _step_not_converged,
                                 _step_inner_floor)
         xp, kin, G, M = self.xp, self.solver.kinetics, self.G, self.M
@@ -543,6 +547,17 @@ class SDPNTransientStepper(KineticsStepper):
         rtol_floor = _step_inner_floor(
             fixed_total, emission_total, tol_step, amplitude_tol)
 
+        # Gauss-Seidel passes over the groups per sweep, as in
+        # TransientSolver.solve: with upscatter one ordered pass leaves the
+        # sweep a function of the incoming flux iterate, not of S alone, and
+        # Anderson on S loses its acceleration (11-group HP-MR, SP1, dt
+        # 0.1 s: not converged to 1e-8 in 4000 sweeps with one pass)
+        has_upscatter = any(fields.sigma_s[gf][g] is not None
+                            for g in range(G) for gf in range(g + 1, G))
+        n_sub = (int(self.scatter_subsweeps) if self.scatter_subsweeps
+                 else (_UPSCATTER_SUBSWEEPS if has_upscatter else 1))
+        rebalance = drift_now if self.rebalance is None else self.rebalance
+
         change = 1.0
         amplitude = np.inf
         confirming = False
@@ -554,36 +569,37 @@ class SDPNTransientStepper(KineticsStepper):
             if drift_now:
                 dsrc = drift.delayed(S, fields.chi, self._delayed)
             phi0 = [phi0_of(state[g]) for g in range(G)]
-            for g in range(G):
-                # Isotropic external source into phi0 (fission + delayed +
-                # in-scatter), distributed over the moment rows by the
-                # first column of c^(1); each row also carries its exact
-                # backward-Euler time source theta * time_weights . U_old.
-                q = w_fis[g] * S + dsrc[g]
-                for gf in range(G):
-                    sg = fields.sigma_s[gf][g]
-                    if gf != g and sg is not None:
-                        q += sg * phi0[gf]
-                if src_w is not None:
-                    q = q * src_w
-                rhs = xp.empty_like(state[g])
-                for i in range(M):
-                    rhs[i] = w_src[i] * q
-                    if tsrc[g][i] is not None:
-                        rhs[i] += tsrc[g][i]
-                state[g], n_it = self.solver._linsolve(
-                    ops[g].apply, rhs, state[g], ops[g].inv_diag, xp,
-                    rtol=rtol, precond=preconds[g])
-                self.inner_total += n_it
-                phi0[g] = phi0_of(state[g])
+            for _ in range(n_sub):
+                for g in range(G):
+                    # Isotropic external source into phi0 (fission + delayed +
+                    # in-scatter), distributed over the moment rows by the
+                    # first column of c^(1); each row also carries its exact
+                    # backward-Euler time source theta * time_weights . U_old.
+                    q = w_fis[g] * S + dsrc[g]
+                    for gf in range(G):
+                        sg = fields.sigma_s[gf][g]
+                        if gf != g and sg is not None:
+                            q += sg * phi0[gf]
+                    if src_w is not None:
+                        q = q * src_w
+                    rhs = xp.empty_like(state[g])
+                    for i in range(M):
+                        rhs[i] = w_src[i] * q
+                        if tsrc[g][i] is not None:
+                            rhs[i] += tsrc[g][i]
+                    state[g], n_it = self.solver._linsolve(
+                        ops[g].apply, rhs, state[g], ops[g].inv_diag, xp,
+                        rtol=rtol, precond=preconds[g])
+                    self.inner_total += n_it
+                    phi0[g] = phi0_of(state[g])
             G_S = fields.fission_source(phi0) / self.k0
             delta = G_S - S
             change = float(xp.sqrt(xp.sum(delta * delta) / xp.sum(G_S**2)))
             w_delta = float(xp.sum(w_tot * delta * rs))
             amplitude = _amplitude_error(fixed_total, w_delta)
-            if drift_now and fixed_total > 0.0 and fixed_total - w_delta > 0.0:
-                # whole-core rebalance, as the diffusion step with drift: the
-                # lagged transport slows the amplitude mode
+            if rebalance and fixed_total > 0.0 and fixed_total - w_delta > 0.0:
+                # whole-core rebalance, as the diffusion step (by default with
+                # drift only: the lagged transport slows the amplitude mode)
                 f = min(max(fixed_total / (fixed_total - w_delta), 0.5), 2.0)
                 G_S = G_S * f
                 for g in range(G):

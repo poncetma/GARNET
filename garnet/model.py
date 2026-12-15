@@ -814,7 +814,7 @@ class _CoupledModel:
         """Solve neutron kinetics from a time-zero critical equilibrium.
 
         ``method`` is ``"diffusion"`` (default), an SP_N/SDP_N name (``"sp3"``,
-        ``"sdp3"``, ...; Cartesian and r-z models) or ``"sn"``
+        ``"sdp3"``, ...; Cartesian, r-z and triangular models) or ``"sn"``
         (``transport=SN(...)``; TriReactor and 2-D Model). Every method takes
         the time schemes of ``TimeControl(scheme=..., weight=...,
         startup=..., adaptive=AdaptiveBDF(...))``, ``event_times`` and a list

@@ -349,8 +349,11 @@ def transient_solver(model, method, problem_at, kinetics, device, transport, sol
             kw["order"] = order
 
         def two_arrays(t):                    # the SP_N transients take (materials, map)
-            materials, material_map, mix, _ = problem_at(t)
-            if mix is not None:
+            # at= may return two arrays or four (with the volume mixing), as
+            # for diffusion
+            spec = tuple(problem_at(t))
+            materials, material_map = spec[:2]
+            if len(spec) > 2 and spec[2] is not None:
                 raise NotImplementedError("SP_N/SDP_N transients have no volume mixing")
             return materials, material_map
 

@@ -356,8 +356,13 @@ class SDPNShapeFamily(SDPNShapes):
 
         transient = self.transient(ctx.grid, two_arrays, ctx.kinetics)
         dt = width / substeps
+        # the diffusion corrector's step settings beyond two groups (rebalanced
+        # Picard, 6 scatter passes): with upscatter the default Anderson step
+        # needs about 35x the sweeps (11-group HP-MR, SP1 and diffusion alike)
+        tuned = ({"rebalance": True, "anderson_depth": 1, "max_sweeps": 4000,
+                  "scatter_subsweeps": 6} if ctx.materials[0].n_groups > 2 else {})
         stepper = started_sdpn_stepper(transient, start_shape, start_precursors, k0, steady,
-                                       dt=dt, **{**self.corrector_options, **scheme})
+                                       dt=dt, **{**tuned, **self.corrector_options, **scheme})
         for _ in range(substeps):
             stepper.advance(dt)
         result = stepper.result()

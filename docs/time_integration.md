@@ -46,6 +46,16 @@ A setting a method lacks raises; nothing is silently ignored. The models each
 method runs on are listed under
 [transient methods](model_api.md#transient-methods-and-mesh-kinetics).
 
+The diffusion and SP_N/SDP_N steps share their fixed-point settings:
+`tol_step`, `max_sweeps`, `anderson_depth`, `scatter_subsweeps` (Gauss-Seidel
+passes over the groups per sweep; 6 by default when the library has
+upscatter, else 1) and `rebalance` (whole-core rebalance; by default only for
+the steps of a moving precursor field). On a strongly upscattering library
+(the 11-group HP-MR) take `rebalance=True, anderson_depth=1,
+max_sweeps=4000`: the default Anderson step needs about 35 times the sweeps
+there, for diffusion and SP_N alike, and the rebalance does not combine with
+Anderson mixing.
+
 ## Schemes
 
 `TimeControl(scheme=...)` is `"backward-euler"` (the default),

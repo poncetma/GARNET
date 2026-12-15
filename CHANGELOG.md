@@ -50,9 +50,23 @@ The work plan and its rationale are in
 
 - `TransientSolver.solve(rebalance=)` defaults to `None`: off as before,
   except for the steps of a moving precursor field.
+- **The SP_N/SDP_N transient step takes the diffusion step's settings for
+  upscattering libraries:** `scatter_subsweeps` (Gauss-Seidel passes over
+  the groups per sweep; default 6 with upscatter, else 1, as diffusion) and
+  `rebalance` (whole-core rebalance; default with moving precursors only),
+  on `TransientSPNSolver`/`TransientSDPNSolver`/`TransientSDP1Solver.solve`,
+  their steppers and `transient(method=...)`. With one pass per sweep an
+  11-group HP-MR SP1 step did not converge in 4000 sweeps; with the HP-MR
+  settings of the diffusion step (`rebalance=True, anderson_depth=1`) SP1
+  takes the diffusion step's sweeps. Results with upscatter change within
+  the step tolerance. The quasi-static SP_N/SDP_N corrector takes the
+  diffusion corrector's settings beyond two groups, and `iqs_kwargs` passes
+  `scatter_subsweeps` and `rebalance` to it.
 
 ### Fixed
 
+- `transient(method="sp3", at=...)` (every SP_N/SDP_N method) takes an
+  `at(t)` returning two arrays, as diffusion does; it required four.
 - **Periodic triangular S_N through the Model API:** `TriReactor(bc="periodic")`
   wraps the lattice to a torus for `method="sn"` (steady and transient, CPU LU
   engine), as `TriSNTransportSolver(bc="periodic")` does. On prisms the two
