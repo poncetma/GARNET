@@ -36,10 +36,11 @@ the r-z Marshak face without its metric weight R about 3.6e5x.
 import numpy as np
 import pytest
 
-from garnet import Grid, Material, SP3EigenSolver
+from garnet import Grid, Material
 from garnet.benchmarks import sp3_semianalytic as sa
 from garnet.solver import Fields, SDP2EigenSolver, SDP3EigenSolver, SP5EigenSolver, \
     SP7EigenSolver
+from garnet.solver import _SP3Block as SP3Block  # the deprecated block
 
 TIGHT = dict(tol_k=1e-12, tol_source=1e-11)
 M = sa.medium(sa.TABLE1)
@@ -62,7 +63,7 @@ def _grid_bc(geometry, size, n):
             (("reflective", "vacuum"), "reflective", "reflective"))
 
 
-def _solve(geometry, size, n, cls=SP3EigenSolver, material=None, **kw):
+def _solve(geometry, size, n, cls=SP3Block, material=None, **kw):
     grid, bc = _grid_bc(geometry, size, n)
     if geometry == "cylinder":
         kw.setdefault("marshak_vacuum", True)
@@ -200,7 +201,6 @@ def test_rz_marshak_face_weight_break_fails(monkeypatch):
     """The coupled Marshak term on the r-z outer face carries the face's metric
     weight R (as the stencil's Robin faces do). Weight 1 instead of R misses
     the critical cylinder by about 17,900 pcm."""
-    import garnet.sp3 as sp3_module
     from garnet import spn
     orig = spn._marshak_faces
 
@@ -209,7 +209,8 @@ def test_rz_marshak_face_weight_break_fails(monkeypatch):
         n, R = grid.shape[0], grid.size[0]
         return [(i, K / R if int(i[0][0]) == n - 1 else K) for i, K in out]
 
-    monkeypatch.setattr(sp3_module, "_marshak_faces", unweighted)
+    # (the blocks reach it through spn._vacuum_blocks since 2026-12-15)
+    monkeypatch.setattr(spn, "_marshak_faces", unweighted)
     size, k_bound, _, _ = CASES["cylinder"]
     k, _ = _solve("cylinder", size, 800)
     assert abs(k - sa.eigenvalue(M, "cylinder", size)) * 1e5 > 3 * k_bound
@@ -285,4 +286,4 @@ def test_anisotropic_scattering_needs_the_true_total():
     m = Material(diffusion=[1.0], sigma_a=[0.01], nu_sigma_f=[0.02],
                  sigma_s_moments=np.array([0.4, 0.1]).reshape(-1, 1, 1))
     with pytest.raises(ValueError, match="total"):
-        SP3EigenSolver(grid, m, bc="vacuum", device="cpu", anisotropic_scattering=True)
+        SP3Block(grid, m, bc="vacuum", device="cpu", anisotropic_scattering=True)

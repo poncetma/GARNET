@@ -87,10 +87,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from garnet import (TriDiffusionEigenSolver, TriSP3EigenSolver,
-                   flux_weighted_homogenize, region_average, sph_correct)
+from garnet import TriDiffusionEigenSolver, flux_weighted_homogenize, region_average, sph_correct
 from garnet.benchmarks.hpmr import (BE_REFLECTOR, CENTRAL, DRUM_ABSORBER, DRUM_BE,
                                     FUEL, build_hpmr2d)
+from garnet.tri import _TriSP3Block as TriSP3Block  # the deprecated block
 
 # corrected regions: everything but the void and the vacuum-facing Be reflector
 INTERIOR = (FUEL, CENTRAL, DRUM_BE, DRUM_ABSORBER)
@@ -100,7 +100,7 @@ THERMAL = -1
 TIGHT = dict(tol_k=1e-9, tol_source=1e-8)
 
 
-def run_sph(p, reference_cls=TriSP3EigenSolver):
+def run_sph(p, reference_cls=TriSP3Block):
     """Fixed-k SPH of coarse TriDiffusion against ``reference_cls`` on ``p``.
 
     One region per material type; the mixed arc fraction goes to the

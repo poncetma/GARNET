@@ -30,7 +30,7 @@ import time
 
 import numpy as np
 
-from garnet import (TriDiffusionEigenSolver, TriSP3EigenSolver, apply_sph_factors,
+from garnet import (TriDiffusionEigenSolver, TriSP3UEigenSolver, apply_sph_factors,
                     flux_weighted_homogenize, region_average, sph_correct)
 from garnet.benchmarks.hpmr import build_hpmr2d, hpmr_assembly_zones
 from garnet.power import fission_energy_xs
@@ -46,7 +46,7 @@ def reference(angle):
     """Fine TriSP3 reference, homogenized per zone."""
     p = build_hpmr2d(refine=ref_refine, drum_angle_deg=angle, absorber="polar")
     z = hpmr_assembly_zones(p)
-    r = TriSP3EigenSolver(p.grid, p.materials, p.material_map, active=p.active,
+    r = TriSP3UEigenSolver(p.grid, p.materials, p.material_map, active=p.active,
                           mask_bc=p.mask_bc, mix_material=p.mix_material,
                           mix_weight=p.mix_weight, device=device).solve(**TIGHT)
     assert r.converged

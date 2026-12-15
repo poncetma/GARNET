@@ -19,9 +19,10 @@ weights on the adjoint path gives a wrong importance and eigenvalue.
 import numpy as np
 import pytest
 
-from garnet import (Grid, Material, SDP1EigenSolver, SDP2EigenSolver,
-                    SDP3EigenSolver, SP3EigenSolver, SP5EigenSolver)
+from garnet import Grid, Material, SDP2EigenSolver, SDP3EigenSolver, SP5EigenSolver
 from garnet.solver import SDPNEigenSolver
+from garnet.solver import _SP3Block as SP3Block  # the deprecated block
+from garnet.solver import _SDP1Block as SDP1Block  # the deprecated block
 
 TIGHT = dict(tol_k=1e-12, tol_source=1e-11, max_outer=20000,
              inner_rtol_floor=1e-13)
@@ -44,8 +45,8 @@ HYBRID[3:7] = True
 SDPN1 = type("SDPN1", (SDPNEigenSolver,), {"_order": 1})
 
 CASES = [
-    ("sp3-vacuum", SP3EigenSolver, VAC, {}),
-    ("sdp1-vacuum", SDP1EigenSolver, VAC, {}),
+    ("sp3-vacuum", SP3Block, VAC, {}),
+    ("sdp1-vacuum", SDP1Block, VAC, {}),
     ("sdpn1-marshak", SDPN1, VAC, {"marshak_vacuum": True}),
     # Per-moment Robin vacuum must be asked for: the default is coupled
     # Marshak wherever it applies, which made these two cases and sdp3-vacuum
@@ -60,7 +61,7 @@ CASES = [
     ("sdp3-marshak", SDP3EigenSolver, VAC, {"marshak_vacuum": True}),
     ("sdp3-congruence", SDP3EigenSolver, FIXED, {}),
     ("sp5-marshak", SP5EigenSolver, VAC, {"marshak_vacuum": True}),
-    ("sp3-hybrid", SP3EigenSolver, VAC, {"hybrid_mask": HYBRID}),
+    ("sp3-hybrid", SP3Block, VAC, {"hybrid_mask": HYBRID}),
     ("sdp2-hybrid", SDP2EigenSolver, VAC,
      {"hybrid_mask": HYBRID, "symmetrize": False}),
     ("sdp3-hybrid-confined", SDP3EigenSolver, VAC,

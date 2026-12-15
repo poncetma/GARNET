@@ -308,8 +308,14 @@ slab) converges at second order to the Cartesian slab
 (`tests/verification/test_sp3_u_form.py`). With it the two-moment SP3 block
 (`TriSP3EigenSolver(marshak_vacuum=True)`, `TransientSP3Solver(marshak_vacuum=True)`)
 and the U-form SP3 agree to the solver tolerance, so a model's `"sp3"` is the
-U-form `SP3UEigenSolver`/`TriSP3UEigenSolver` on Cartesian and triangular
-grids (r-z keeps the block). On a small leaky hex core the coupled term moves
+U-form `SP3UEigenSolver`/`TriSP3UEigenSolver` on every grid, and its `"sdp1"`
+the U-form `SDP1UEigenSolver`/`TriSDP1UEigenSolver` (the dedicated blocks are
+deprecated). r-z grids apply the coupled term by default too since then (the
+outer radius and the z ends; a vacuum active mask keeps the per-moment term):
+there the U-form equals the SP3 block with `marshak=True` to 6e-11. The SDP1
+block has no coupled term (its Marshak matrix is not symmetric in the
+`(Φ1, φ2)` basis): it equals the U-form only where no vacuum term enters, and
+the U-form SDP1 with Marshak runs GMRES. On a small leaky hex core the coupled term moves
 SP3 and SP5 by +173 and +176 pcm against the per-moment one.
 `marshak_vacuum=False` selects the per-moment Robin term, which is 52–73 pcm
 low on the leaky Brantley–Larsen core and depends on the moment variables it

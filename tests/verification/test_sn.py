@@ -22,8 +22,8 @@ Four checks, mirroring how the 1D reference is trusted:
 import numpy as np
 import pytest
 
-from garnet import (DiffusionEigenSolver, Grid, Material, SP3EigenSolver,
-                   SDP1EigenSolver, SNTransportSolver, k_infinite, quadrature_2d)
+from garnet import (DiffusionEigenSolver, Grid, Material, SP3UEigenSolver,
+                   SDP1UEigenSolver, SNTransportSolver, k_infinite, quadrature_2d)
 
 # 2D on the structured grid: vacuum in x, y and reflective (no leakage) in z.
 BC3 = (("vacuum", "vacuum"), ("vacuum", "vacuum"), "reflective")
@@ -117,7 +117,7 @@ def test_transport_correction_and_sp3_bracket():
     # diffusion -> transport gap without crossing it.
     grid, mats, mmap = _absorber_block(BLOCK_CELLS)
     kdiff = _kdiff(DiffusionEigenSolver, grid, mats, mmap)
-    ksp3 = _kdiff(SP3EigenSolver, grid, mats, mmap)
+    ksp3 = _kdiff(SP3UEigenSolver, grid, mats, mmap)
     n_polar, n_azi = BLOCK_QUADRATURE
     r = SNTransportSolver(grid, mats, material_map=mmap, n_polar=n_polar,
                           n_azi=n_azi, bc="vacuum").solve(tol_k=1e-8, tol_source=1e-7)

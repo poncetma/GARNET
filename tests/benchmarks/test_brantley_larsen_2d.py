@@ -22,11 +22,12 @@ vv/validation/carreno2024-sdpn/.
 import numpy as np
 import pytest
 
-from garnet import (Grid, Material, DiffusionEigenSolver, SP3EigenSolver,
-                   SP5EigenSolver, SP7EigenSolver, SDP1EigenSolver,
-                   SDP2EigenSolver, SDP3EigenSolver)
+from garnet import (Grid, Material, DiffusionEigenSolver, SP5EigenSolver, SP7EigenSolver,
+                    SDP2EigenSolver, SDP3EigenSolver)
 from garnet.operator import _SDPN_C
 from garnet.solver import SDPNEigenSolver
+from garnet.solver import _SP3Block as SP3Block  # the deprecated block
+from garnet.solver import _SDP1Block as SDP1Block  # the deprecated block
 
 PAPER = {"SP1": 0.77680, "SP3": 0.79904, "SP5": 0.80280, "SP7": 0.80354,
          "SDP1": 0.80161, "SDP2": 0.80373, "SDP3": 0.80402}
@@ -53,12 +54,12 @@ class _SDP1Marshak(SDPNEigenSolver):
 
 # The paper's boundary: the coupled Marshak vacuum, every solver's default
 # except the dedicated SDP1 (run through the general order-1 block instead).
-MARSHAK_DEFAULT = {"SP1": DiffusionEigenSolver, "SP3": SP3EigenSolver,
+MARSHAK_DEFAULT = {"SP1": DiffusionEigenSolver, "SP3": SP3Block,
                    "SP5": SP5EigenSolver, "SP7": SP7EigenSolver, "SDP1": _SDP1Marshak,
                    "SDP2": SDP2EigenSolver, "SDP3": SDP3EigenSolver}
 # The per-moment Robin vacuum, kept for comparison.
-ROBIN = {"SP3": SP3EigenSolver, "SP5": SP5EigenSolver, "SP7": SP7EigenSolver,
-         "SDP1": SDP1EigenSolver, "SDP2": SDP2EigenSolver, "SDP3": SDP3EigenSolver}
+ROBIN = {"SP3": SP3Block, "SP5": SP5EigenSolver, "SP7": SP7EigenSolver,
+         "SDP1": SDP1Block, "SDP2": SDP2EigenSolver, "SDP3": SDP3EigenSolver}
 
 
 def _k80(cls, **kw):
@@ -76,7 +77,7 @@ def keff():
 
 @pytest.fixture(scope="module")
 def keff_robin():
-    return {name: _k80(cls, **({} if cls is SDP1EigenSolver else {"marshak_vacuum": False}))
+    return {name: _k80(cls, **({} if cls is SDP1Block else {"marshak_vacuum": False}))
             for name, cls in ROBIN.items()}
 
 
@@ -156,7 +157,7 @@ class _SDP3FEMFFUSION(SDP3EigenSolver):
     _coeffs = {**_SDPN_C, 3: _FFN_SDP3}
 
 
-MARSHAK = {"SP1": DiffusionEigenSolver, "SP3": SP3EigenSolver, "SP5": SP5EigenSolver,
+MARSHAK = {"SP1": DiffusionEigenSolver, "SP3": SP3Block, "SP5": SP5EigenSolver,
            "SP7": SP7EigenSolver, "SDP1": _SDP1Marshak, "SDP2": SDP2EigenSolver,
            "SDP3": SDP3EigenSolver, "SDP3-FEMFFUSION": _SDP3FEMFFUSION}
 

@@ -15,8 +15,7 @@ import pytest
 
 from garnet import SN, HexLattice, Kinetics, Material, Model
 from garnet.sn import SNTransportSolver
-from garnet.transient import (TransientSDP1Solver, TransientSDPNSolver, TransientSNSolver,
-                              TransientSPNSolver)
+from garnet.transient import TransientSDPNSolver, TransientSNSolver, TransientSPNSolver
 from garnet.tri_sn import TriSNTransportSolver
 
 FUEL = Material(name="fuel", diffusion=[1.4, 0.4], sigma_a=[0.010, 0.080],
@@ -49,7 +48,7 @@ def _hot(t):
     return {"fuel": HOT} if t > 0 else {}
 
 
-SPN = {"sp3": (TransientSPNSolver, dict(order=1)), "sdp1": (TransientSDP1Solver, {}),
+SPN = {"sp3": (TransientSPNSolver, dict(order=1)), "sdp1": (TransientSDPNSolver, dict(order=1)),
        "sdp3": (TransientSDPNSolver, dict(order=3))}
 
 
@@ -191,7 +190,8 @@ def test_transport_initial_steady(method, kw):
     starts from the given steady solve -- no eigen solve of its own -- and
     equals the transient that solves the same steady state itself. The
     steady "sp3" is the dedicated SP3 block, mapped into the transient's
-    U-form (k0 agrees to 2e-11: two equal discretizations, each converged)."""
+    U-form (k0 agrees to 2e-11: two equal discretizations, each converged);
+    since 2026-12-15 the steady "sp3" and "sdp1" are the U-form themselves."""
     model = _model()
     device = DEVICE if method == "sn" else "cpu"
     tight = SN_TIGHT if method == "sn" else TIGHT

@@ -17,7 +17,7 @@ import time
 
 import numpy as np
 
-from garnet import (Grid, Material, DiffusionEigenSolver, SDP1EigenSolver,
+from garnet import (Grid, Material, DiffusionEigenSolver, SDP1UEigenSolver,
                    SDP2EigenSolver, SDP3EigenSolver)
 
 
@@ -66,7 +66,7 @@ def main():
           f"blade, reflective BC\n")
 
     results = {}
-    for name, cls in [("diffusion", DiffusionEigenSolver), ("SDP1", SDP1EigenSolver),
+    for name, cls in [("diffusion", DiffusionEigenSolver), ("SDP1", SDP1UEigenSolver),
                       ("SDP2", SDP2EigenSolver), ("SDP3", SDP3EigenSolver)]:
         results[name] = solve(cls, n)
 

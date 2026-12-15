@@ -20,7 +20,7 @@ import numpy as np
 from scipy.linalg import solve_banded
 from scipy.sparse.linalg import LinearOperator, gmres
 
-from garnet import (Grid, Material, DiffusionEigenSolver, SDP1EigenSolver,
+from garnet import (Grid, Material, DiffusionEigenSolver, SDP1UEigenSolver,
                    SDP2EigenSolver, SDP3EigenSolver)
 
 # --- materials (Table 1) -------------------------------------------------------
@@ -220,7 +220,7 @@ def main():
     ref_th = resample(x_ref, phi_ref[:, 1], x)             # thermal flux ref
     ref_th_n = norm_shape(ref_th)
 
-    methods = [("diffusion", DiffusionEigenSolver), ("SDP1", SDP1EigenSolver),
+    methods = [("diffusion", DiffusionEigenSolver), ("SDP1", SDP1UEigenSolver),
                ("SDP2", SDP2EigenSolver), ("SDP3", SDP3EigenSolver)]
     hdr = f"{'method':10s}{'k':>12s}{'dk (pcm)':>11s}{'th-flux RMSE':>14s}{'time (s)':>10s}{'in-iter':>9s}"
     print(hdr)

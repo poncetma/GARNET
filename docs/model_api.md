@@ -953,9 +953,10 @@ come from `"sp1"`-`"sp7"`, `"sdp2"`, `"sdp3"` or `"sn"` (neutron-only; with
 
 On a `TriReactor` the SP_N/SDP_N transients use the triangular moment stencil
 of the steady `TriSP*`/`TriSDP*` solvers, and each starts from
-`steady(method)`'s state bit for bit. `"sp3"` is the U-form SP3
-(`TriSP3UEigenSolver`, `TransientSPNSolver(order=1)`) on triangular and
-Cartesian models since 15 December 2026; with the coupled Marshak vacuum,
+`steady(method)`'s state bit for bit. `"sp3"` and `"sdp1"` are the U-form
+SP3 and SDP1 (`TriSP3UEigenSolver`/`SP3UEigenSolver`,
+`TriSDP1UEigenSolver`/`SDP1UEigenSolver`, `TransientSPNSolver(order=1)`,
+`TransientSDPNSolver(order=1)`) on every model since 15 December 2026; with the coupled Marshak vacuum,
 which every triangular SP_N/SDP_N solve now applies by default, it equals the
 dedicated two-moment block (`TriSP3EigenSolver(marshak_vacuum=True)`) to the
 solver tolerance. `marshak_vacuum=False` (in `solver_kwargs`) gives the former

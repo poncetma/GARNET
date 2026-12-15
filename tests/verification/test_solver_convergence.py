@@ -23,7 +23,7 @@ from garnet import Grid, Material, SDP3EigenSolver
 from garnet.benchmarks.biblis import build_biblis
 from garnet.benchmarks.iaea import build_iaea
 from garnet.materials import PWR_TWO_GROUP
-from garnet.solver import DiffusionEigenSolver, SP3EigenSolver
+from garnet.solver import DiffusionEigenSolver, SP3UEigenSolver
 
 
 @pytest.fixture(scope="module")
@@ -94,7 +94,7 @@ def _masked_box():
     return grid, active, bc
 
 
-@pytest.mark.parametrize("cls", [DiffusionEigenSolver, SP3EigenSolver])
+@pytest.mark.parametrize("cls", [DiffusionEigenSolver, SP3UEigenSolver])
 def test_excised_cells_carry_no_source(cls):
     grid, active, bc = _masked_box()
     core = Material(diffusion=[1.3], sigma_a=[0.03], nu_sigma_f=[0.035])

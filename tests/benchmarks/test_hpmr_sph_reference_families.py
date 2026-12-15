@@ -42,14 +42,16 @@ of diffusion solves (~40 s in all on one CPU thread). Run with
 import numpy as np
 import pytest
 
-from garnet import TriSDP1EigenSolver, TriSDP2EigenSolver, TriSP3EigenSolver
+from garnet import TriSDP2EigenSolver
 from garnet.benchmarks.hpmr import DRUM_ABSORBER, build_hpmr2d
 from test_hpmr_sph import check_sph, run_sph
+from garnet.tri import _TriSP3Block as TriSP3Block  # the deprecated block
+from garnet.tri import _TriSDP1Block as TriSDP1Block  # the deprecated block
 
 # The three matched-DoF transport references SPH can fold into diffusion.
 REFERENCE_FAMILIES = {
-    "SP3": TriSP3EigenSolver,
-    "SDP1": TriSDP1EigenSolver,
+    "SP3": TriSP3Block,
+    "SDP1": TriSDP1Block,
     "SDP2": TriSDP2EigenSolver,
 }
 STATES = {"in": 0.0, "out": 180.0}       # drums inserted / withdrawn

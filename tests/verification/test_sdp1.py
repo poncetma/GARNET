@@ -17,22 +17,13 @@ media, while reducing exactly to diffusion (k_infinity) in an infinite medium.
 import numpy as np
 import pytest
 
-from garnet import (
-    Grid,
-    Material,
-    PWR_TWO_GROUP,
-    DiffusionEigenSolver,
-    SP1EigenSolver,
-    SP3EigenSolver,
-    SP5EigenSolver,
-    SP7EigenSolver,
-    SDP1EigenSolver,
-    SDP2EigenSolver,
-    SDP3EigenSolver,
-    k_infinite,
-)
+from garnet import (Grid, Material, PWR_TWO_GROUP, DiffusionEigenSolver, SP1EigenSolver,
+                    SP5EigenSolver, SP7EigenSolver, SDP2EigenSolver, SDP3EigenSolver,
+                    k_infinite)
 from garnet.operator import SP3GroupOperator
 from garnet.solver import SDPNEigenSolver, SPNEigenSolver
+from garnet.solver import _SP3Block as SP3Block  # the deprecated block
+from garnet.solver import _SDP1Block as SDP1Block  # the deprecated block
 
 TIGHT = dict(tol_k=1e-9, tol_source=1e-8)
 
@@ -117,7 +108,7 @@ def test_sdp1_reflective_reduces_to_k_infinity():
     """In an infinite medium phi2 = 0 (flat flux), so the second-moment
     coefficient is irrelevant and SDP1 -- like SP3 -- collapses to diffusion."""
     grid = Grid(shape=(8, 8, 8), size=(90.0, 90.0, 90.0))
-    r = SDP1EigenSolver(grid, PWR_TWO_GROUP, bc="reflective",
+    r = SDP1Block(grid, PWR_TWO_GROUP, bc="reflective",
                         device="cpu").solve(**TIGHT)
     assert r.k_eff == pytest.approx(k_infinite(PWR_TWO_GROUP), abs=1e-6)
 
@@ -127,8 +118,8 @@ def test_sdp1_is_distinct_from_sp3_and_diffusion_on_a_finite_core():
     grid = Grid(shape=(24, 24, 24), size=(40.0, 40.0, 40.0))
     kw = dict(device="cpu")
     kd = DiffusionEigenSolver(grid, PWR_TWO_GROUP, **kw).solve(**TIGHT).k_eff
-    k3 = SP3EigenSolver(grid, PWR_TWO_GROUP, **kw).solve(**TIGHT).k_eff
-    kdp = SDP1EigenSolver(grid, PWR_TWO_GROUP, **kw).solve(**TIGHT).k_eff
+    k3 = SP3Block(grid, PWR_TWO_GROUP, **kw).solve(**TIGHT).k_eff
+    kdp = SDP1Block(grid, PWR_TWO_GROUP, **kw).solve(**TIGHT).k_eff
     assert abs(kdp - k3) > 1e-5, "SDP1 and SP3 unexpectedly identical"
     assert abs(kdp - kd) > 1e-5, "SDP1 and diffusion unexpectedly identical"
 
@@ -140,8 +131,8 @@ def test_sdp1_beats_sp3_toward_transport_in_heterogeneous_media():
     slab."""
     grid, mats, mmap = _hetero_slab()
     kd = _solve(DiffusionEigenSolver, grid, mats, mmap)
-    k3 = _solve(SP3EigenSolver, grid, mats, mmap)
-    kdp = _solve(SDP1EigenSolver, grid, mats, mmap)
+    k3 = _solve(SP3Block, grid, mats, mmap)
+    kdp = _solve(SDP1Block, grid, mats, mmap)
     assert kd > k3 > kdp, f"expected diffusion > SP3 > SDP1, got {kd}, {k3}, {kdp}"
     # The SP3->SDP1 shift is the transport correction from the 7/9 coefficient:
     # a real, few-tens-of-pcm effect, much smaller than the diffusion->SP3 gap.
@@ -160,7 +151,7 @@ def test_general_uform_order1_matches_symmetric_sdp1():
     independently derived symmetric two-moment SDP1 block to round-off,
     validating the coefficient/source-distribution recipe at order 1."""
     grid, mats, mmap = _hetero_slab()
-    k_sym = _solve(SDP1EigenSolver, grid, mats, mmap)
+    k_sym = _solve(SDP1Block, grid, mats, mmap)
     k_gen = _solve(_SDP1General, grid, mats, mmap)
     assert k_gen == pytest.approx(k_sym, abs=1e-6)
 
@@ -230,7 +221,7 @@ def test_spn_uform_order1_matches_dedicated_sp3():
     reuse."""
     grid, mats, mmap = _hetero_slab()
     assert _solve(_SP3General, grid, mats, mmap) == pytest.approx(
-        _solve(SP3EigenSolver, grid, mats, mmap), abs=1e-6)
+        _solve(SP3Block, grid, mats, mmap), abs=1e-6)
 
 
 @pytest.mark.parametrize("solver_cls", [SP5EigenSolver, SP7EigenSolver])

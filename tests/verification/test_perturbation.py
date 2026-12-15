@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from garnet import (DiffusionEigenSolver, Grid, Material, PWR_TWO_GROUP,
-                   SP3EigenSolver, first_order_reactivity)
+                   SP3UEigenSolver, first_order_reactivity)
 from garnet.benchmarks.hpmr import build_hpmr2d, _placeholder_materials
 from garnet.tri import TriDiffusionEigenSolver
 
@@ -79,7 +79,7 @@ def test_first_order_on_rz_grid_is_volume_weighted():
 
 def test_block_solvers_are_rejected_clearly():
     grid = Grid(shape=(8, 8, 1), size=(40.0, 40.0, 1.0))
-    sp3 = SP3EigenSolver(grid, PWR_TWO_GROUP, device="cpu")
+    sp3 = SP3UEigenSolver(grid, PWR_TWO_GROUP, device="cpu")
     fwd = sp3.solve()
     with pytest.raises(TypeError, match="diffusion-family"):
         first_order_reactivity(sp3, fwd, fwd, sp3)

@@ -640,6 +640,23 @@ def _unpack_problem(spec, mix_material, mix_weight):
                      f"got {len(spec)} elements")
 
 
+#: Wielandt shift (delta k, adaptive mode) of the quasi-static adjoint shape
+#: solves unless adjoint_kwargs sets one (see _coupled_quasistatic)
+QS_ADJOINT_WIELANDT_SHIFT = 0.05
+
+
+def _takes_wielandt(solver):
+    """True when ``solver.solve`` accepts a Wielandt shift (the power-iteration
+    eigen solvers; not the S_N engines) and no moving precursor field forbids
+    it."""
+    import inspect
+    try:
+        params = inspect.signature(solver.solve).parameters
+    except (TypeError, ValueError):
+        return False
+    return "wielandt_shift" in params and getattr(solver, "delayed_drift", None) is None
+
+
 def _coupled_quasistatic(
         ctx, t_end, dt, *, problem_at=None, dt_thermal=None,
         initial_coupled=None, steady_kwargs=None, shape_kwargs=None,
@@ -881,6 +898,16 @@ def _coupled_quasistatic(
                              "quasi-static transients")
     adjoint_options = dict(ctx.eigen_kwargs)
     adjoint_options.update(adjoint_kwargs or {})
+    # The adjoint power iteration runs without Anderson (it can lock onto a
+    # subdominant importance mode), so it converges at the dominance ratio:
+    # ~1700 outers on the VVER-440 at t = 0, past max_outer (2000) at the
+    # ramp's shape updates. A Wielandt shift (adaptive, 0.05) takes 45-51
+    # outers there and 22 on the 11-group HP-MR, the same eigenpair, 2-6x
+    # faster (2026-12-15). Default wherever the shape solver takes one;
+    # adjoint_kwargs={"wielandt_shift": None} keeps the plain iteration.
+    if "wielandt_shift" not in adjoint_options and _takes_wielandt(anchor_solver):
+        adjoint_options.update(wielandt_shift=QS_ADJOINT_WIELANDT_SHIFT,
+                               wielandt_mode="adaptive")
     reserved = {"adjoint", "state0"} & adjoint_options.keys()
     if reserved:
         raise ValueError("adjoint_kwargs cannot set "

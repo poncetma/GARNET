@@ -703,7 +703,7 @@ def test_axial_sp3_column_matches_the_cartesian_sp3_solver(axial_bc):
     (1, 1, nz) grid with reflective sides, and setting phi2 to zero
     reproduces the diffusion eigensolver. Negative control: Marshak cross
     terms dropped -> k off by 1.3e-4 / 9.5e-5 (tolerance 2e-9)."""
-    from garnet import DiffusionEigenSolver, Grid, SP3EigenSolver
+    from garnet import DiffusionEigenSolver, Grid, SP3UEigenSolver
     from garnet.axial_diffusion import AxialDiffusionOperator
     from garnet.axial_sp3 import AxialSP3Operator
 
@@ -721,7 +721,7 @@ def test_axial_sp3_column_matches_the_cartesian_sp3_solver(axial_bc):
     ops = {"sp3": AxialSP3Operator(1 / (3 * st), st, st, H / nz, axial_bc),
            "diffusion": AxialDiffusionOperator(1 / (3 * st), 0 * st, H / nz, axial_bc)}
     grid = Grid((1, 1, nz), (1.0, 1.0, H))
-    for name, cls in (("sp3", SP3EigenSolver), ("diffusion", DiffusionEigenSolver)):
+    for name, cls in (("sp3", SP3UEigenSolver), ("diffusion", DiffusionEigenSolver)):
         ref = cls(grid, mats, mm.reshape(1, 1, nz), bc=("reflective", "reflective", axial_bc),
                   device="cpu").solve(tol_k=1e-12, tol_source=1e-11).k_eff
         L = np.zeros((G * nz, G * nz))

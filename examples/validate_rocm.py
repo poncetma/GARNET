@@ -25,7 +25,7 @@ from garnet import kernels
 from garnet.backend import asnumpy, get_backend, synchronize
 from garnet.grid import Grid
 from garnet.materials import Kinetics, Material
-from garnet.solver import DiffusionEigenSolver, SP3EigenSolver
+from garnet.solver import DiffusionEigenSolver, SP3UEigenSolver
 from garnet.transient import TransientSolver
 
 EIGEN_KW = dict(tol_k=1e-9, tol_source=1e-8, max_outer=500)
@@ -84,7 +84,7 @@ def factory(kind, size, device, hpmr_refine):
         solver = TransientSolver(grid, at, kin, **kwargs)
         return lambda: solver.solve(t_end=.003, dt=.001, tol_step=1e-8,
                                      steady_kwargs=EIGEN_KW)
-    cls = DiffusionEigenSolver if kind in ("diffusion", "diffusion3d") else SP3EigenSolver
+    cls = DiffusionEigenSolver if kind in ("diffusion", "diffusion3d") else SP3UEigenSolver
     solver = cls(grid, mats, mmap, **kwargs)
     return lambda: solver.solve(**EIGEN_KW)
 

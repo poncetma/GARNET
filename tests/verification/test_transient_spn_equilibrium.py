@@ -23,8 +23,8 @@ import numpy as np
 import pytest
 
 from garnet import Grid, Kinetics, Material
-from garnet.transient import (TransientSDP1Solver, TransientSDPNSolver,
-                              TransientSolver, TransientSPNSolver)
+from garnet.transient import TransientSDPNSolver, TransientSolver, TransientSPNSolver
+from garnet.transient import _TransientSDP1Block as TransientSDP1Block  # the deprecated block
 
 FUEL = Material(name="fuel", diffusion=[1.4, 0.4], sigma_a=[0.010, 0.08],
                 nu_sigma_f=[0.007, 0.135], chi=[0.97, 0.03],
@@ -60,7 +60,7 @@ _SPECTRA = {
 
 _SOLVERS = {
     "diffusion": (TransientSolver, {}),
-    "sdp1": (TransientSDP1Solver, {}),
+    "sdp1": (TransientSDP1Block, {}),
     "sdpn1": (TransientSDPNSolver, dict(order=1)),
     "sdp2": (TransientSDPNSolver, dict(order=2)),
     "sdp3": (TransientSDPNSolver, dict(order=3)),

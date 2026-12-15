@@ -138,9 +138,9 @@ def test_local_rayleigh_projection_recovers_uniform_absorption_worth():
 
 def test_projections_reject_block_solvers_clearly():
     """SP3/SPN/SDPN carry a moment-vector state, not a scalar flux."""
-    from garnet import SP3EigenSolver
+    from garnet import SP3UEigenSolver
 
-    sp3 = SP3EigenSolver(GRID, [BASE], bc="reflective", device="cpu")
+    sp3 = SP3UEigenSolver(GRID, [BASE], bc="reflective", device="cpu")
     flux = np.ones((1,) + GRID.shape)
     with pytest.raises(TypeError, match="diffusion-family"):
         project_effective_kinetics(sp3, flux, flux, KIN, k0=1.0)

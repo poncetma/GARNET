@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 
-from garnet import DiffusionEigenSolver, SP3EigenSolver
+from garnet import DiffusionEigenSolver, SP3UEigenSolver
 from garnet.benchmarks import K_REFERENCE_2D, build_c5g7_2d
 
 s = int(sys.argv[1]) if len(sys.argv) > 1 else 2
@@ -31,7 +31,7 @@ def pin_powers(res):
 print(f"C5G7 2D quarter core: {nx} x {ny} cells x 7 groups")
 print(f"transport reference k_eff = {K_REFERENCE_2D:.5f}, max pin power ~2.50\n")
 
-for name, cls in [("diffusion", DiffusionEigenSolver), ("SP3", SP3EigenSolver)]:
+for name, cls in [("diffusion", DiffusionEigenSolver), ("SP3", SP3UEigenSolver)]:
     solver = cls(prob.grid, prob.materials, prob.material_map,
                  bc=prob.bc, device=device)
     res = solver.solve(tol_k=1e-6, tol_source=1e-5)

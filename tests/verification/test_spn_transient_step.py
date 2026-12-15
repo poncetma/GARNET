@@ -90,9 +90,16 @@ def test_upscatter_needs_more_than_one_pass_per_sweep(core):
 
 
 def test_sp1_is_the_diffusion_step(core):
-    sp1, diffusion = _run(core, "sp1", **REBALANCED), _run(core, "diffusion", **REBALANCED)
+    """With the per-moment vacuum term SP1 is diffusion's arithmetic (power
+    1.7e-12 apart); the coupled Marshak term, the default on both cores since
+    2026-12-15, is the same boundary applied as a separate term, so the two
+    transients agree to the step tolerance instead (4.5e-9 on Grace)."""
+    robin = dict(REBALANCED, solver_kwargs={"marshak_vacuum": False})
+    sp1, diffusion = _run(core, "sp1", **robin), _run(core, "diffusion", **REBALANCED)
     assert list(sp1.step_iterations) == list(diffusion.step_iterations)
     np.testing.assert_allclose(sp1.power, diffusion.power, rtol=1e-10)    # 1.7e-12
+    marshak = _run(core, "sp1", **REBALANCED)
+    np.testing.assert_allclose(marshak.power, diffusion.power, rtol=1e-8)
     plain = _run(core, "sp1")
     # the default Anderson step: the same answer to its tolerance (1.5e-10)
     np.testing.assert_allclose(plain.power, diffusion.power, rtol=1e-8)

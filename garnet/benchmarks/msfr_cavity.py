@@ -332,8 +332,8 @@ def beta_effective(adjoint, flux, precursors, k):
 
 def adjoint(method: str, cells: int):
     """The static adjoint flux (diffusion or SP3 scalar importance)."""
-    from ..solver import DiffusionEigenSolver, SP3EigenSolver
-    cls = {"diffusion": DiffusionEigenSolver, "sp3": SP3EigenSolver}[method]
+    from ..solver import DiffusionEigenSolver, SP3UEigenSolver
+    cls = {"diffusion": DiffusionEigenSolver, "sp3": SP3UEigenSolver}[method]
     g = grid(cells)
     r = cls(g, [material()], np.zeros(g.shape, dtype=int), bc=BC, device="cpu").solve(
         adjoint=True, tol_k=1e-11, tol_source=1e-10)

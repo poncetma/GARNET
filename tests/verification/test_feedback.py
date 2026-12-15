@@ -361,7 +361,7 @@ def test_tabulated_feedback_clamps_outside_the_evaluated_range():
 
 def test_hook_is_inherited_by_the_triangular_and_sp3_solvers():
     from garnet.benchmarks.hpmr import build_hpmr2d
-    from garnet import TriDiffusionEigenSolver, TriSP3EigenSolver
+    from garnet import TriDiffusionEigenSolver, TriSP3UEigenSolver
 
     p = build_hpmr2d(refine=2, drum_angle_deg=180.0, absorber="polar")
     fb = ThermalFeedback(t_ref=[T_REF] * len(p.materials),
@@ -370,7 +370,7 @@ def test_hook_is_inherited_by_the_triangular_and_sp3_solvers():
     common = dict(active=p.active, mask_bc=p.mask_bc,
                   mix_material=p.mix_material, mix_weight=p.mix_weight,
                   device="cpu")
-    for cls in (TriDiffusionEigenSolver, TriSP3EigenSolver):
+    for cls in (TriDiffusionEigenSolver, TriSP3UEigenSolver):
         cold = cls(p.grid, p.materials, p.material_map, **common).solve(
             tol_k=1e-9, tol_source=1e-8)
         hot = cls(p.grid, p.materials, p.material_map, xs_update=hook,

@@ -22,7 +22,7 @@ import sys
 import time
 
 from garnet.benchmarks import build_hpmr2d, hpmr_transport_mask
-from garnet.tri import TriDiffusionEigenSolver, TriSP3EigenSolver
+from garnet.tri import TriDiffusionEigenSolver, TriSP3UEigenSolver
 
 refine = int(sys.argv[1]) if len(sys.argv) > 1 else 6
 device = sys.argv[2] if len(sys.argv) > 2 else "cpu"
@@ -58,8 +58,8 @@ kd, ks, kh = {}, {}, {}
 td = ts = th = 0.0
 for a in angles:
     kd[a], dt, _ = run(TriDiffusionEigenSolver, a); td += dt
-    ks[a], dt, _ = run(TriSP3EigenSolver, a); ts += dt
-    kh[a], dt, _ = run(TriSP3EigenSolver, a, hybrid_mask="drum"); th += dt
+    ks[a], dt, _ = run(TriSP3UEigenSolver, a); ts += dt
+    kh[a], dt, _ = run(TriSP3UEigenSolver, a, hybrid_mask="drum"); th += dt
 
 
 def rho(k, a):

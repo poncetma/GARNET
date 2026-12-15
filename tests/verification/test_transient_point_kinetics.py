@@ -21,9 +21,9 @@ from functools import lru_cache
 import numpy as np
 import pytest
 
-from garnet import (DiffusionEigenSolver, Grid, Kinetics, Material, Model,
-                   TransientSolver, TransientSDP1Solver)
+from garnet import DiffusionEigenSolver, Grid, Kinetics, Material, Model, TransientSolver
 from garnet import TimeControl
+from garnet.transient import _TransientSDP1Block as TransientSDP1Block  # the deprecated block
 
 D, SIGMA_A, NU_SIGMA_F = 1.3, 0.030, 0.035
 BASE = Material(name="1g", diffusion=[D], sigma_a=[SIGMA_A], nu_sigma_f=[NU_SIGMA_F])
@@ -605,7 +605,7 @@ def test_sdp1_unperturbed_transient_stays_steady():
     """The steady SDP1 state is an exact fixed point of the transient block: with
     no perturbation the power holds at 1, confirming the two-moment time terms
     and the block RHS are mutually consistent."""
-    res = TransientSDP1Solver(GRID, lambda t: ([BASE], None), KIN,
+    res = TransientSDP1Block(GRID, lambda t: ([BASE], None), KIN,
                               device="cpu").solve(t_end=0.5, dt=0.05)
     assert np.allclose(res.power, 1.0, atol=1e-5), res.power
 
@@ -657,7 +657,7 @@ def test_sdpn_transient_order1_matches_dedicated_sdp1():
     d_sigma_a = 0.3 * BETA * NU_SIGMA_F
     prob = absorption_step_problem(d_sigma_a)
     kw = dict(t_end=0.02, dt=1e-3)
-    p_ded = TransientSDP1Solver(GRID, prob, KIN, device="cpu").solve(**kw).power
+    p_ded = TransientSDP1Block(GRID, prob, KIN, device="cpu").solve(**kw).power
     p_gen = TransientSDPNSolver(GRID, prob, KIN, order=1,
                                 device="cpu").solve(**kw).power
     assert np.allclose(p_ded, p_gen, rtol=0, atol=2e-5), \
@@ -688,14 +688,14 @@ def test_sdp1_transient_tracks_point_kinetics_and_diffusion():
     incomplete row-1 time term, not a transport effect."""
     from scipy.integrate import solve_ivp
 
-    k0 = TransientSDP1Solver(GRID, lambda t: ([BASE], None), KIN,
+    k0 = TransientSDP1Block(GRID, lambda t: ([BASE], None), KIN,
                              device="cpu").solve(t_end=1e-3, dt=1e-3).k0
     a = NU_SIGMA_F / k0
     rho_dollars = 0.5
     d_sigma_a = rho_dollars * BETA * a
 
     t_end, dt = 0.5, 1e-4
-    res = TransientSDP1Solver(GRID, absorption_step_problem(d_sigma_a), KIN,
+    res = TransientSDP1Block(GRID, absorption_step_problem(d_sigma_a), KIN,
                               device="cpu").solve(t_end=t_end, dt=dt)
 
     rhs = lambda t, y: [V * ((d_sigma_a - BETA * a) * y[0] + LAM * y[1]),

@@ -953,7 +953,22 @@ class TriSP3EigenSolver(SP3EigenSolver):
     that triangular diffusion misses -- e.g. it serves as the transport
     reference for SPH homogenization on the HP-MR core. Same interface and ~2x
     the per-group work of :class:`TriDiffusionEigenSolver`; the scalar flux is
-    phi0 = Phi1 - 2 phi2 (moment state carried internally)."""
+    phi0 = Phi1 - 2 phi2 (moment state carried internally).
+
+    Deprecated (2026-12-15): use :class:`TriSP3UEigenSolver`, a TriReactor's
+    ``"sp3"``, which equals this block run with ``marshak_vacuum=True`` to
+    the solver tolerance and applies that coupled vacuum term by default (this
+    block's default is the per-moment Robin term). The class stays as the
+    base of :class:`TriSDP1EigenSolver`."""
+
+    def __init__(self, *args, **kwargs):
+        if type(self) is TriSP3EigenSolver:
+            import warnings
+            warnings.warn("TriSP3EigenSolver is deprecated; use TriSP3UEigenSolver (the SP_N "
+                          "family at order 1, a TriReactor's \"sp3\"; its default vacuum term "
+                          "is the coupled Marshak one, this block's marshak_vacuum=True)",
+                          DeprecationWarning, stacklevel=2)
+        super().__init__(*args, **kwargs)
 
     def _build_operators(self, grid, diffusion, sigma_t, removal, bc):
         D1, sig2, sig3 = self._sp3_moment_data(diffusion)
@@ -966,6 +981,11 @@ class TriSP3EigenSolver(SP3EigenSolver):
                                      marshak=self._marshak,
                                      sigma2=sig2[g], sigma3=sig3[g])
                     for g in range(self.n_groups)]
+
+
+class _TriSP3Block(TriSP3EigenSolver):
+    """The triangular SP3 block without its deprecation warning: garnet's own
+    uses (TransientSP3Solver's steady state)."""
 
 
 class TriSDP1EigenSolver(TriSP3EigenSolver):
@@ -981,6 +1001,19 @@ class TriSDP1EigenSolver(TriSP3EigenSolver):
 
     _sp_variant = "sdp1"
 
+    def __init__(self, *args, **kwargs):
+        if type(self) is TriSDP1EigenSolver:
+            import warnings
+            warnings.warn("TriSDP1EigenSolver is deprecated; use TriSDP1UEigenSolver (the "
+                          "SDP_N family at order 1, a TriReactor's \"sdp1\")",
+                          DeprecationWarning, stacklevel=2)
+        super().__init__(*args, **kwargs)
+
+
+class _TriSDP1Block(TriSDP1EigenSolver):
+    """The triangular SDP1 block without its deprecation warning (garnet's
+    own uses)."""
+
 
 class TriSDPNEigenSolver(SDPNEigenSolver):
     """Simplified double-PN (SDPN, N=2/3) solver on the triangular mesh: the
@@ -988,6 +1021,14 @@ class TriSDPNEigenSolver(SDPNEigenSolver):
     moment's in-plane leakage discretized by :class:`TriGroupOperator`."""
 
     _moment_op_cls = TriGroupOperator
+
+
+class TriSDP1UEigenSolver(TriSDPNEigenSolver):
+    """SDP1 (2-moment U-form) k-eigenvalue solver on the triangular mesh: a
+    TriReactor's ``"sdp1"`` (2026-12-15), with the coupled Marshak vacuum of
+    :func:`tri_marshak_faces` by default."""
+
+    _order = 1
 
 
 class TriSDP2EigenSolver(TriSDPNEigenSolver):

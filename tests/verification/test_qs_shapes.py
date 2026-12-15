@@ -212,16 +212,17 @@ def test_iqs_sees_the_moment_projection(monkeypatch):
     assert _iqs_errors("sp3", (2.5e-3,))[0] > 1e-4
 
 
-def test_model_sp3_quasistatic_is_the_sp3_transient_at_shape_dt_dt():
+@pytest.mark.parametrize("method", ["sp3", "sdp1"])
+def test_model_sp3_quasistatic_is_the_sp3_transient_at_shape_dt_dt(method):
     """transient(method="sp3", time=TimeControl(quasistatic=...)) through the model API: the
     SP3 shapes and corrector, equal to transient(method="sp3") when
-    shape_dt == dt."""
+    shape_dt == dt; "sdp1" too since it is the U-form SDP1 (2026-12-15)."""
     from garnet import Model
     grid, mats, mmap = _core("cartesian")
     model = Model.from_grid(grid, mats, mmap, bc=BC, kinetics=KIN)
     hot = mats[0].replace(name="hot", sigma_a=[0.010, 0.0795])
     kw = dict(materials_at=lambda t: {"fuel": hot} if t > 0 else {}, device=DEVICE,
-              method="sp3", steady_kwargs=EIG)
+              method=method, steady_kwargs=EIG)
     full = model.transient(0.01, 2.5e-3, tol_step=1e-11, **kw)
     iqs = model.transient(0.01, 2.5e-3, time=TimeControl(quasistatic=QuasiStatic(shape_dt=0.0025)),
                           iqs_kwargs={"tol_step": 1e-11}, **kw)

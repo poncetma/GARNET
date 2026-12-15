@@ -30,9 +30,10 @@ The work plan and its rationale are in
   `stepper(...)` for every SP_N/SDP_N method, moving precursors and
   quasi-static shapes included. `TransientSP3Solver`: SP3 on the
   two-moment block of `SP3EigenSolver`.
-- `SP3UEigenSolver` / `TriSP3UEigenSolver`: SP3 in the U-form of the SP_N
-  family (order 1), now a model's `"sp3"`; `TransientSDP1Solver` and
-  `TransientSP3Solver` take `marshak_vacuum`.
+- `SP3UEigenSolver` / `TriSP3UEigenSolver` and `SDP1UEigenSolver` /
+  `TriSDP1UEigenSolver`: SP3 and SDP1 in the U-form of the SP_N/SDP_N
+  families (order 1), now a model's `"sp3"` and `"sdp1"`;
+  `TransientSDP1Solver` and `TransientSP3Solver` take `marshak_vacuum`.
 - `garnet.time_march`'s start-up predictor subtracts a stepper's
   `precursor_transport_rates()` when it has one (moving fuel); the base
   `KineticsStepper` returns None without a moving field.
@@ -61,7 +62,31 @@ The work plan and its rationale are in
   Cartesian or triangular model's `steady("sp3")`, `transient(method="sp3")`
   and quasi-static `"sp3"` shapes run `SP3UEigenSolver`/`TriSP3UEigenSolver`
   and `TransientSPNSolver(order=1)`, which equal the dedicated two-moment block
-  with the same boundary to the solver tolerance; r-z models keep the block.
+  with the same boundary to the solver tolerance, on r-z models too.
+- **r-z SP_N/SDP_N take the coupled Marshak vacuum by default** (outer radius
+  and z ends; a vacuum active mask keeps the per-moment term): r-z SP3 moves
+  +163 pcm on a small test cylinder. `marshak_vacuum=False` restores the
+  per-moment term.
+- **A model's `"sdp1"` is the U-form SDP1** (`SDP1UEigenSolver` /
+  `TriSDP1UEigenSolver`, `TransientSDPNSolver(order=1)`), steady, transient
+  and quasi-static shapes (now available for `"sdp1"`). It carries the
+  coupled Marshak vacuum, which the dedicated block cannot (+270 pcm on a
+  small leaky hex core); that block is non-symmetric, so the solve runs GMRES
+  (about 4x the CG time of the per-moment block there; `spn_precondition=1`
+  halves it). With reflective, zero-flux or periodic boundaries the two agree
+  to the solver tolerance.
+- **Quasi-static adjoint shapes take a Wielandt shift by default** (0.05,
+  adaptive) wherever the shape solver accepts one: the adjoint power
+  iteration runs without Anderson and converged at the dominance ratio
+  (about 1700 outers on the VVER-440 at t = 0; past `max_outer` at the
+  Ramp_hex shape updates, so SP3/SDP3 quasi-static runs failed). Now 45-51
+  outers there and 22 on the 11-group HP-MR, the same eigenpair, 2-6x faster.
+  `adjoint_kwargs={"wielandt_shift": None}` keeps the plain iteration.
+  On the VVER-440 Ramp_hex (r2) the SP3 and SDP3 quasi-static runs now
+  finish; with 0.1 s between shapes their power peak is 7% above the full
+  transient's, as diffusion's is 9%, and 0.6% (0.25% diffusion) with a shape
+  every 0.02 s step: the shape interval, not the method.
+
 - `TransientSolver.solve(rebalance=)` defaults to `None`: off as before,
   except for the steps of a moving precursor field.
 - **The SP_N/SDP_N transient step takes the diffusion step's settings for
@@ -77,8 +102,21 @@ The work plan and its rationale are in
   diffusion corrector's settings beyond two groups, and `iqs_kwargs` passes
   `scatter_subsweeps` and `rebalance` to it.
 
+### Deprecated
+
+- The dedicated two-moment blocks `SP3EigenSolver`, `TriSP3EigenSolver`,
+  `TransientSP3Solver`, `SDP1EigenSolver`, `TriSDP1EigenSolver` and
+  `TransientSDP1Solver`: use `SP3UEigenSolver`, `TriSP3UEigenSolver`,
+  `TransientSPNSolver(order=1)`, `SDP1UEigenSolver`, `TriSDP1UEigenSolver` and
+  `TransientSDPNSolver(order=1)` (equivalence:
+  `tests/verification/test_sp3_u_form.py`).
+
 ### Fixed
 
+- The coupled Marshak vacuum no longer slows the GPU SP_N/SDP_N solves: the
+  term is folded into the block's fused coupling stack instead of a gather,
+  batched M x M product and scatter per apply (HP-MR r2 z30, GH200, 8 BDF2
+  steps: SP3 57.7 -> 19.6 s, SDP3 132 -> 45 s; Marshak off: 20.1 s).
 - `transient(method="sp3", at=...)` (every SP_N/SDP_N method) takes an
   `at(t)` returning two arrays, as diffusion does; it required four.
 - **Periodic triangular S_N through the Model API:** `TriReactor(bc="periodic")`

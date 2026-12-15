@@ -27,7 +27,7 @@ iterations and timings, with the code's provenance.
   absorption of two control-assembly positions ramps 0.118870 -> 0.016917 over
   [0, 1] s and back over [1, 2] s. 2-D, 2 groups, BDF2, dt 0.02 s to 3 s,
   tol_step 1e-7, the default Anderson step with 4000 sweeps, on the CPU.
-  ``-iqs``: quasi-static, shape every 0.1 s.
+  ``-iqs``: quasi-static, shape every 0.1 s (``-iqs0.05``: every 0.05 s).
 """
 
 from __future__ import annotations
@@ -41,7 +41,10 @@ import time
 
 import numpy as np
 
-REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+# the node-local copy a cluster job runs in (slurm/run_with_done.sh sets it),
+# else the checkout this script sits in
+REPO = os.environ.get("GARNET_REPO") or os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 sys.path[:0] = [REPO, os.path.join(REPO, "tools")]
 
 from garnet import AdaptiveBDF, QuasiStatic, TimeControl  # noqa: E402
@@ -135,9 +138,12 @@ def run(case):
         kw = dict(method=method, at=p.problem_at, device=device, steady_kwargs=steady)
         time_control = dict(scheme="bdf2")
         step = dict(max_sweeps=4000, tol_step=tol_step)
-        if variant == "iqs":
-            time_control["quasistatic"] = QuasiStatic(shape_dt=0.1)
+        if variant is not None and variant.startswith("iqs"):
+            # "iqs": a shape every 0.1 s; "iqs0.05": every 0.05 s
+            shape_dt = float(variant[3:]) if len(variant) > 3 else 0.1
+            time_control["quasistatic"] = QuasiStatic(shape_dt=shape_dt)
             kw["iqs_kwargs"] = step
+            rec["shape_dt"] = shape_dt
         else:
             kw.update(step)
         recorder = None

@@ -31,8 +31,8 @@ import numpy as np
 
 from garnet import asnumpy
 
-from garnet import (TriDiffusionEigenSolver, TriSDP1EigenSolver,
-                   TriSDP2EigenSolver, TriSP3EigenSolver,
+from garnet import (TriDiffusionEigenSolver, TriSDP1UEigenSolver,
+                   TriSDP2EigenSolver, TriSP3UEigenSolver,
                    flux_weighted_homogenize, region_average, sph_correct)
 from garnet.benchmarks.hpmr import (CENTRAL, DRUM_ABSORBER, DRUM_BE, FUEL,
                                     build_hpmr2d)
@@ -53,7 +53,7 @@ INSERTED, WITHDRAWN = 0.0, 180.0
 
 
 # The matched-DoF simplified-transport families, plus full discrete ordinates.
-MOMENT_FAMILIES = {"SP3": TriSP3EigenSolver, "SDP1": TriSDP1EigenSolver,
+MOMENT_FAMILIES = {"SP3": TriSP3UEigenSolver, "SDP1": TriSDP1UEigenSolver,
                    "SDP2": TriSDP2EigenSolver}
 REFERENCES = ("SP3", "SDP1", "SDP2", "S_N")
 

@@ -163,7 +163,6 @@ QS = TimeControl(quasistatic=QuasiStatic(shape_dt=DT))
 
 @pytest.mark.parametrize("kw,error,match", [
     (dict(shape_dt=DT), TypeError, "quasi-static marching"),
-    (dict(time=QS, method="sdp1"), NotImplementedError, "not 'sdp1' yet"),
     (dict(time=QS, event_times=[0.001]), ValueError, "full-transient"),
     (dict(time=QS, dt_thermal=DT), TypeError, "dt_thermal"),
     (dict(quasistatic="yes", shape_dt=DT), TypeError, "True or False"),

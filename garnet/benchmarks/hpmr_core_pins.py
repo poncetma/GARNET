@@ -35,9 +35,9 @@ vendored 11-group ENDF/B-8 constants (:func:`hpmr_pin_core_materials`);
 form-function study.
 
     p, pins = build_hpmr2d_pins(refine=16, drum_angle_deg=0.0)
-    TriSP3EigenSolver(p.grid, p.materials, p.material_map, active=p.active,
-                      mask_bc=p.mask_bc, mix_material=p.mix_material,
-                      mix_weight=p.mix_weight).solve()
+    TriSP3UEigenSolver(p.grid, p.materials, p.material_map, active=p.active,
+                       mask_bc=p.mask_bc, mix_material=p.mix_material,
+                       mix_weight=p.mix_weight).solve()
 """
 
 from __future__ import annotations

@@ -19,7 +19,7 @@ import pytest
 from garnet import CylindricalModel, Grid, Material
 from garnet.benchmarks.iaea import build_iaea
 from garnet.solver import (DiffusionEigenSolver, SDP3EigenSolver,
-                           SP3EigenSolver, SP5EigenSolver)
+                           SP3UEigenSolver, SP5EigenSolver)
 from garnet.tri import TriDiffusionEigenSolver, TriGrid
 
 TIGHT = dict(tol_k=1e-11, tol_source=1e-9, inner_rtol_floor=1e-12, max_outer=4000)
@@ -76,7 +76,7 @@ def test_diffusion_eigenpair_unchanged(iaea, adjoint, mode):
     _assert_same_eigenpair(plain, shifted)
 
 
-@pytest.mark.parametrize("cls", [SP3EigenSolver, SP5EigenSolver, SDP3EigenSolver])
+@pytest.mark.parametrize("cls", [SP3UEigenSolver, SP5EigenSolver, SDP3EigenSolver])
 def test_block_solvers_eigenvalue_unchanged(iaea, cls):
     s = _solver(cls, iaea)
     plain = s.solve(**TIGHT)

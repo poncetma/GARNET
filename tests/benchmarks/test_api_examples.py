@@ -99,7 +99,10 @@ def test_c5g7_homogenized_example_reproduces_its_record(monkeypatch):
     ex = _example("c5g7_sp3_sdp3")
     out = ex.run(1, pin_resolved=False)
     for m, row in rows.items():
-        assert out["k"][m] == pytest.approx(row["k"], abs=1e-9)
+        # the SP3 record is the dedicated block; the model's "sp3" is the
+        # U-form since 2026-12-15, the same discretization converged on its
+        # own (2.3e-9 apart, GH200 job 939030)
+        assert out["k"][m] == pytest.approx(row["k"], abs=5e-9 if m == "sp3" else 1e-9)
     # MCNP 1.18655: SP3 -42.8 pcm, SDP3 -6.7 pcm at this mesh (record,
     # tables/c5g7_homogenized.tex: -44 / -8 with zero flux; a cancellation, the
     # mesh limits are +196 / +223 pcm).

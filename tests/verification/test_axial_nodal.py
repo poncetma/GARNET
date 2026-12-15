@@ -240,7 +240,7 @@ def _cartesian_k(regions, h, kind):
     vacuum ends with the coupled Marshak law): diffusion, SP3, or SDP_N of
     order 1, 2 (``SDPNEigenSolver``; ``SDP1EigenSolver`` uses per-moment
     Robin ends instead)."""
-    from garnet import DiffusionEigenSolver, Grid, Material, SP3EigenSolver
+    from garnet import DiffusionEigenSolver, Grid, Material, SP3UEigenSolver
     from garnet.solver import SDPNEigenSolver
     names = list(TAKEDA)
     mats = []
@@ -252,7 +252,7 @@ def _cartesian_k(regions, h, kind):
     for name, length in regions:
         mm += [names.index(name)] * int(round(length / h))
     nz = len(mm)
-    cls = {"diffusion": DiffusionEigenSolver, "sp3": SP3EigenSolver,
+    cls = {"diffusion": DiffusionEigenSolver, "sp3": SP3UEigenSolver,
            "sdp1": type("SDP1Marshak", (SDPNEigenSolver,), {"_order": 1}),
            "sdp2": type("SDP2Marshak", (SDPNEigenSolver,), {"_order": 2})}[kind]
     grid = Grid((1, 1, nz), (1.0, 1.0, nz * h))

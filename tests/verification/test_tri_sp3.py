@@ -15,9 +15,9 @@ fold into diffusion constants).
 import numpy as np
 import pytest
 
-from garnet import (TriDiffusionEigenSolver, TriGrid, TriSP3EigenSolver,
-                   k_infinite)
+from garnet import TriDiffusionEigenSolver, TriGrid, k_infinite
 from garnet.benchmarks.hpmr import build_hpmr2d, _placeholder_materials
+from garnet.tri import _TriSP3Block as TriSP3Block  # the deprecated block
 
 TIGHT = dict(tol_k=1e-9, tol_source=1e-8)
 
@@ -29,7 +29,7 @@ def test_tri_sp3_reflective_is_kinf():
     active = np.zeros((nr, nc, 2), dtype=bool)
     active[1:-1, 1:-1, :] = True                     # interior, one-cell void border
     cm = np.zeros((nr, nc, 2), dtype=np.int64)
-    res = TriSP3EigenSolver(grid, [fuel], cm, active=active,
+    res = TriSP3Block(grid, [fuel], cm, active=active,
                             mask_bc="reflective").solve(**TIGHT)
     assert res.converged
     assert res.k_eff == pytest.approx(k_infinite(fuel), abs=1e-6)
@@ -50,7 +50,7 @@ def test_tri_sp3_resolves_less_drum_worth_than_diffusion():
     # worth it predicts is smaller in magnitude than diffusion's.
     # 0 = arc at the core centre (inserted), 180 = outward (withdrawn).
     kd_out, kd_in = _hpmr_k(TriDiffusionEigenSolver, 180.0), _hpmr_k(TriDiffusionEigenSolver, 0.0)
-    ks_out, ks_in = _hpmr_k(TriSP3EigenSolver, 180.0), _hpmr_k(TriSP3EigenSolver, 0.0)
+    ks_out, ks_in = _hpmr_k(TriSP3Block, 180.0), _hpmr_k(TriSP3Block, 0.0)
 
     assert abs(ks_out - kd_out) * 1e5 > 5.0          # SP3 is a distinct solution
     worth_diff = 1.0 / kd_out - 1.0 / kd_in          # both negative (arc inserts)

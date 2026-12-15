@@ -13,8 +13,9 @@
 import numpy as np
 import pytest
 
-from garnet import Grid, Material, SP3EigenSolver
+from garnet import Grid, Material
 from garnet.solver import SDP2EigenSolver, SP5EigenSolver, SPNEigenSolver
+from garnet.solver import _SP3Block as SP3Block  # the deprecated block
 
 FUEL = Material(name="f", diffusion=[1.4730, 0.3294], sigma_a=[0.0096, 0.0764],
                 nu_sigma_f=[0.0067, 0.1241], sigma_s=[[0.0, 0.0161], [0, 0]],
@@ -41,21 +42,21 @@ def _slab(L=20.0, refl=5.0, h=0.25):
 def test_dedicated_sp3_vacuum_is_coupled_marshak():
     grid, mm, bc = _slab()
     mats = [WATER, FUEL]
-    k_ded = SP3EigenSolver(grid, mats, material_map=mm, bc=bc,
+    k_ded = SP3Block(grid, mats, material_map=mm, bc=bc,
                            device="cpu").solve(**TIGHT).k_eff
     k_u = _SP3U(grid, mats, material_map=mm, bc=bc, device="cpu",
                 marshak_vacuum=True).solve(**TIGHT).k_eff
     assert k_ded == pytest.approx(k_u, abs=1e-6)
     # The per-moment Robin form stays available (marshak_vacuum=False); it is
     # a distinctly different, cruder boundary (~100+ pcm here).
-    k_pm = SP3EigenSolver(grid, mats, material_map=mm, bc=bc, device="cpu",
+    k_pm = SP3Block(grid, mats, material_map=mm, bc=bc, device="cpu",
                           marshak_vacuum=False).solve(**TIGHT).k_eff
     assert abs(k_pm - k_ded) > 5e-4
 
 
 def test_dedicated_sp3_marshak_block_stays_symmetric():
     grid, mm, bc = _slab(L=4.0, refl=1.0, h=0.5)
-    s = SP3EigenSolver(grid, [WATER, FUEL], material_map=mm, bc=bc, device="cpu")
+    s = SP3Block(grid, [WATER, FUEL], material_map=mm, bc=bc, device="cpu")
     op = s.ops[1]
     assert op.marshak_vacuum
     n = op.inv_diag.size
@@ -68,11 +69,11 @@ def test_dedicated_sp3_marshak_block_stays_symmetric():
 
 def test_marshak_unavailable_for_sdp1_or_hybrid_falls_back():
     grid, mm, bc = _slab(L=4.0, refl=1.0, h=0.5)
-    from garnet import SDP1EigenSolver
-    s = SDP1EigenSolver(grid, [WATER, FUEL], material_map=mm, bc=bc, device="cpu")
+    from garnet.solver import _SDP1Block as SDP1Block
+    s = SDP1Block(grid, [WATER, FUEL], material_map=mm, bc=bc, device="cpu")
     assert not s.ops[0].marshak_vacuum
     with pytest.raises(ValueError):
-        SDP1EigenSolver(grid, [WATER, FUEL], material_map=mm, bc=bc,
+        SDP1Block(grid, [WATER, FUEL], material_map=mm, bc=bc,
                         device="cpu", marshak_vacuum=True)
 
 
@@ -95,7 +96,7 @@ def _embedded(n=10, border=3, h=2.0, outer_bc="reflective"):
 @pytest.mark.parametrize("cls, kw", [
     (SP5EigenSolver, {"marshak_vacuum": True}),
     (SDP2EigenSolver, {"marshak_vacuum": True}),
-    (SP3EigenSolver, {}),
+    (SP3Block, {}),
 ], ids=["sp5", "sdp2", "sp3"])
 def test_marshak_on_mask_faces_matches_bare_box(cls, kw, outer_bc):
     # The excised border is decoupled; its outer box face (vacuum in one case)

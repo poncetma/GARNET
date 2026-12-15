@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import inspect
 import time
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -1113,7 +1114,14 @@ class DiffusionEigenSolver(_PowerIterationSolver):
 
 
 class SP3EigenSolver(_PowerIterationSolver):
-    """Multigroup simplified-P3 k-eigenvalue solver (see base for args).
+    """Multigroup simplified-P3 k-eigenvalue solver (see base for args): the
+    dedicated two-moment (Phi1, phi2) block.
+
+    Deprecated (2026-12-15): use :class:`SP3UEigenSolver`, the SP_N family
+    at order 1 and every model's ``"sp3"``, which equals this block with the
+    same vacuum term to the solver tolerance on Cartesian, r-z and
+    triangular grids (tests/verification/test_sp3_u_form.py). The class stays
+    as the base of :class:`SDP1EigenSolver`.
 
     Same interface and cost structure as DiffusionEigenSolver with ~2x the
     work per group; captures leading transport effects that diffusion misses
@@ -1146,6 +1154,10 @@ class SP3EigenSolver(_PowerIterationSolver):
         # alpha = 1/2 Robin term elsewhere (SDP1, hybrid); True = require the
         # coupled form; False = per-moment Robin everywhere (the pre-2026
         # behaviour). The coupled form is symmetric, so CG is unaffected.
+        if type(self) is SP3EigenSolver:
+            warnings.warn("SP3EigenSolver is deprecated; use SP3UEigenSolver (the SP_N "
+                          "family at order 1, a model's \"sp3\")", DeprecationWarning,
+                          stacklevel=2)
         self._marshak = marshak_vacuum
         super().__init__(*args, **kwargs)
 
@@ -1201,6 +1213,11 @@ class SP3EigenSolver(_PowerIterationSolver):
         return state_g[0] - 2.0 * state_g[1]
 
 
+class _SP3Block(SP3EigenSolver):
+    """The dedicated SP3 block without its deprecation warning: garnet's own
+    uses (TransientSP3Solver's steady state)."""
+
+
 class SDP1EigenSolver(SP3EigenSolver):
     """Multigroup simplified double-P1 (SDP1) k-eigenvalue solver.
 
@@ -1218,9 +1235,26 @@ class SDP1EigenSolver(SP3EigenSolver):
     would cost the CG path this solver exists for. On a leaky core that is
     73 pcm low on Brantley-Larsen. ``SDPNEigenSolver`` of order 1 is the same
     SDP1 with the Marshak boundary by default (GMRES, about 5x the cost there).
+
+    Deprecated (2026-12-15): use :class:`SDP1UEigenSolver`, a model's
+    ``"sdp1"``, which equals this block with reflective, zero-flux or
+    periodic boundaries to the solver tolerance and carries the coupled
+    Marshak vacuum.
     """
 
     _sp_variant = "sdp1"
+
+    def __init__(self, *args, **kwargs):
+        if type(self) is SDP1EigenSolver:
+            warnings.warn("SDP1EigenSolver is deprecated; use SDP1UEigenSolver (the SDP_N "
+                          "family at order 1, a model's \"sdp1\")", DeprecationWarning,
+                          stacklevel=2)
+        super().__init__(*args, **kwargs)
+
+
+class _SDP1Block(SDP1EigenSolver):
+    """The dedicated SDP1 block without its deprecation warning (garnet's
+    own uses: TransientSDP1Solver's steady state)."""
 
 
 def _peek_base_args(args, kwargs):
@@ -1490,6 +1524,17 @@ class SDPNEigenSolver(_PowerIterationSolver):
                     u = self.hybrid_mask * u
                 phi = phi + w[j] * u
         return phi
+
+
+class SDP1UEigenSolver(SDPNEigenSolver):
+    """SDP1 k-eigenvalue solver in the unified U-form (2-moment block): the
+    order-1 member of the SDP_N family and a model's ``"sdp1"`` (2026-12-15).
+    It carries the coupled Marshak vacuum by default wherever it is available
+    (non-symmetric there, GMRES), which the dedicated block
+    :class:`SDP1EigenSolver` cannot; with reflective, zero-flux or periodic
+    boundaries the two agree to the solver tolerance."""
+
+    _order = 1
 
 
 class SDP2EigenSolver(SDPNEigenSolver):

@@ -37,8 +37,8 @@ import sys
 
 import numpy as np
 
-from garnet import (TriDiffusionEigenSolver, TriSDP1EigenSolver,
-                   TriSDP2EigenSolver, TriSP3EigenSolver,
+from garnet import (TriDiffusionEigenSolver, TriSDP1UEigenSolver,
+                   TriSDP2EigenSolver, TriSP3UEigenSolver,
                    flux_weighted_homogenize, region_average, sph_correct)
 from garnet.benchmarks.hpmr import (CENTRAL, DRUM_ABSORBER, DRUM_BE, FUEL,
                                     build_hpmr2d)
@@ -50,7 +50,7 @@ TIGHT = dict(tol_k=1e-9, tol_source=1e-8)
 # SPH is solved with k fixed at each reference (vacuum boundary) and the
 # vacuum-facing Be reflector left uncorrected; see garnet.sph.sph_correct.
 INTERIOR = (FUEL, CENTRAL, DRUM_BE, DRUM_ABSORBER)
-FAMILIES = {"SP3": TriSP3EigenSolver, "SDP1": TriSDP1EigenSolver,
+FAMILIES = {"SP3": TriSP3UEigenSolver, "SDP1": TriSDP1UEigenSolver,
             "SDP2": TriSDP2EigenSolver}
 # Drum-arc rotation. These were swapped until verified against the eigenvalue:
 # 0 deg gives the LOWER k (more absorption), i.e. the arc faces the core and the

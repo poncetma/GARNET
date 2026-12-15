@@ -311,7 +311,7 @@ def sn2d1d_options(model, device, transport, solver_kwargs):
 
 # ------------------------------------------------------------ transients (P4)
 # method -> (transient solver class name in garnet.transient, its order)
-SPN_TRANSIENTS = {"sdp1": ("TransientSDP1Solver", None), "sdp2": ("TransientSDPNSolver", 2),
+SPN_TRANSIENTS = {"sdp1": ("TransientSDPNSolver", 1), "sdp2": ("TransientSDPNSolver", 2),
                   "sdp3": ("TransientSDPNSolver", 3), "sp1": ("TransientSPNSolver", 0),
                   "sp3": ("TransientSPNSolver", 1), "sp5": ("TransientSPNSolver", 2),
                   "sp7": ("TransientSPNSolver", 3)}

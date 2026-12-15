@@ -17,8 +17,8 @@ stagnation.
 import sys
 import time
 
-from garnet import (DiffusionEigenSolver, SP1EigenSolver, SP3EigenSolver,
-                   SP5EigenSolver, SP7EigenSolver, SDP1EigenSolver,
+from garnet import (DiffusionEigenSolver, SP1EigenSolver, SP3UEigenSolver,
+                   SP5EigenSolver, SP7EigenSolver, SDP1UEigenSolver,
                    SDP2EigenSolver, SDP3EigenSolver)
 from garnet.benchmarks import K_REFERENCE_2D, build_c5g7_2d
 
@@ -47,7 +47,7 @@ print(f"reference k_eff = {K_REFERENCE_2D:.5f} (OpenMC/MCNP)\n")
 
 methods = [("diffusion", DiffusionEigenSolver),
            ("SP1", SP1EigenSolver),
-           ("SP3", SP3EigenSolver), ("SDP1", SDP1EigenSolver),
+           ("SP3", SP3UEigenSolver), ("SDP1", SDP1UEigenSolver),
            ("SP5", SP5EigenSolver), ("SDP2", SDP2EigenSolver),
            ("SP7", SP7EigenSolver), ("SDP3", SDP3EigenSolver)]
 

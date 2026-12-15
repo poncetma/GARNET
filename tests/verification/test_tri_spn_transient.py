@@ -33,9 +33,10 @@ from garnet import HexLattice, Kinetics, Material, TriReactor
 from garnet.grid import Grid
 from garnet.precursor_drift import ExternalLoop, PrecursorFlow
 from garnet.stencil import BC_REFLECTIVE
-from garnet.transient import (TransientSDP1Solver, TransientSDPNSolver, TransientSP3Solver,
-                              TransientSPNSolver)
+from garnet.transient import TransientSDPNSolver, TransientSPNSolver
 from garnet.tri import TriGrid
+from garnet.transient import _TransientSP3Block as TransientSP3Block  # the deprecated block
+from garnet.transient import _TransientSDP1Block as TransientSDP1Block  # the deprecated block
 
 FUEL = Material(name="fuel", diffusion=[1.4, 0.4], sigma_a=[0.010, 0.080],
                 nu_sigma_f=[0.007, 0.135], sigma_s=[[0.0, 0.02], [0.0, 0.0]],
@@ -49,7 +50,8 @@ TIGHT = dict(tol_k=1e-12, tol_source=1e-11)
 
 METHODS = {"sp1": (TransientSPNSolver, dict(order=0)), "sp3": (TransientSPNSolver, dict(order=1)),
            "sp5": (TransientSPNSolver, dict(order=2)), "sp7": (TransientSPNSolver, dict(order=3)),
-           "sdp1": (TransientSDP1Solver, {}), "sdp2": (TransientSDPNSolver, dict(order=2)),
+           "sdp1": (TransientSDPNSolver, dict(order=1)),
+           "sdp2": (TransientSDPNSolver, dict(order=2)),
            "sdp3": (TransientSDPNSolver, dict(order=3))}
 
 
@@ -92,7 +94,7 @@ def test_sp1_is_the_triangular_diffusion_transient(core):
     np.testing.assert_allclose(sp1.power, diffusion.power, rtol=1e-9)
 
 
-@pytest.mark.parametrize("method", ["sdp3", "sp5", "sp3"])
+@pytest.mark.parametrize("method", ["sdp3", "sp5", "sp3", "sdp1"])
 def test_quasi_static_shapes_on_triangles_are_the_full_transient_at_shape_dt_dt(core, method):
     """TimeControl(quasistatic=...) with SP_N/SDP_N shapes on a TriReactor
     (the shape eigen solver takes the triangular stencil too): with
@@ -105,10 +107,6 @@ def test_quasi_static_shapes_on_triangles_are_the_full_transient_at_shape_dt_dt(
                          iqs_kwargs={"tol_step": 1e-11}, **kw)
     assert full.power[-1] > 2.5
     np.testing.assert_allclose(iqs.power, full.power, rtol=1e-7)
-    # sdp1 is still the two-moment block, which IQS does not take
-    with pytest.raises(NotImplementedError, match="not 'sdp1'"):
-        core.transient(0.03, 0.01, method="sdp1", materials_at=_hot, device="cpu",
-                       time=TimeControl(quasistatic=QuasiStatic(shape_dt=0.01)))
 
 
 F2 = Material(name="f", diffusion=[1.3, 0.4], sigma_a=[0.012, 0.09], nu_sigma_f=[0.007, 0.13],
@@ -122,9 +120,9 @@ KIN2 = Kinetics(velocities=[1e7, 2e5], beta=[0.0012, 0.0024], decay=[0.08, 1.2],
 
 # SDP1's block carries no Marshak term (only the SP3 variant does), its
 # U-form does: Cartesian with vacuum faces compares SP3 alone
-@pytest.mark.parametrize("block,lattice", [(TransientSP3Solver, "periodic triangles"),
-                                           (TransientSDP1Solver, "periodic triangles"),
-                                           (TransientSP3Solver, "Cartesian with Marshak")])
+@pytest.mark.parametrize("block,lattice", [(TransientSP3Block, "periodic triangles"),
+                                           (TransientSDP1Block, "periodic triangles"),
+                                           (TransientSP3Block, "Cartesian with Marshak")])
 def test_block_and_u_form_agree_where_the_boundary_is_exact(block, lattice):
     if lattice == "periodic triangles":
         grid, bc = TriGrid((4, 4, 2), 3.0, 1.0), "periodic"
@@ -140,7 +138,7 @@ def test_block_and_u_form_agree_where_the_boundary_is_exact(block, lattice):
         return [F2, A2, H2], m
     run = dict(t_end=0.05, dt=0.01, tol_step=1e-11, steady_kwargs=TIGHT)
     a = block(grid, problem, KIN2, bc=bc, device="cpu").solve(**run)
-    u_cls = TransientSPNSolver if block is TransientSP3Solver else TransientSDPNSolver
+    u_cls = TransientSPNSolver if block is TransientSP3Block else TransientSDPNSolver
     b = u_cls(grid, problem, KIN2, bc=bc, device="cpu", order=1).solve(**run)
     # measured 4e-11 and 6e-11 in k, 1.4e-8 and 2.7e-8 in power, for SP3 and
     # SDP1 alike and at tol_step 1e-10 to 1e-13
@@ -164,7 +162,7 @@ def test_a_homogeneous_periodic_lattice_keeps_k_inf(method):
     assert np.abs(np.asarray(result.power) - 1.0).max() < 1e-9
 
 
-@pytest.mark.parametrize("cls,kw", [(TransientSP3Solver, {}), (TransientSDP1Solver, {}),
+@pytest.mark.parametrize("cls,kw", [(TransientSP3Block, {}), (TransientSDP1Block, {}),
                                     (TransientSPNSolver, dict(order=1)),
                                     (TransientSDPNSolver, dict(order=3)),
                                     (TransientSPNSolver, dict(order=2))],

@@ -80,6 +80,52 @@ def test_gpu_fused_sdpn_block_matches_unfused_and_cpu(cuda):
     assert op._stacked_coupling is not None and op._stacked_coupling_t is not None
 
 
+def _marshak_operator(xp, lattice, seed=13):
+    """An SDP3 block with the coupled Marshak vacuum (non-symmetric K), on a
+    Cartesian grid with a vacuum mask or on a triangular lattice of prisms."""
+    from garnet.spn import _SDPN_G
+    from garnet.tri import TriGrid, TriGroupOperator
+    rng = np.random.default_rng(seed)
+    if lattice == "cartesian":
+        grid, op_cls = Grid(shape=(9, 7, 5), size=(9.0, 7.0, 5.0)), None
+        bc = (("reflective", "vacuum"), ("vacuum", "reflective"), "reflective")
+    else:
+        grid, op_cls = TriGrid((5, 6, 2, 4), 2.0, 8.0), TriGroupOperator
+        bc = "vacuum"
+    act = np.ones(grid.shape, bool)
+    act.flat[rng.choice(act.size, size=act.size // 10, replace=False)] = False
+    D1, st, rem = (0.5 + rng.random(grid.shape), 1.0 + rng.random(grid.shape),
+                   0.1 + 0.3 * rng.random(grid.shape))
+    op = SDPNGroupOperator(xp, grid, xp.asarray(D1), xp.asarray(st), xp.asarray(rem),
+                           order=3, bc=bc, active=xp.asarray(act), mask_bc="vacuum",
+                           op_cls=op_cls, boundary_g=_SDPN_G[3])
+    return grid, op, rng
+
+
+@pytest.mark.parametrize("lattice", ["cartesian", "triangular"])
+def test_gpu_fused_block_carries_the_marshak_term(cuda, lattice):
+    """The fused stack carries the coupled Marshak term (2026-12-15: folded
+    in instead of a per-apply gather / batched product / scatter): equal to
+    the unfused GPU path and to the CPU, forward and transposed. Broken on
+    purpose (the term left out of the stack): off by O(1)."""
+    cp = cuda
+    grid, op, rng = _marshak_operator(cp, lattice)
+    _, cpu_op, _ = _marshak_operator(np, lattice)
+    assert op.marshak is not None and not op.symmetric
+    u = rng.random((op.M,) + grid.shape)
+    for name in ("apply", "apply_transpose"):
+        fused = cp.asnumpy(getattr(op, name)(cp.asarray(u)))
+        previous = kernels.set_fused(False)
+        try:
+            unfused = cp.asnumpy(getattr(op, name)(cp.asarray(u)))
+        finally:
+            kernels.set_fused(previous)
+        reference = getattr(cpu_op, name)(u)
+        scale = np.abs(reference).max()
+        np.testing.assert_allclose(fused, unfused, rtol=0, atol=1e-13 * scale)
+        np.testing.assert_allclose(fused, reference, rtol=0, atol=1e-13 * scale)
+
+
 def test_gpu_sdp3_forward_and_adjoint_match_cpu(cuda):
     from garnet import SDP3EigenSolver
 

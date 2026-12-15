@@ -2894,12 +2894,20 @@ class TransientSDP1Solver:
     gradients, stronger absorbers) that diffusion kinetics misses, at ~2x the
     per-step cost. Same ``problem_at`` / ``Kinetics`` interface and
     :class:`TransientResult` as the diffusion solver.
+
+    Deprecated (2026-12-15): use ``TransientSDPNSolver(order=1)``, a model's
+    ``"sdp1"`` transient, which equals this block with reflective, zero-flux
+    or periodic boundaries and carries the coupled Marshak vacuum.
     """
 
     def __init__(self, grid: Grid, problem_at, kinetics: Kinetics,
                  bc=BC_ZERO_FLUX, device: str = "auto", dtype=np.float64,
                  active=None, mask_bc=BC_VACUUM, precond_degree: int = 0, on_step=None,
                  precursor_flow=None, marshak_vacuum: bool | None = None):
+        if type(self) is TransientSDP1Solver:
+            import warnings
+            warnings.warn("TransientSDP1Solver is deprecated; use TransientSDPNSolver(order=1) "
+                          "(a model's \"sdp1\" transient)", DeprecationWarning, stacklevel=2)
         _require_global_kinetics(kinetics, "TransientSDP1Solver",
                                  per_family_chi_delayed=True)
         if on_step is not None and not callable(on_step):
@@ -2958,11 +2966,11 @@ class TransientSDP1Solver:
     _variant = "sdp1"
 
     def _initial_eigen_solver(self, mats, mmap):
-        from .solver import SP3EigenSolver
-        from .tri import TriSDP1EigenSolver, TriSP3EigenSolver
+        from .solver import _SDP1Block, _SP3Block
+        from .tri import _TriSDP1Block, _TriSP3Block
         tri = self._op_cls is not None                # the triangular lattice
-        cls = {("sdp1", False): SDP1EigenSolver, ("sdp1", True): TriSDP1EigenSolver,
-               ("sp3", False): SP3EigenSolver, ("sp3", True): TriSP3EigenSolver}[
+        cls = {("sdp1", False): _SDP1Block, ("sdp1", True): _TriSDP1Block,
+               ("sp3", False): _SP3Block, ("sp3", True): _TriSP3Block}[
             (self._variant, tri)]
         return cls(self.grid, mats, mmap, bc=self.bc,
                                device="cpu" if self.xp is np else "gpu",
@@ -3019,9 +3027,29 @@ class TransientSP3Solver(TransientSDP1Solver):
     another approximation than the block's (2.5 pcm on a small hex core), so
     a ``TriReactor``'s "sp3" transient is this one, starting from its steady
     ``TriSP3EigenSolver`` state. On Cartesian grids both carry the coupled
-    Marshak vacuum and agree."""
+    Marshak vacuum and agree.
+
+    Deprecated (2026-12-15): use ``TransientSPNSolver(order=1)``, every
+    model's ``"sp3"`` transient, which equals this block with the same vacuum
+    term (here ``marshak_vacuum=True`` on triangles and r-z) to the step
+    tolerance (tests/verification/test_sp3_u_form.py)."""
 
     _variant = "sp3"
+
+    def __init__(self, *args, **kwargs):
+        if type(self) is TransientSP3Solver:
+            import warnings
+            warnings.warn("TransientSP3Solver is deprecated; use TransientSPNSolver(order=1) "
+                          "(a model's \"sp3\" transient)", DeprecationWarning, stacklevel=2)
+        super().__init__(*args, **kwargs)
+
+
+class _TransientSDP1Block(TransientSDP1Solver):
+    """The SDP1 block transient without its deprecation warning."""
+
+
+class _TransientSP3Block(TransientSP3Solver):
+    """The SP3 block transient without its deprecation warning."""
 
 
 class TransientSDPNSolver:

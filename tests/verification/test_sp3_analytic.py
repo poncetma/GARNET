@@ -6,7 +6,7 @@ from garnet import (
     Grid,
     ONE_GROUP_DEMO,
     PWR_TWO_GROUP,
-    SP3EigenSolver,
+    SP3UEigenSolver,
     k_bare_box,
     k_bare_box_sp3,
     k_infinite,
@@ -18,7 +18,7 @@ TIGHT = dict(tol_k=1e-9, tol_source=1e-8)
 
 def solve_k(material, n, **kw):
     grid = Grid(shape=(n, n, n), size=SIZE)
-    res = SP3EigenSolver(grid, material, device="cpu", **kw).solve(**TIGHT)
+    res = SP3UEigenSolver(grid, material, device="cpu", **kw).solve(**TIGHT)
     assert res.converged, res
     return res.k_eff
 

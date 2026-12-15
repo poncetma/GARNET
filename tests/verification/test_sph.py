@@ -21,7 +21,7 @@ import numpy as np
 import pytest
 
 from garnet import (DiffusionEigenSolver, Grid, Kinetics, Material, PWR_TWO_GROUP,
-                   SP3EigenSolver, flux_weighted_homogenize, region_average,
+                   SP3UEigenSolver, flux_weighted_homogenize, region_average,
                    sph_correct, sph_kinetics)
 from garnet.sph import _scale_material
 
@@ -90,7 +90,7 @@ def _reference():
     mmap[5:8, 5:8, :] = 1                          # a poison patch in the fuel half
     region = np.zeros((n, n, 1), dtype=np.int64)
     region[n // 2:, :, :] = 1                      # two homogenization regions
-    res = SP3EigenSolver(grid, mats, material_map=mmap,
+    res = SP3UEigenSolver(grid, mats, material_map=mmap,
                          bc=("vacuum", "vacuum", "reflective"), device="cpu"
                          ).solve(tol_k=1e-9, tol_source=1e-8)
     assert res.converged
@@ -164,7 +164,7 @@ def test_sph_correction_preserves_the_sp3_eigenvalue():
     # the coarse diffusion reproduces the SP3 k_inf. The mu*Phi = phi_ref
     # condition preserves the region reaction rates, hence the eigenvalue.
     grid, mats, mmap, region, dV = _reflective_assembly()
-    ref = SP3EigenSolver(grid, mats, material_map=mmap, bc="reflective",
+    ref = SP3UEigenSolver(grid, mats, material_map=mmap, bc="reflective",
                          device="cpu").solve(tol_k=1e-9, tol_source=1e-8)
     hmats, rflux, rvol = flux_weighted_homogenize(ref.flux_numpy, mats, mmap, region,
                                                   cell_volume=dV)
@@ -208,7 +208,7 @@ def _generation(grid, mats, mmap, region, dV, bc, coarse=None):
     """SP3 reference on the fine mesh, homogenized per region, and the coarse
     diffusion solve: on the fine mesh itself, or on ``coarse = (grid, region,
     cell_volume)`` with the coarse mesh's own region map and volumes."""
-    ref = SP3EigenSolver(grid, mats, material_map=mmap, bc=bc,
+    ref = SP3UEigenSolver(grid, mats, material_map=mmap, bc=bc,
                          device="cpu").solve(**TIGHT)
     assert ref.converged
     hmats, rflux, rvol = flux_weighted_homogenize(ref.flux_numpy, mats, mmap,
@@ -516,7 +516,7 @@ def test_unconverged_anderson_returns_materials_matching_its_k():
     # returns, not with an unsolved pending Anderson update, and must say it
     # did not converge.
     grid, mats, mmap, region, dV, bc = _leaky_colorset()
-    ref = SP3EigenSolver(grid, mats, material_map=mmap, bc=bc,
+    ref = SP3UEigenSolver(grid, mats, material_map=mmap, bc=bc,
                          device="cpu").solve(tol_k=1e-9, tol_source=1e-8)
     hmats, rflux, rvol = flux_weighted_homogenize(ref.flux_numpy, mats, mmap, region,
                                                   cell_volume=dV)

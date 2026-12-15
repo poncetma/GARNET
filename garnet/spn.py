@@ -422,9 +422,10 @@ def _strip_vacuum(bc):
 def _marshak_applies(grid, bc, active=None, mask_bc=BC_VACUUM, op_cls=None,
                      hybrid=False):
     """True when the coupled Marshak vacuum is available and has a face to act
-    on: a Cartesian, non-cylindrical grid with the GroupOperator stencil (the
-    r-z one has a coupled face term, but only the SP3 block applies it, and
-    only on request, marshak=True), a triangular lattice (TriGroupOperator,
+    on: a Cartesian or r-z grid with the GroupOperator stencil (r-z since
+    2026-12-15: its outer radius and z ends, no vacuum active mask; the
+    dedicated SP3 block still applies it there on request only, marshak=True),
+    a triangular lattice (TriGroupOperator,
     whose ``has_vacuum_face`` says whether it has a vacuum face), or an
     unstructured mesh, with no hybrid mask, and a vacuum box face or, with an
     active mask, a vacuum mask boundary. The SPN/SDPN solvers apply Marshak by default exactly when this
@@ -452,13 +453,20 @@ def _marshak_applies(grid, bc, active=None, mask_bc=BC_VACUUM, op_cls=None,
             return False
     if op_cls not in (None, GroupOperator):
         return False
-    if getattr(grid, "cylindrical_metrics", lambda: None)() is not None:
-        return False
     try:
         faces = [f for axis in normalize_bc(bc) for f in axis]
     except (ValueError, TypeError):
         return False
     mask_vacuum = active is not None and _face_valid(mask_bc) == BC_VACUUM
+    if getattr(grid, "cylindrical_metrics", lambda: None)() is not None:
+        # r-z (2026-12-15, before on request only): the box faces with a
+        # surface -- the outer radius and the z ends (not the r = 0 axis or
+        # the azimuthal seam); _marshak_faces has no active-mask faces there,
+        # so a vacuum mask keeps the per-moment term
+        if mask_vacuum:
+            return False
+        nb = normalize_bc(bc)
+        return nb[0][1] == BC_VACUUM or BC_VACUUM in nb[2]
     return mask_vacuum or any(f == BC_VACUUM for f in faces)
 
 
@@ -794,13 +802,28 @@ class SDPNGroupOperator:
         """
         if transpose:
             if self._stacked_coupling_t is None:
-                self._stacked_coupling_t = kernels.stack_pairs(
-                    self.xp, self._coupling_t, self.M, u.shape[1:], u.dtype)
+                self._stacked_coupling_t = self._with_marshak(kernels.stack_pairs(
+                    self.xp, self._coupling_t, self.M, u.shape[1:], u.dtype), True)
             return self._stacked_coupling_t
         if self._stacked_coupling is None:
-            self._stacked_coupling = kernels.stack_pairs(
-                self.xp, self.coupling, self.M, u.shape[1:], u.dtype)
+            self._stacked_coupling = self._with_marshak(kernels.stack_pairs(
+                self.xp, self.coupling, self.M, u.shape[1:], u.dtype), False)
         return self._stacked_coupling
+
+    def _with_marshak(self, C, transpose):
+        """The coupled Marshak term folded into the dense stack: K (K^T for
+        the transpose), diagonal included, on its boundary cells -- one
+        kernel per apply instead of a gather, a batched M x M product and a
+        scatter per moment (2026-12-15: those made the GPU SP_N/SDP_N solves
+        2-4x slower with the term on, HP-MR r2 z30). The generic (CPU) path
+        keeps the sparse :func:`_apply_marshak`."""
+        if self.marshak is not None:
+            for index, K in self.marshak:
+                for i in range(self.M):
+                    for j in range(self.M):
+                        k = K[:, j, i] if transpose else K[:, i, j]
+                        C[i, j][index] += k.astype(C.dtype, copy=False)
+        return C
 
     @property
     def _coupling_t(self):
@@ -844,6 +867,7 @@ class SDPNGroupOperator:
                  if kernels.use_fused(xp, "block") else None)
         pairs = self._coupling_t if transpose else self.coupling
         kernels.dense_react_add(xp, out, u, stack, pairs)
-        if self.marshak is not None:
+        if self.marshak is not None and stack is None:
+            # (the fused stack carries the term itself: _with_marshak)
             _apply_marshak(xp, out, u, self.marshak, transpose)
         return out

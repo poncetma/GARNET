@@ -36,10 +36,16 @@ import numpy as np
 import pytest
 
 from garnet import (CylindricalModel, Grid, HexLattice, Kinetics, Material, Model,
-                    SP3EigenSolver, SP3UEigenSolver)
-from garnet.transient import TransientSP3Solver, TransientSPNSolver
-from garnet.tri import (TriDiffusionEigenSolver, TriGrid, TriSP1EigenSolver,
-                        TriSP3EigenSolver, TriSP3UEigenSolver)
+                    SDP1EigenSolver, SDP1UEigenSolver, SP3EigenSolver, SP3UEigenSolver)
+from garnet.solver import _SDP1Block as SDP1Block  # the deprecated blocks
+from garnet.solver import _SP3Block as SP3Block
+from garnet.transient import TransientSDP1Solver, TransientSP3Solver, TransientSPNSolver
+from garnet.transient import _TransientSP3Block as TransientSP3Block
+from garnet.tri import (TriDiffusionEigenSolver, TriGrid, TriSDP1EigenSolver,
+                        TriSDP1UEigenSolver, TriSP1EigenSolver, TriSP3EigenSolver,
+                        TriSP3UEigenSolver)
+from garnet.tri import _TriSDP1Block as TriSDP1Block
+from garnet.tri import _TriSP3Block as TriSP3Block
 
 FUEL = Material(name="fuel", diffusion=[1.4, 0.4], sigma_a=[0.010, 0.080],
                 nu_sigma_f=[0.007, 0.135], sigma_s=[[0.0, 0.02], [0.0, 0.0]],
@@ -156,7 +162,7 @@ def test_a_periodic_band_converges_to_the_cartesian_slab():
 @pytest.mark.parametrize("name", list(LATTICES))
 def test_the_block_and_the_u_form_are_one_sp3_on_triangles(name):
     grid, mm, kw = _setup(name)
-    block = TriSP3EigenSolver(grid, [FUEL, REFL], mm, marshak_vacuum=True, **kw)
+    block = TriSP3Block(grid, [FUEL, REFL], mm, marshak_vacuum=True, **kw)
     u_form = TriSP3UEigenSolver(grid, [FUEL, REFL], mm, **kw)
     assert block.ops[0].marshak_vacuum and u_form.marshak_vacuum
     b, u = block.solve(**TIGHT), u_form.solve(**TIGHT)
@@ -170,9 +176,9 @@ def test_the_block_and_the_u_form_are_one_sp3_on_the_hex_core(core):
     term of either form is 173-175 pcm below."""
     kw = dict(bc=core.bc, active=core.active, mask_bc=core.mask_bc, device="cpu")
     args = (core.grid, core.materials, core.material_map)
-    k_block = TriSP3EigenSolver(*args, marshak_vacuum=True, **kw).solve(**TIGHT).k_eff
+    k_block = TriSP3Block(*args, marshak_vacuum=True, **kw).solve(**TIGHT).k_eff
     k_u = TriSP3UEigenSolver(*args, **kw).solve(**TIGHT).k_eff
-    k_robin = TriSP3EigenSolver(*args, **kw).solve(**TIGHT).k_eff
+    k_robin = TriSP3Block(*args, **kw).solve(**TIGHT).k_eff
     assert k_u == pytest.approx(k_block, rel=1e-9)
     assert 150.0 < 1e5 * (k_u - k_robin) < 200.0                # measured 173.3
 
@@ -189,7 +195,7 @@ def _cartesian():
 
 def test_the_block_and_the_u_form_are_one_sp3_on_cartesian_grids():
     grid, mm, kw = _cartesian()
-    b = SP3EigenSolver(grid, [FUEL, REFL], mm, **kw).solve(**TIGHT)
+    b = SP3Block(grid, [FUEL, REFL], mm, **kw).solve(**TIGHT)
     u = SP3UEigenSolver(grid, [FUEL, REFL], mm, **kw).solve(**TIGHT)
     assert u.k_eff == pytest.approx(b.k_eff, rel=1e-9)
     np.testing.assert_allclose(np.asarray(u.flux), np.asarray(b.flux), rtol=1e-6, atol=1e-10)
@@ -208,7 +214,7 @@ def test_the_block_and_the_u_form_are_one_sp3_transient(core, lattice):
     def problem(t):
         return (hot if t > 0 else mats), mm
     run = dict(t_end=0.03, dt=0.01, tol_step=1e-11, steady_kwargs=TIGHT)
-    block = TransientSP3Solver(grid, problem, KIN, marshak_vacuum=True, **kw).solve(**run)
+    block = TransientSP3Block(grid, problem, KIN, marshak_vacuum=True, **kw).solve(**run)
     u_form = TransientSPNSolver(grid, problem, KIN, order=1, **kw).solve(**run)
     assert u_form.k0 == pytest.approx(block.k0, rel=1e-9)
     np.testing.assert_allclose(u_form.power, block.power, rtol=1e-7)
@@ -223,12 +229,84 @@ def test_a_tri_reactor_sp3_is_the_u_form(core):
     assert transient.k0 == pytest.approx(steady.k_eff, rel=1e-12)
 
 
-def test_a_cartesian_model_sp3_is_the_u_form_and_r_z_the_block():
+def test_a_cartesian_model_sp3_is_the_u_form():
     grid, mm, kw = _cartesian()
     model = Model.from_grid(grid, [FUEL, REFL], mm, bc=kw["bc"])
     s = model.steady("sp3", device="cpu", keep_solver=True, **TIGHT)
     assert type(s.solver) is SP3UEigenSolver and s.solver.marshak_vacuum
-    block = SP3EigenSolver(grid, [FUEL, REFL], mm, bc=kw["bc"], device="cpu").solve(**TIGHT)
+    block = SP3Block(grid, [FUEL, REFL], mm, bc=kw["bc"], device="cpu").solve(**TIGHT)
     assert s.k_eff == pytest.approx(block.k_eff, rel=1e-9)
+
+
+def _rz():
+    grid = Grid((8, 1, 10), (30.0, 2.0 * math.pi, 40.0), geometry="cylindrical")
+    mm = np.zeros(grid.shape, int)
+    mm[6:] = 1
+    mm[:, :, 8:] = 1
+    return grid, mm, (("reflective", "vacuum"), "reflective", "vacuum")
+
+
+def test_r_z_takes_the_coupled_boundary_and_the_u_form():
+    """r-z SP_N/SDP_N apply the coupled Marshak vacuum by default since
+    2026-12-15 (outer radius and z ends): the U-form equals the block with
+    marshak_vacuum=True (measured 2.3e-11), 197.9 pcm above the per-moment
+    term; a CylindricalModel's "sp3" is the U-form."""
+    grid, mm, bc = _rz()
+    u = SP3UEigenSolver(grid, [FUEL, REFL], mm, bc=bc, device="cpu")
+    assert u.marshak_vacuum
+    k_u = u.solve(**TIGHT).k_eff
+    k_block = SP3Block(grid, [FUEL, REFL], mm, bc=bc, device="cpu",
+                       marshak_vacuum=True).solve(**TIGHT).k_eff
+    k_robin = SP3UEigenSolver(grid, [FUEL, REFL], mm, bc=bc, device="cpu",
+                              marshak_vacuum=False).solve(**TIGHT).k_eff
+    assert k_u == pytest.approx(k_block, rel=1e-9)
+    assert 170.0 < 1e5 * (k_u - k_robin) < 230.0
     rz = CylindricalModel(radius=30.0, height=20.0, cells=(6, 4)).fill(FUEL)
-    assert type(rz.steady("sp3", device="cpu", keep_solver=True).solver) is SP3EigenSolver
+    s = rz.steady("sp3", device="cpu", keep_solver=True)
+    assert type(s.solver) is SP3UEigenSolver and s.solver.marshak_vacuum
+
+
+@pytest.mark.parametrize("lattice", ["Cartesian reflective", "Cartesian zero-flux",
+                                     "triangles periodic", "triangles zero-flux"])
+def test_the_sdp1_block_and_u_form_agree_where_the_boundary_is_exact(lattice):
+    """SDP1: the block has no coupled vacuum term, so the two are compared
+    where none enters (measured <= 6e-11 in k); a model's "sdp1" is the
+    U-form (SDP1UEigenSolver / TriSDP1UEigenSolver), Marshak included."""
+    if lattice.startswith("Cartesian"):
+        grid = Grid((8, 8, 1), (20.0, 20.0, 1.0))
+        block_cls, u_cls = SDP1Block, SDP1UEigenSolver
+    else:
+        grid = TriGrid((6, 6, 2), 3.0)
+        block_cls, u_cls = TriSDP1Block, TriSDP1UEigenSolver
+    mm = np.zeros(grid.shape, int)
+    mm[grid.shape[0] // 2 + 1:] = 1
+    bc = lattice.split()[-1]
+    b = block_cls(grid, [FUEL, REFL], mm, bc=bc, device="cpu").solve(**TIGHT)
+    u_form = u_cls(grid, [FUEL, REFL], mm, bc=bc, device="cpu")
+    assert not u_form.marshak_vacuum
+    u = u_form.solve(**TIGHT)
+    assert u.k_eff == pytest.approx(b.k_eff, rel=1e-9)
+    np.testing.assert_allclose(np.asarray(u.flux) / np.max(u.flux),
+                               np.asarray(b.flux) / np.max(b.flux), rtol=0, atol=1e-7)
+
+
+def test_a_tri_reactor_sdp1_is_the_u_form_with_the_coupled_boundary(core):
+    s = core.steady("sdp1", device="cpu", keep_solver=True, **TIGHT)
+    assert type(s.solver) is TriSDP1UEigenSolver and s.solver.marshak_vacuum
+    t = core.transient(0.02, 0.01, method="sdp1", materials_at=lambda t: (
+        {"fuel": HOT} if t > 0 else {}), device="cpu", tol_step=1e-10, steady_kwargs=TIGHT)
+    assert t.k0 == pytest.approx(s.k_eff, rel=1e-12)
+
+
+def test_the_dedicated_blocks_are_deprecated():
+    grid = Grid((3, 3, 1), (6.0, 6.0, 1.0))
+    tri = TriGrid((3, 3, 2), 2.0)
+    for cls, g, use in ((SP3EigenSolver, grid, "SP3UEigenSolver"),
+                        (SDP1EigenSolver, grid, "SDP1UEigenSolver"),
+                        (TriSP3EigenSolver, tri, "TriSP3UEigenSolver"),
+                        (TriSDP1EigenSolver, tri, "TriSDP1UEigenSolver")):
+        with pytest.warns(DeprecationWarning, match=f"is deprecated; use {use}"):
+            cls(g, FUEL, bc="reflective", device="cpu")
+    for cls in (TransientSP3Solver, TransientSDP1Solver):
+        with pytest.warns(DeprecationWarning, match=r"is deprecated; use TransientS"):
+            cls(grid, lambda t: ([FUEL], np.zeros(grid.shape, int)), KIN, device="cpu")

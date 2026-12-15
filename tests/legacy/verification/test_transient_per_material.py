@@ -10,8 +10,8 @@ spectrum differs from the material (cumulative) spectrum, and the mix-array
 import numpy as np
 import pytest
 
-from garnet import (Grid, Kinetics, Material, TransientSDP1Solver,
-                   TransientSolver)
+from garnet import Grid, Kinetics, Material, TransientSolver
+from garnet.transient import _TransientSDP1Block as TransientSDP1Block  # the deprecated block
 
 # Two-region, two-group toy core (TWIGL-flavoured numbers).
 _SEED = dict(diffusion=[1.4, 0.4], sigma_a=[0.010, 0.150],
@@ -136,4 +136,4 @@ def test_sdpn_solvers_reject_per_material_kinetics():
     kin = Kinetics(velocities=np.tile(V, (2, 1)), beta=np.tile(BETA, (2, 1)),
                    decay=LAM)
     with pytest.raises(NotImplementedError):
-        TransientSDP1Solver(GRID, problem_at, kin, device="cpu")
+        TransientSDP1Block(GRID, problem_at, kin, device="cpu")

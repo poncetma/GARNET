@@ -19,12 +19,13 @@ vv/validation/carreno2024-sdpn/.
 import numpy as np
 import pytest
 
-from garnet import (DiffusionEigenSolver, SP3EigenSolver, SP5EigenSolver,
-                   SP7EigenSolver, SDP1EigenSolver, SDP2EigenSolver,
-                   SDP3EigenSolver)
+from garnet import (DiffusionEigenSolver, SP5EigenSolver, SP7EigenSolver, SDP2EigenSolver,
+                    SDP3EigenSolver)
 from garnet.benchmarks import build_c5g7_2d
 from garnet.benchmarks.c5g7 import FUEL_FRACTION, K_REFERENCE_2D, pin_powers
 from tests._femffusion import femffusion_path, requires_femffusion
+from garnet.solver import _SP3Block as SP3Block  # the deprecated block
+from garnet.solver import _SDP1Block as SDP1Block  # the deprecated block
 
 NEA_PIN_POWERS = "examples/2D_C5G7/c5g7_transport.ref"
 
@@ -96,8 +97,8 @@ def family_keff():
     prob = build_c5g7_2d(cells_per_pin=1)
     out = {}
     for name, cls in [("diffusion", DiffusionEigenSolver),
-                      ("sp3", SP3EigenSolver), ("sp5", SP5EigenSolver),
-                      ("sp7", SP7EigenSolver), ("sdp1", SDP1EigenSolver),
+                      ("sp3", SP3Block), ("sp5", SP5EigenSolver),
+                      ("sp7", SP7EigenSolver), ("sdp1", SDP1Block),
                       ("sdp2", SDP2EigenSolver), ("sdp3", SDP3EigenSolver)]:
         r = cls(prob.grid, prob.materials, prob.material_map, bc=prob.bc,
                 device="cpu").solve(tol_k=1e-6, tol_source=1e-5)
