@@ -423,10 +423,11 @@ def _marshak_applies(grid, bc, active=None, mask_bc=BC_VACUUM, op_cls=None,
                      hybrid=False):
     """True when the coupled Marshak vacuum is available and has a face to act
     on: a Cartesian, non-cylindrical grid with the GroupOperator stencil (the
-    triangular stencil has no coupled face term; the r-z one has, but only the
-    SP3 block applies it, and only on request, marshak=True), no hybrid
-    mask, and a vacuum box face or, with an active mask, a vacuum mask
-    boundary. The SPN/SDPN solvers apply Marshak by default exactly when this
+    r-z one has a coupled face term, but only the SP3 block applies it, and
+    only on request, marshak=True), a triangular lattice (TriGroupOperator,
+    whose ``has_vacuum_face`` says whether it has a vacuum face), or an
+    unstructured mesh, with no hybrid mask, and a vacuum box face or, with an
+    active mask, a vacuum mask boundary. The SPN/SDPN solvers apply Marshak by default exactly when this
     holds and fall back to the per-moment Robin term otherwise."""
     if grid is not None and hasattr(grid, "boundary_blocks"):
         # An unstructured mesh (garnet.mesh.MeshGrid): per-face classes, and
@@ -439,7 +440,17 @@ def _marshak_applies(grid, bc, active=None, mask_bc=BC_VACUUM, op_cls=None,
         except (ValueError, TypeError):
             return False
         return any(s == "vacuum" for s in specs)
-    if hybrid or op_cls not in (None, GroupOperator) or grid is None:
+    if hybrid or grid is None:
+        return False
+    has_vacuum_face = getattr(op_cls, "has_vacuum_face", None)
+    if has_vacuum_face is not None:
+        # a moment stencil with its own coupled face term: the triangular
+        # TriGroupOperator (garnet.tri.tri_marshak_faces, 2026-12-15)
+        try:
+            return has_vacuum_face(grid, bc, active, mask_bc)
+        except (ValueError, TypeError):
+            return False
+    if op_cls not in (None, GroupOperator):
         return False
     if getattr(grid, "cylindrical_metrics", lambda: None)() is not None:
         return False
@@ -544,6 +555,21 @@ def _marshak_faces(xp, grid, bc, D_list, g, active=None, mask_bc=None):
                 K = K * (weight if axis == 0 else weight[:, None, None])
             out.append((index, K))
     return out
+
+
+def _vacuum_blocks(xp, grid, bc, D_list, g, active=None, mask_bc=None, op_cls=None):
+    """The coupled Marshak term ``[(index, K)]`` of a block on ``grid`` with
+    moment stencil ``op_cls``: the mesh's own ``boundary_blocks``, the
+    stencil's ``marshak_faces`` (the triangular lattice), or the Cartesian /
+    r-z :func:`_marshak_faces`. ``bc`` is the solver's spec, not stripped."""
+    boundary_blocks = getattr(grid, "boundary_blocks", None)
+    if boundary_blocks is not None:
+        return boundary_blocks(xp, bc, D_list, g)
+    faces = getattr(op_cls, "marshak_faces", None)
+    if faces is not None:
+        return faces(xp, grid, bc, D_list, g, active=active, mask_bc=mask_bc)
+    return _marshak_faces(xp, grid, normalize_bc(bc), D_list, g,
+                          active=active, mask_bc=mask_bc)
 
 
 def _apply_marshak(xp, out, u, marshak, transpose=False):
@@ -748,11 +774,8 @@ class SDPNGroupOperator:
         self.rhs_weight = w
         diag = xp.stack([m.diag for m in self.moments])   # (M, *grid)
         if boundary_g is not None:
-            boundary_blocks = getattr(grid, "boundary_blocks", None)
-            self.marshak = (_marshak_faces(xp, grid, normalize_bc(bc), D_list, boundary_g,
-                                            active=active, mask_bc=mask_bc)
-                            if boundary_blocks is None else
-                            boundary_blocks(xp, bc, D_list, boundary_g))
+            self.marshak = _vacuum_blocks(xp, grid, bc, D_list, boundary_g,
+                                          active=active, mask_bc=mask_bc, op_cls=op_cls)
             # Fold the coupled boundary's diagonal (i,i) into the Jacobi diagonal.
             for index, K in self.marshak:
                 for i in range(M):

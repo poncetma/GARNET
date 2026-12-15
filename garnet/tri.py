@@ -562,6 +562,134 @@ class TriGroupOperator:
         return self._wrap_apply(phi, out, transpose=True)
 
 
+def _tri_vacuum_face_counts(grid, bc, active=None, mask_bc=None):
+    """Per-cell numbers of vacuum faces, (in-plane, axial), as two integer
+    arrays shaped like the grid: the faces :class:`TriGroupOperator` gives a
+    vacuum Robin term with this ``bc`` / ``active`` / ``mask_bc``. With no
+    mask the lattice's outer in-plane edges take the rows / columns entries
+    of ``bc`` and the end layers its z entries; with a mask every face of an
+    active cell that meets an excised cell or leaves the array in-plane takes
+    ``mask_bc`` (the z ends still take bc's z entries), and a periodic axis
+    has no outer edge, only exposed wrap faces. ``mask_bc=None``: the mask
+    faces are not vacuum."""
+    bc = normalize_tri_bc(bc)
+    shape = tuple(grid.shape)
+    extruded = len(shape) == 4
+    nr, nc = shape[0], shape[1]
+    masked = active is not None
+    act = (np.ones(shape, dtype=bool) if not masked
+           else np.asarray(asnumpy(active)).astype(bool).reshape(shape))
+    mask_vac = (masked and mask_bc is not None and not isinstance(mask_bc, tuple)
+                and mask_bc == BC_VACUUM)
+    per = (bc[0][0] == BC_PERIODIC, bc[1][0] == BC_PERIODIC)
+    plane = np.zeros(shape, dtype=np.int64)
+    axial = np.zeros(shape, dtype=np.int64)
+    ad, au = act[:, :, 0], act[:, :, 1]
+    if mask_vac:
+        # faces between an active and an excised cell
+        plane[:, :, 0] += ad & ~au                         # hypotenuse
+        plane[:, :, 1] += au & ~ad
+        plane[1:, :, 0] += ad[1:, :] & ~au[:-1, :]         # bottom / top edge
+        plane[:-1, :, 1] += au[:-1, :] & ~ad[1:, :]
+        plane[:, 1:, 0] += ad[:, 1:] & ~au[:, :-1]         # left / right edge
+        plane[:, :-1, 1] += au[:, :-1] & ~ad[:, 1:]
+        if per[0]:                                         # across the row wrap
+            plane[0, :, 0] += ad[0] & ~au[nr - 1]
+            plane[nr - 1, :, 1] += au[nr - 1] & ~ad[0]
+        if per[1]:
+            plane[:, 0, 0] += ad[:, 0] & ~au[:, nc - 1]
+            plane[:, nc - 1, 1] += au[:, nc - 1] & ~ad[:, 0]
+    # off-array edges: down's bottom (row 0) / left (col 0), up's top (row
+    # nr-1) / right (col nc-1); none on a wrapped axis
+    if masked:
+        edge = (mask_vac,) * 4
+    else:
+        edge = (bc[0][0] == BC_VACUUM, bc[0][1] == BC_VACUUM,
+                bc[1][0] == BC_VACUUM, bc[1][1] == BC_VACUUM)
+    if per[0]:
+        edge = (False, False) + edge[2:]
+    if per[1]:
+        edge = edge[:2] + (False, False)
+    if edge[0]:
+        plane[0, :, 0] += ad[0]
+    if edge[1]:
+        plane[nr - 1, :, 1] += au[nr - 1]
+    if edge[2]:
+        plane[:, 0, 0] += ad[:, 0]
+    if edge[3]:
+        plane[:, nc - 1, 1] += au[:, nc - 1]
+    if extruded:
+        nz = shape[3]
+        if bc[2][0] == BC_PERIODIC:
+            if mask_vac and nz > 1:
+                axial[..., 0] += act[..., 0] & ~act[..., -1]
+                axial[..., -1] += act[..., -1] & ~act[..., 0]
+        else:
+            if bc[2][0] == BC_VACUUM:
+                axial[..., 0] += act[..., 0]
+            if bc[2][1] == BC_VACUUM:
+                axial[..., -1] += act[..., -1]
+            if mask_vac and nz > 1:
+                axial[..., 1:] += act[..., 1:] & ~act[..., :-1]
+                axial[..., :-1] += act[..., :-1] & ~act[..., 1:]
+    plane[~act] = 0
+    axial[~act] = 0
+    return plane, axial
+
+
+def tri_marshak_faces(xp, grid, bc, D_list, g, active=None, mask_bc=None):
+    """The coupled Marshak vacuum term of the SP_N/SDP_N blocks on a
+    triangular lattice, ``-n.D grad U = (g (x) I) U`` on every vacuum face:
+    the counterpart of :func:`garnet.spn._marshak_faces` (same derivation,
+    same ``[(index, K)]`` result, applied by :func:`garnet.spn._apply_marshak`).
+
+    With the two-point current from the cell centre to the face, J_i =
+    a_i (U_c,i - U_s,i), and J = g U_s, eliminating U_s gives the leakage per
+    unit volume K = (A/V) g (diag(a) + g)^-1 diag(a). In-plane (edge h, centre
+    to edge h/(2 sqrt3), A/V = 4/(sqrt3 h)): a_i = 2 sqrt3 D_i / h; axial
+    (A/V = 1/dz): a_i = 2 D_i / dz. For one moment and g = 1/2 this is
+    exactly :class:`TriGroupOperator`'s vacuum Robin term on both kinds of
+    face, so SP1 with this boundary is triangular diffusion. A cell's faces
+    of each kind add up (``_tri_vacuum_face_counts``), so the result is one
+    ``(index, K)`` pair. Its K is symmetric for the SPN family (symmetric g),
+    as on Cartesian grids."""
+    plane, axial = _tri_vacuum_face_counts(grid, bc, active, mask_bc)
+    cells = (plane > 0) | (axial > 0)
+    if not cells.any():
+        return []
+    M = len(D_list)
+    nz_idx = np.nonzero(cells)
+    index = tuple(xp.asarray(i) for i in nz_idx)
+    gm = xp.asarray(g, dtype=D_list[0].dtype)
+    eye = xp.eye(M, dtype=gm.dtype)
+    h, dz = grid.side, grid.dz
+    D = xp.stack([xp.asarray(D_list[i])[index] for i in range(M)], axis=-1)   # (n, M)
+
+    def coupled(a, area_per_volume):
+        gMinv = xp.matmul(gm, xp.linalg.inv(gm + a[..., None] * eye))
+        return area_per_volume * gMinv * a[..., None, :]
+
+    n_plane = xp.asarray(plane[nz_idx], dtype=gm.dtype)[:, None, None]
+    n_axial = xp.asarray(axial[nz_idx], dtype=gm.dtype)[:, None, None]
+    K = n_plane * coupled(2.0 * _SQRT3 * D / h, 4.0 / (_SQRT3 * h))
+    if axial.any():
+        K = K + n_axial * coupled(2.0 * D / dz, 1.0 / dz)
+    return [(index, K)]
+
+
+def tri_has_vacuum_face(grid, bc, active=None, mask_bc=None):
+    """True when :func:`tri_marshak_faces` has a face to act on."""
+    plane, axial = _tri_vacuum_face_counts(grid, bc, active, mask_bc)
+    return bool(plane.any() or axial.any())
+
+
+# The SP_N/SDP_N blocks find the coupled Marshak term of a moment stencil here
+# (garnet.spn._vacuum_blocks); the Cartesian GroupOperator uses
+# garnet.spn._marshak_faces.
+TriGroupOperator.marshak_faces = staticmethod(tri_marshak_faces)
+TriGroupOperator.has_vacuum_face = staticmethod(tri_has_vacuum_face)
+
+
 def face_df_from_pairs(region_map, df_by_pair, shape=None):
     """Per-face discontinuity-factor arrays from per-ordered-region-pair factors.
 
@@ -835,6 +963,7 @@ class TriSP3EigenSolver(SP3EigenSolver):
                                      mask_bc=self.mask_bc, op_cls=TriGroupOperator,
                                      hybrid_mask=self.hybrid_mask,
                                      hybrid_confine=self.hybrid_confine,
+                                     marshak=self._marshak,
                                      sigma2=sig2[g], sigma3=sig3[g])
                     for g in range(self.n_groups)]
 
@@ -884,6 +1013,15 @@ class TriSP1EigenSolver(TriSPNEigenSolver):
     to triangular-mesh diffusion; see :class:`garnet.solver.SP1EigenSolver`."""
 
     _order = 0
+
+
+class TriSP3UEigenSolver(TriSPNEigenSolver):
+    """SP3 (2-moment U-form) k-eigenvalue solver on the triangular mesh: a
+    TriReactor's ``"sp3"`` (2026-12-15), with the coupled Marshak vacuum of
+    :func:`tri_marshak_faces` by default. It equals :class:`TriSP3EigenSolver`
+    run with ``marshak_vacuum=True``, to the solver tolerance."""
+
+    _order = 1
 
 
 class TriSP5EigenSolver(TriSPNEigenSolver):

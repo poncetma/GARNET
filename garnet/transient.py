@@ -2899,7 +2899,7 @@ class TransientSDP1Solver:
     def __init__(self, grid: Grid, problem_at, kinetics: Kinetics,
                  bc=BC_ZERO_FLUX, device: str = "auto", dtype=np.float64,
                  active=None, mask_bc=BC_VACUUM, precond_degree: int = 0, on_step=None,
-                 precursor_flow=None):
+                 precursor_flow=None, marshak_vacuum: bool | None = None):
         _require_global_kinetics(kinetics, "TransientSDP1Solver",
                                  per_family_chi_delayed=True)
         if on_step is not None and not callable(on_step):
@@ -2919,6 +2919,12 @@ class TransientSDP1Solver:
         self.active = active
         self.mask_bc = mask_bc
         self.precond_degree = int(precond_degree)
+        # the block's vacuum term (SP3GroupOperator ``marshak``), here and in
+        # the steady state it starts from: None, the block's default (coupled
+        # Marshak for SP3 on Cartesian grids, per-moment Robin elsewhere);
+        # True requires the coupled term (SP3 only; Cartesian, r-z or
+        # triangular), False the per-moment one
+        self.marshak_vacuum = marshak_vacuum
         self._op_cls = _tri_moment_operator(grid)
         self._linsolve = get_linear_solver("cg")
         self.xp = get_backend(device)
@@ -2934,7 +2940,7 @@ class TransientSDP1Solver:
                                 fields.sigma_t[g], fields.removal[g], bc=self.bc,
                                 active=self.active, mask_bc=self.mask_bc,
                                 variant=self._variant, theta=inv_vdt[g],
-                                op_cls=self._op_cls)
+                                op_cls=self._op_cls, marshak=self.marshak_vacuum)
                for g in range(G)]
         preconds = [neumann_preconditioner(op.apply, op.inv_diag,
                                            self.precond_degree) for op in ops]
@@ -2960,7 +2966,8 @@ class TransientSDP1Solver:
             (self._variant, tri)]
         return cls(self.grid, mats, mmap, bc=self.bc,
                                device="cpu" if self.xp is np else "gpu",
-                               dtype=self.dtype, active=self.active, mask_bc=self.mask_bc)
+                               dtype=self.dtype, active=self.active, mask_bc=self.mask_bc,
+                               marshak_vacuum=self.marshak_vacuum)
 
     @_time_typed(deprecate_loose=True)
     def solve(self, t_end: float, dt: float, tol_step: float = 1e-6,

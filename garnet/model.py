@@ -54,21 +54,21 @@ from .mesh import UnstructuredDiffusionSolver, read_gmsh
 from .stencil import face_alpha, normalize_bc, normalize_tri_bc
 from .solver import (DiffusionEigenSolver, SDP1EigenSolver, SDP2EigenSolver,
                      SDP3EigenSolver, SP1EigenSolver, SP3EigenSolver,
-                     SP5EigenSolver, SP7EigenSolver)
+                     SP3UEigenSolver, SP5EigenSolver, SP7EigenSolver)
 from .transient import TransientSolver
 from . import _model_transport as _transport
 from ._model_analysis import (CriticalAngle, DetectorReading, DrumWorth, Homogenized,  # noqa: F401
                               ReactivityWorth)
 from .tri import (TriDiffusionEigenSolver, TriGrid, TriSDP1EigenSolver,
                   TriSDP2EigenSolver, TriSDP3EigenSolver, TriSP1EigenSolver,
-                  TriSP3EigenSolver, TriSP5EigenSolver, TriSP7EigenSolver)
+                  TriSP3UEigenSolver, TriSP5EigenSolver, TriSP7EigenSolver)
 
 _STRUCTURED = {"diffusion": DiffusionEigenSolver, "sp1": SP1EigenSolver,
-               "sp3": SP3EigenSolver, "sp5": SP5EigenSolver,
+               "sp3": SP3UEigenSolver, "sp5": SP5EigenSolver,
                "sp7": SP7EigenSolver, "sdp1": SDP1EigenSolver,
                "sdp2": SDP2EigenSolver, "sdp3": SDP3EigenSolver}
 _TRI = {"diffusion": TriDiffusionEigenSolver, "sp1": TriSP1EigenSolver,
-        "sp3": TriSP3EigenSolver, "sp5": TriSP5EigenSolver,
+        "sp3": TriSP3UEigenSolver, "sp5": TriSP5EigenSolver,
         "sp7": TriSP7EigenSolver, "sdp1": TriSDP1EigenSolver,
         "sdp2": TriSDP2EigenSolver, "sdp3": TriSDP3EigenSolver}
 _AXES = ("x", "y", "z")
@@ -1160,12 +1160,11 @@ class _CoupledModel:
         from .quasistatic import quasistatic_coupled_transient
 
         shapes = None
-        if method in ("sdp1", _transport.SN2D1D_METHOD) or (
-                method == "sp3" and isinstance(self.grid, TriGrid)):
-            # (the two-moment block transients: sdp1, and sp3 on triangles)
+        if method in ("sdp1", _transport.SN2D1D_METHOD):
+            # (sdp1: the two-moment block transient)
             raise NotImplementedError(
                 "quasi-static shapes are available for diffusion, the SP_N/SDP_N methods "
-                "(sdp2, sdp3, sp1-sp7; on triangles not sp3) and sn, "
+                "(sdp2, sdp3, sp1-sp7) and sn, "
                 f"not {method!r} yet")
         if method == "sn":
             # S_N shapes (garnet._qs_shapes.SNShapeFamily): scalar adjoint
@@ -1799,7 +1798,12 @@ class Model(_CoupledModel):
             kw["material_map"] = self._map
         if self._mix_material is not None:
             kw.update(mix_material=self._mix_material, mix_weight=self._mix_weight)
-        return _STRUCTURED[method](self.grid, material, **solver_options(kw, solver_kwargs))
+        cls = _STRUCTURED[method]
+        if method == "sp3" and getattr(self.grid, "cylindrical_metrics", lambda: None)() is not None:
+            # r-z: the two-moment block, which applies the coupled Marshak
+            # vacuum on request only (the U-form has none there yet)
+            cls = SP3EigenSolver
+        return cls(self.grid, material, **solver_options(kw, solver_kwargs))
 
     def set_kinetics(self, kinetics) -> "Model":
         """Attach delayed-neutron and velocity data, a :class:`garnet.Kinetics`.

@@ -45,7 +45,7 @@ from .thermal import ConductionSolver, ThermalMaterial, ThermalResult
 from .timescheme import BDF, BDF2, BDFStepController, graded_bdf_widths
 from .solver import (DiffusionEigenSolver, Result, SDP1EigenSolver,
                      SDP2EigenSolver, SDP3EigenSolver, SP1EigenSolver,
-                     SP3EigenSolver, SP5EigenSolver, SP7EigenSolver)
+                     SP3EigenSolver, SP3UEigenSolver, SP5EigenSolver, SP7EigenSolver)
 from .solver import (MeshDiffusionEigenSolver, MeshSPNEigenSolver,
                      MeshSDPNEigenSolver, MeshSP1EigenSolver,
                      MeshSP3EigenSolver, MeshSDP1EigenSolver)
@@ -66,7 +66,8 @@ from .sph import (SphResult, apply_sph_factors, flux_weighted_homogenize,
                   sph_bcf_correct, sph_get_correct, sph_kinetics)
 from .tri import (TriDiffusionEigenSolver, TriGrid, TriSDP1EigenSolver,
                   TriSDP2EigenSolver, TriSDP3EigenSolver, TriSP1EigenSolver,
-                  TriSP3EigenSolver, TriSP5EigenSolver, TriSP7EigenSolver)
+                  TriSP3EigenSolver, TriSP3UEigenSolver, TriSP5EigenSolver,
+                  TriSP7EigenSolver)
 try:
     from .transient import (TransientResult, TransientSDP1Solver, TransientSP3Solver,
                             TransientSDP3Solver, TransientSDPNSolver,
@@ -110,6 +111,7 @@ __all__ = [
     "DiffusionEigenSolver",
     "SP1EigenSolver",
     "SP3EigenSolver",
+    "SP3UEigenSolver",
     "SP5EigenSolver",
     "SP7EigenSolver",
     "SDP1EigenSolver",
@@ -118,6 +120,7 @@ __all__ = [
     "TriDiffusionEigenSolver",
     "TriSP1EigenSolver",
     "TriSP3EigenSolver",
+    "TriSP3UEigenSolver",
     "TriSP5EigenSolver",
     "TriSP7EigenSolver",
     "TriSDP1EigenSolver",

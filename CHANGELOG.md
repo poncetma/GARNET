@@ -28,8 +28,11 @@ The work plan and its rationale are in
   prisms, periodic lattices) with the triangular moment stencil of the steady
   `TriSP*`/`TriSDP*` solvers; `TriReactor.transient(method="sp3", ...)` /
   `stepper(...)` for every SP_N/SDP_N method, moving precursors and
-  quasi-static shapes (not "sp3") included. `TransientSP3Solver`: SP3 on the
-  two-moment block of `SP3EigenSolver` (a `TriReactor`'s "sp3" transient).
+  quasi-static shapes included. `TransientSP3Solver`: SP3 on the
+  two-moment block of `SP3EigenSolver`.
+- `SP3UEigenSolver` / `TriSP3UEigenSolver`: SP3 in the U-form of the SP_N
+  family (order 1), now a model's `"sp3"`; `TransientSDP1Solver` and
+  `TransientSP3Solver` take `marshak_vacuum`.
 - `garnet.time_march`'s start-up predictor subtracts a stepper's
   `precursor_transport_rates()` when it has one (moving fuel); the base
   `KineticsStepper` returns None without a moving field.
@@ -48,6 +51,17 @@ The work plan and its rationale are in
 
 ### Changed
 
+- **The coupled Marshak vacuum on triangular lattices, and `"sp3"` is the
+  U-form SP3:** every triangular SP_N/SDP_N eigen, transient and noise solve
+  applies the moment-coupled Marshak condition on its vacuum faces by default
+  (`garnet.tri.tri_marshak_faces`), as Cartesian grids do since 2026-10-30.
+  Triangular SP3/SP5/SP7/SDP2/SDP3 eigenvalues move (+173 to +176 pcm on a
+  small leaky hex core), and SDP2/SDP3 there lose the symmetrized CG path
+  (GMRES). `marshak_vacuum=False` restores the per-moment Robin term. A
+  Cartesian or triangular model's `steady("sp3")`, `transient(method="sp3")`
+  and quasi-static `"sp3"` shapes run `SP3UEigenSolver`/`TriSP3UEigenSolver`
+  and `TransientSPNSolver(order=1)`, which equal the dedicated two-moment block
+  with the same boundary to the solver tolerance; r-z models keep the block.
 - `TransientSolver.solve(rebalance=)` defaults to `None`: off as before,
   except for the steps of a moving precursor field.
 - **The SP_N/SDP_N transient step takes the diffusion step's settings for

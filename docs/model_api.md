@@ -949,16 +949,17 @@ the operators must agree on the given state, the steady SP3 block mapped to
 the transient's moment form and checked against its eigen equation; S_N and
 2D/1D: the same engine, quadrature, cross sections, axial operator). With `TimeControl(quasistatic=QuasiStatic(...))` the flux shape may also
 come from `"sp1"`-`"sp7"`, `"sdp2"`, `"sdp3"` or `"sn"` (neutron-only; with
-`shape_dt == dt` IQS reproduces that method's full transient; on a
-`TriReactor` not `"sp3"`).
+`shape_dt == dt` IQS reproduces that method's full transient).
 
 On a `TriReactor` the SP_N/SDP_N transients use the triangular moment stencil
 of the steady `TriSP*`/`TriSDP*` solvers, and each starts from
-`steady(method)`'s state bit for bit. `"sp3"` there is
-`TransientSP3Solver`, the two-moment block of the steady `TriSP3EigenSolver`:
-without a coupled Marshak face term on triangles, the moment form of
-`TransientSPNSolver(order=1)` carries another per-moment vacuum term (2.5 pcm
-on a small hex core). On Cartesian grids both carry Marshak and agree.
+`steady(method)`'s state bit for bit. `"sp3"` is the U-form SP3
+(`TriSP3UEigenSolver`, `TransientSPNSolver(order=1)`) on triangular and
+Cartesian models since 15 December 2026; with the coupled Marshak vacuum,
+which every triangular SP_N/SDP_N solve now applies by default, it equals the
+dedicated two-moment block (`TriSP3EigenSolver(marshak_vacuum=True)`) to the
+solver tolerance. `marshak_vacuum=False` (in `solver_kwargs`) gives the former
+per-moment vacuum term.
 
 ```python
 result = core.transient(0.5, 0.01, method="sn", transport=SN(n_polar=2, n_azi=8),

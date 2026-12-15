@@ -7,10 +7,11 @@ steady TriSP*/TriSDP* solvers do) and the model routes a TriReactor's
 * every method starts from ``steady(method)``'s state (k0 equal) and equals
   the hand-built solver bit for bit; SP1 is the triangular diffusion
   transient;
-* "sp3" on triangles is :class:`~garnet.transient.TransientSP3Solver`, the
-  block form of the steady TriSP3EigenSolver: the U-form of order 1 carries
-  another per-moment vacuum term there (k0 2.5 pcm off ``steady("sp3")`` on
-  the hex core below). Where no vacuum term enters (a periodic lattice) or
+* "sp3" is the U-form of order 1 (TransientSPNSolver), from the steady
+  TriSP3UEigenSolver, since 2026-12-15 (until then the two-moment block,
+  TransientSP3Solver, whose per-moment vacuum term differed from the
+  U-form's; both now carry the coupled Marshak one and agree:
+  test_sp3_u_form.py). Where no vacuum term enters (a periodic lattice) or
   both carry the coupled Marshak one (Cartesian), block and U-form agree --
   to 4e-11 in k and 1.4e-8 in power, independent of the tolerances, exactly
   as SDP1's block and U-form transients do;
@@ -21,7 +22,7 @@ steady TriSP*/TriSDP* solvers do) and the model routes a TriReactor's
 
 Broken on purpose (2026-12-14), each failing here: the structured stencil
 on the triangular grid (op_cls dropped); the tri "sp3" mapped to the
-U-form; the steady eigen solver of the march without the triangular
+U-form (until 2026-12-15, when it became the route); the steady eigen solver of the march without the triangular
 stencil.
 """
 
@@ -46,7 +47,7 @@ KIN = Kinetics(velocities=[1.0e7, 3.0e5], beta=[0.0065], decay=[0.08])
 STEP = dict(t_end=0.03, dt=0.01, tol_step=1e-10)
 TIGHT = dict(tol_k=1e-12, tol_source=1e-11)
 
-METHODS = {"sp1": (TransientSPNSolver, dict(order=0)), "sp3": (TransientSP3Solver, {}),
+METHODS = {"sp1": (TransientSPNSolver, dict(order=0)), "sp3": (TransientSPNSolver, dict(order=1)),
            "sp5": (TransientSPNSolver, dict(order=2)), "sp7": (TransientSPNSolver, dict(order=3)),
            "sdp1": (TransientSDP1Solver, {}), "sdp2": (TransientSDPNSolver, dict(order=2)),
            "sdp3": (TransientSDPNSolver, dict(order=3))}
@@ -91,19 +92,7 @@ def test_sp1_is_the_triangular_diffusion_transient(core):
     np.testing.assert_allclose(sp1.power, diffusion.power, rtol=1e-9)
 
 
-def test_the_u_form_is_another_vacuum_term_on_triangles(core):
-    """Why "sp3" maps to the block on triangles: the U-form SP3 transient
-    starts 2.1e-5 in k away from steady("sp3") (the block's per-moment
-    Robin term against the U-form's)."""
-    u_form = TransientSPNSolver(core.grid, lambda t: (core.materials, core.material_map), KIN,
-                                bc=core.bc, active=core.active, mask_bc=core.mask_bc,
-                                device="cpu", order=1).solve(t_end=0.01, dt=0.01,
-                                                             steady_kwargs=TIGHT)
-    k = core.steady("sp3", device="cpu", **TIGHT).k_eff
-    assert 1e-5 < abs(u_form.k0 - k) < 1e-4                    # measured 2.13e-5
-
-
-@pytest.mark.parametrize("method", ["sdp3", "sp5"])
+@pytest.mark.parametrize("method", ["sdp3", "sp5", "sp3"])
 def test_quasi_static_shapes_on_triangles_are_the_full_transient_at_shape_dt_dt(core, method):
     """TimeControl(quasistatic=...) with SP_N/SDP_N shapes on a TriReactor
     (the shape eigen solver takes the triangular stencil too): with
@@ -116,10 +105,9 @@ def test_quasi_static_shapes_on_triangles_are_the_full_transient_at_shape_dt_dt(
                          iqs_kwargs={"tol_step": 1e-11}, **kw)
     assert full.power[-1] > 2.5
     np.testing.assert_allclose(iqs.power, full.power, rtol=1e-7)
-    # the triangular "sp3" is the two-moment block, which IQS does not take
-    # (as sdp1)
-    with pytest.raises(NotImplementedError, match="on triangles not sp3"):
-        core.transient(0.03, 0.01, method="sp3", materials_at=_hot, device="cpu",
+    # sdp1 is still the two-moment block, which IQS does not take
+    with pytest.raises(NotImplementedError, match="not 'sdp1'"):
+        core.transient(0.03, 0.01, method="sdp1", materials_at=_hot, device="cpu",
                        time=TimeControl(quasistatic=QuasiStatic(shape_dt=0.01)))
 
 

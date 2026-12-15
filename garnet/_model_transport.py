@@ -340,11 +340,6 @@ def transient_solver(model, method, problem_at, kinetics, device, transport, sol
         if mix is not None:
             raise NotImplementedError("SP_N/SDP_N transients have no volume mixing")
         name, order = SPN_TRANSIENTS[method]
-        if method == "sp3" and isinstance(model.grid, TriGrid):
-            # the block form of the steady TriSP3EigenSolver: on triangles the
-            # U-form's per-moment vacuum term is another approximation
-            # (TransientSP3Solver)
-            name, order = "TransientSP3Solver", None
         if order is not None:
             kw["order"] = order
 

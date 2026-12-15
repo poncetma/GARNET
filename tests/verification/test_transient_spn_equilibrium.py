@@ -81,8 +81,13 @@ def test_unperturbed_transient_holds_power(solver, geometry, spectrum, dt):
     kin = Kinetics(velocities=[1e7, 3e5], beta=[0.004, 0.0025],
                    decay=[0.08, 1.2], chi_delayed=_SPECTRA[spectrum])
     cls, kw = _SOLVERS[solver]
+    # tol_step 1e-9: the amplitude estimate's round-off on these steps
+    # reaches 1.4e-9 on Grace (sdp2, Cartesian, shared spectrum, dt 0.05: the
+    # six upscatter passes per sweep of 2026-12-15 stopped at 2.3e-10 against
+    # 1e-11, which the step refuses as unresolvable); the defects this guards
+    # against moved the power by O(1)
     res = cls(grid, lambda t: (MATS, mmap), kin, bc=BC, device="cpu",
-              **kw).solve(t_end=4 * dt, dt=dt, tol_step=1e-11,
+              **kw).solve(t_end=4 * dt, dt=dt, tol_step=1e-9,
                           steady_kwargs=_TIGHT)
     assert len(res.power) == 5
     np.testing.assert_allclose(res.power, 1.0, rtol=0, atol=1e-8)

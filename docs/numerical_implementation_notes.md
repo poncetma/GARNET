@@ -294,6 +294,23 @@ The general SPN/SDPN block applies the same coupled condition through
 of every SPN/SDPN eigen, transient and noise solver wherever
 `spn._marshak_applies` holds: a Cartesian, non-cylindrical `GroupOperator`
 grid with a vacuum face (or a vacuum active-mask boundary) and no hybrid mask.
+Since 15 December 2026 the triangular lattice has the coupled term too
+(`garnet.tri.tri_marshak_faces`, found by the blocks through
+`TriGroupOperator.marshak_faces`): on every vacuum face of the lattice --
+outer rows and columns, active-mask faces in-plane and axial, the z ends and
+the exposed wrap faces of a periodic axis -- the per-volume leakage
+`K = (A/V) g (diag(a) + g)^-1 diag(a)` with `a_i = 2√3 D_i/h`, `A/V = 4/(√3 h)`
+in-plane and `a_i = 2 D_i/dz`, `A/V = 1/dz` axially. One moment with `g = 1/2`
+is `TriGroupOperator`'s own Robin term on both kinds of face, so SP1 with it is
+triangular diffusion (to 1e-15). A prism column with periodic sides equals the
+Cartesian 1-D column, and a lattice band periodic along one direction (a
+slab) converges at second order to the Cartesian slab
+(`tests/verification/test_sp3_u_form.py`). With it the two-moment SP3 block
+(`TriSP3EigenSolver(marshak_vacuum=True)`, `TransientSP3Solver(marshak_vacuum=True)`)
+and the U-form SP3 agree to the solver tolerance, so a model's `"sp3"` is the
+U-form `SP3UEigenSolver`/`TriSP3UEigenSolver` on Cartesian and triangular
+grids (r-z keeps the block). On a small leaky hex core the coupled term moves
+SP3 and SP5 by +173 and +176 pcm against the per-moment one.
 `marshak_vacuum=False` selects the per-moment Robin term, which is 52–73 pcm
 low on the leaky Brantley–Larsen core and depends on the moment variables it
 is applied to. The coupled term makes every SDPN block non-symmetric, so SDP2

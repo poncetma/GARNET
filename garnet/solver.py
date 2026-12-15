@@ -1275,7 +1275,8 @@ class SDPNEigenSolver(_PowerIterationSolver):
         # exact moment-coupled Marshak condition -n.D grad U = (g (x) I) U, the
         # boundary of Carreno et al. (2024), wherever it is available and has a
         # vacuum face to act on (spn._marshak_applies: Cartesian GroupOperator
-        # grids without a hybrid mask), and the per-moment Robin (alpha = 1/2)
+        # grids, triangular lattices since 2026-12-15 and unstructured meshes,
+        # without a hybrid mask), and the per-moment Robin (alpha = 1/2)
         # term elsewhere, or when symmetrize=True is requested (the coupled
         # term breaks the symmetrizing transforms). False selects per-moment
         # Robin everywhere, the default before 2026-10-30, kept for comparison:
@@ -1528,6 +1529,18 @@ class SP1EigenSolver(SPNEigenSolver):
     consistency check of the block machinery."""
 
     _order = 0
+
+
+class SP3UEigenSolver(SPNEigenSolver):
+    """Standard SP3 k-eigenvalue solver in the unified U-form (2-moment block):
+    the order-1 member of the SPN family and a model's ``"sp3"`` (Cartesian
+    and triangular, 2026-12-15). With the coupled Marshak vacuum (the
+    default wherever it is available) it equals the dedicated two-moment
+    block :class:`SP3EigenSolver` with that boundary, to the solver
+    tolerance (tests/verification/test_sp3_u_form.py); the block is kept for
+    r-z grids, where it applies Marshak only on request."""
+
+    _order = 1
 
 
 class SP5EigenSolver(SPNEigenSolver):

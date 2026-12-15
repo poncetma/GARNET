@@ -358,7 +358,8 @@ class SDPNTransientStepper(KineticsStepper):
         weights = getattr(eig.ops[0], "phi0_weights", None)
         if (getattr(given.ops[0], "phi0_weights", None) is None and weights is not None
                 and len(weights) == 2 and len(given.state[0]) == 2):
-            # The model's steady "sp3" is the dedicated SP3 block, state
+            # A steady state of the dedicated SP3 block (the model's "sp3"
+            # on r-z grids, and until 2026-12-15 everywhere), state
             # (Phi1, phi2) with phi0 = Phi1 - 2 phi2; the SP3 transient is the
             # U-form of order 1 (phi0 = w . U). Map by phi0 (U = (Phi1, -2/w1
             # phi2)) and accept it only if it solves the transient's own

@@ -39,7 +39,7 @@ import pytest
 import garnet
 from garnet import Kinetics, Material, TriReactor
 from garnet.tri import (TriDiffusionEigenSolver, TriGrid, TriGroupOperator, TriSDP1EigenSolver,
-                        TriSDP3EigenSolver, TriSP3EigenSolver, TriSP5EigenSolver,
+                        TriSDP3EigenSolver, TriSP3UEigenSolver, TriSP5EigenSolver,
                         tri_partial_currents)
 
 FUEL = Material(name="fuel", diffusion=[1.0, 0.4], sigma_a=[0.01, 0.08],
@@ -52,7 +52,7 @@ MODERATOR = Material(name="moderator", diffusion=[1.3, 0.25], sigma_a=[0.001, 0.
 TOL = dict(tol_k=1e-11, tol_source=1e-10)
 DEVICE = os.environ.get("GARNET_TEST_DEVICE", "cpu")
 ON_GPU = pytest.mark.skipif(DEVICE != "gpu", reason="GPU run only (GARNET_TEST_DEVICE=gpu)")
-SOLVERS = {"diffusion": TriDiffusionEigenSolver, "sp3": TriSP3EigenSolver,
+SOLVERS = {"diffusion": TriDiffusionEigenSolver, "sp3": TriSP3UEigenSolver,
            "sdp1": TriSDP1EigenSolver, "sdp3": TriSDP3EigenSolver, "sp5": TriSP5EigenSolver}
 
 

@@ -14,9 +14,9 @@ doi:10.1016/j.anucene.2024.110675; its coefficient changes are noted below.
 
 from __future__ import annotations
 
-from .spn import _SPN_G, _apply_marshak, _marshak_faces, _strip_vacuum
+from .spn import _SPN_G, _apply_marshak, _strip_vacuum, _vacuum_blocks
 from .stencil import (BC_REFLECTIVE, BC_VACUUM, BC_ZERO_FLUX, GroupOperator,
-                      _face_valid, normalize_bc)
+                      _face_valid, normalize_bc, normalize_tri_bc)
 
 # Coupled Marshak vacuum matrix of the SP3 block in its (Phi1, phi2) moments
 # with the second row scaled by 5 -- Brantley & Larsen's
@@ -65,8 +65,9 @@ class SP3GroupOperator:
     the "sp3" variant on a Cartesian ``GroupOperator`` grid without a
     ``hybrid_mask``. Elsewhere it falls back to the per-moment Robin term: the
     SDP1 Marshak matrix is not symmetric in this basis (``SDPNEigenSolver``
-    of order 1 applies it by default), the
-    triangular/cylindrical stencils have no coupled face term, and a hybrid
+    of order 1 applies it by default), on r-z grids and triangular lattices
+    the block applies it only on request (``marshak=True``; the triangular
+    term is :func:`garnet.tri.tri_marshak_faces`, 2026-12-15), and a hybrid
     block must stay pure diffusion outside its mask. True requires it (raises
     where unavailable); False selects the per-moment Robin term.
 
@@ -86,23 +87,29 @@ class SP3GroupOperator:
         self.xp = xp
         structured = op_cls in (None, GroupOperator)
         cylindrical = getattr(grid, "cylindrical_metrics", lambda: None)() is not None
-        # r-z grids: the coupled term is available on request (marshak=True)
-        # -- the default there stays the per-moment Robin term, so existing
-        # r-z results are unchanged.
-        marshak_ok = (variant == "sp3" and hybrid_mask is None and structured
-                      and (not cylindrical or marshak is True))
+        # A moment stencil with its own coupled face term (the triangular
+        # TriGroupOperator: garnet.tri.tri_marshak_faces).
+        own_faces = getattr(op_cls, "marshak_faces", None) is not None
+        # r-z grids and triangular lattices: the coupled term is available on
+        # request (marshak=True) -- the default there stays the per-moment
+        # Robin term, so existing results of this block are unchanged (the
+        # models' "sp3" is the U-form SPN of order 1, Marshak by default).
+        marshak_ok = (variant == "sp3" and hybrid_mask is None
+                      and ((structured and not cylindrical) or
+                           ((cylindrical and structured) or own_faces) and marshak is True))
         if marshak and not marshak_ok:
             raise ValueError("the coupled Marshak vacuum is available only for "
                              "the 'sp3' variant on a structured GroupOperator "
-                             "grid (Cartesian, or r-z on request) without "
-                             "hybrid_mask")
+                             "grid (Cartesian; r-z or triangular on request) "
+                             "without hybrid_mask")
         self.marshak_vacuum = False
         if marshak_ok and marshak is not False:
-            bc_n = normalize_bc(bc)
+            bc_n = normalize_tri_bc(bc) if own_faces else normalize_bc(bc)
             mask_vacuum = (active is not None
                            and _face_valid(mask_bc) == BC_VACUUM)
-            self.marshak_vacuum = (mask_vacuum or any(
-                f == BC_VACUUM for axis in bc_n for f in axis))
+            self.marshak_vacuum = (op_cls.has_vacuum_face(grid, bc, active, mask_bc)
+                                   if own_faces else (mask_vacuum or any(
+                                       f == BC_VACUUM for axis in bc_n for f in axis)))
         if self.marshak_vacuum:
             # The coupled term below takes over the vacuum leakage, so the
             # moment operators see those faces as reflective.
@@ -230,9 +237,9 @@ class SP3GroupOperator:
         if self.marshak_vacuum:
             # Leakage per volume on each vacuum-face cell, in the 5x-scaled
             # row form (D2 enters as 5*D2), added after the coupling kernel.
-            self.marshak = _marshak_faces(
+            self.marshak = _vacuum_blocks(
                 xp, grid, bc_n, [D1, 5.0 * D2], _SP3_MARSHAK_G, active=active,
-                mask_bc=BC_VACUUM if mask_vacuum else None)
+                mask_bc=BC_VACUUM if mask_vacuum else None, op_cls=op_cls)
             diag = xp.stack([self.moment1.diag, 5.0 * self.moment2.diag])
             for index, K in self.marshak:
                 for i in range(2):
