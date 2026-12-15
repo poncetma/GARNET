@@ -13,7 +13,6 @@ The core solvers support:
 - SN transport on Cartesian, triangular/prism and 1-D spherical grids, hybrid
   SN/diffusion, and SN transients.
 - Neutron kinetics, coupled thermal transients, and quasi-static acceleration.
-- First-order perturbation reactivity.
 - SPH correction, including boundary discontinuity factors (hybrid SPH-DF),
   assembly discontinuity factors (ADF), pin-power reconstruction, and
   cross-section readers for Griffin, FEMFFUSION and Serpent 2 data.
