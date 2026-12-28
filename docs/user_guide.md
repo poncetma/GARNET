@@ -1055,7 +1055,7 @@ with `problem.to_model()` ([Model reference](model_api.md#from-a-benchmark-probl
 
 | Interface | What it does | Example or reference |
 |---|---|---|
-| `NoiseSolver` | Frequency-domain neutron noise (first-order response to a perturbation); model entry `model.noise(omega, source)` | [noise_transfer_function.py](../examples/noise_transfer_function.py), [noise_hpmr_localization.py](../examples/noise_hpmr_localization.py) |
+| `NoiseSolver` | Frequency-domain neutron noise (first-order response to a perturbation); model entry `model.noise(omega, source)`. **Not a core solver**: important features are missing, and its `generation_time()` is not adjoint-weighted ([garnet/noise.py](../garnet/noise.py), "Status") | [noise_transfer_function.py](../examples/noise_transfer_function.py), [noise_hpmr_localization.py](../examples/noise_hpmr_localization.py) |
 | `garnet.perturbation.first_order_reactivity` | First-order perturbation reactivity from forward and adjoint fluxes; model entry `model.reactivity_worth(perturbed)` | [noise_transfer_function.py](../examples/noise_transfer_function.py) |
 | `garnet.adf` | Assembly discontinuity factors (ADF) | [adf_slab_reference.py](../examples/adf_slab_reference.py) ([notes](adf_slab_reference.md)), [c5g7_colorset_adf.py](../examples/c5g7_colorset_adf.py) ([notes](c5g7_colorset_adf.md)), [bernal_adf_benchmark.py](../examples/bernal_adf_benchmark.py) ([notes](bernal_adf_benchmark.md)) |
 | `SNTransportSolver`, `TriSNTransportSolver` | Discrete-ordinates (S_N) transport on Cartesian, triangular and prism grids; model entry `steady(method="sn", transport=SN(...))` | [sn_dsa_benchmark.py](../examples/sn_dsa_benchmark.py), [hpmr_tri_sn.py](../examples/hpmr_tri_sn.py), [hpmr_3d_sn.py](../examples/hpmr_3d_sn.py) |
@@ -1064,7 +1064,6 @@ with `problem.to_model()` ([Model reference](model_api.md#from-a-benchmark-probl
 | `TransientSNSolver`, `garnet.sn2d1d_stepper.TransientSN2D1DSolver` | S_N and 2D/1D transients; model entries `transient(method="sn")` and `transient(method="sn-2d1d")` | [transient_sn_pk_benchmark.py](../examples/transient_sn_pk_benchmark.py) |
 | `TransientSPNSolver`, `TransientSDPNSolver` | SPN and SDPN transients (order 1 is SP3 and SDP1); model entry `transient(method="sp3")` etc. | [sdpn_brantley_larsen_transient.py](../examples/sdpn_brantley_larsen_transient.py) |
 | `SNTransientStepper`, `SDPNTransientStepper`, `DiffusionTransientStepper`, `EigenStepper`, `ConductionStepper`, `ConductionTransientStepper` | Checkpointable steppers for coupling hosts; model entry `stepper(method=...)` | [coupling guide](coupling.md#8-time-rollback-for-external-coupling-precice-moose) |
-| `HexDiffusionEigenSolver` | Diffusion on a hexagonal-cell grid (`HexGrid`) | No example; see [the hex lattice tests](../tests/verification/test_hex_lattice.py) |
 | `garnet.griffin_xs.read_velocity`, `read_kinetics` | Group speeds and delayed-neutron data from a Griffin ISOXML library | No example; see [griffin_xs.py](../garnet/griffin_xs.py) |
 | `garnet.pin_power.reconstruct_pin_powers` | Pin-power reconstruction on hex-lattice cores; model entry `result.pin_powers(...)` | [Model reference](model_api.md#hexlattice--trireactor) |
 

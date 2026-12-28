@@ -1719,6 +1719,9 @@ class _CoupledModel:
               solver_kwargs=None, **solve_kw):
         """Frequency-domain neutron noise at angular frequency ``omega`` (rad/s).
 
+        Not a core solver of GARNET: important features are missing (listed
+        under "Status" in :mod:`garnet.noise`).
+
         ``source`` is a :class:`garnet.noise.NoiseSource` with grid-shaped
         entries, or ``{material name: NoiseSource}`` with scalar entries that
         apply to every cell of that material. ``detectors`` is

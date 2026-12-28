@@ -57,7 +57,7 @@ Registry: 3234 cells (1426 yes, 1798 no, 10 partial) over 6 model kinds, 11 meth
 | first-order reactivity worth (`reactivity_worth`) | yes | no [19] | no [19] | no [19] | no [2] | no [1] | no [3] |
 | SPH (coarse model solved by the method) (`sph`) | yes | no [20] | no [20] | no [20] | no [20] | no [20] | no [20] |
 | SPH-DF (boundary factors) (`sph_df`) | no [21] | no [20] | no [20] | no [20] | no [20] | no [20] | no [20] |
-| frequency-domain noise (`noise`) | yes | no [22] | yes | no [22] | no [22] | no [22] | no [22] |
+| frequency-domain noise (not a core solver) (`noise`) | yes | no [22] | yes | no [22] | no [22] | no [22] | no [22] |
 | GPU (device='gpu'): steady and a null transient (`gpu`) | yes* | yes* | yes* | yes* | yes* | no [1]* | yes* |
 
 1. method='sn-2d1d' needs a 3-D Cartesian Model or an extruded TriReactor
@@ -134,7 +134,7 @@ Registry: 3234 cells (1426 yes, 1798 no, 10 partial) over 6 model kinds, 11 meth
 | first-order reactivity worth (`reactivity_worth`) | yes | no [17] | no [17] | no [17] | no [1] | no [2] | no [1] |
 | SPH (coarse model solved by the method) (`sph`) | yes | no [18] | no [18] | no [18] | no [18] | no [18] | no [18] |
 | SPH-DF (boundary factors) (`sph_df`) | no [19] | no [18] | no [18] | no [18] | no [18] | no [18] | no [18] |
-| frequency-domain noise (`noise`) | yes | no [20] | yes | no [20] | no [20] | no [20] | no [20] |
+| frequency-domain noise (not a core solver) (`noise`) | yes | no [20] | yes | no [20] | no [20] | no [20] | no [20] |
 | GPU (device='gpu'): steady and a null transient (`gpu`) | yes* | yes* | yes* | yes* | no [1]* | yes* | no [1]* |
 
 1. Cartesian S_N is 2-D; a 3-D Model takes method='sn-2d1d' (2D/1D transport)
@@ -209,7 +209,7 @@ Registry: 3234 cells (1426 yes, 1798 no, 10 partial) over 6 model kinds, 11 meth
 | first-order reactivity worth (`reactivity_worth`) | yes | no [15] | no [15] | no [15] | no [1] | no [2] | no [1] |
 | SPH (coarse model solved by the method) (`sph`) | yes | no [16] | no [16] | no [16] | no [16] | no [16] | no [16] |
 | SPH-DF (boundary factors) (`sph_df`) | no [17] | no [16] | no [16] | no [16] | no [16] | no [16] | no [16] |
-| frequency-domain noise (`noise`) | yes | no [18] | yes | no [18] | no [18] | no [18] | no [18] |
+| frequency-domain noise (not a core solver) (`noise`) | yes | no [18] | yes | no [18] | no [18] | no [18] | no [18] |
 | GPU (device='gpu'): steady and a null transient (`gpu`) | yes* | yes* | yes* | yes* | no [1]* | no [2]* | no [1]* |
 
 1. S_N is not available on r-z (CylindricalModel) grids
@@ -282,7 +282,7 @@ Registry: 3234 cells (1426 yes, 1798 no, 10 partial) over 6 model kinds, 11 meth
 | first-order reactivity worth (`reactivity_worth`) | yes | no [18] | no [18] | no [18] | no [18] | no [1] | no [2] |
 | SPH (coarse model solved by the method) (`sph`) | yes | no [19] | no [19] | no [19] | no [19] | no [19] | no [19] |
 | SPH-DF (boundary factors) (`sph_df`) | yes | no [19] | no [19] | no [19] | no [19] | no [19] | no [19] |
-| frequency-domain noise (`noise`) | yes | no [20] | yes | no [20] | no [20] | no [20] | no [20] |
+| frequency-domain noise (not a core solver) (`noise`) | yes | no [20] | yes | no [20] | no [20] | no [20] | no [20] |
 | GPU (device='gpu'): steady and a null transient (`gpu`) | yes* | yes* | yes* | yes* | yes* | no [1]* | yes* |
 
 1. method='sn-2d1d' needs an extruded (3-D) TriReactor
@@ -357,7 +357,7 @@ Registry: 3234 cells (1426 yes, 1798 no, 10 partial) over 6 model kinds, 11 meth
 | first-order reactivity worth (`reactivity_worth`) | yes | no [19] | no [19] | no [19] | no [19] | no [2] | no [1] |
 | SPH (coarse model solved by the method) (`sph`) | yes | no [20] | no [20] | no [20] | no [20] | no [20] | no [20] |
 | SPH-DF (boundary factors) (`sph_df`) | no [21] | no [20] | no [20] | no [20] | no [20] | no [20] | no [20] |
-| frequency-domain noise (`noise`) | yes | no [22] | yes | no [22] | no [22] | no [22] | no [22] |
+| frequency-domain noise (not a core solver) (`noise`) | yes | no [22] | yes | no [22] | no [22] | no [22] | no [22] |
 | GPU (device='gpu'): steady and a null transient (`gpu`) | yes* | yes* | yes* | yes* | yes* | yes* | no [1]* |
 
 1. the triangular hybrid S_N/diffusion solver is 2-D
@@ -434,7 +434,7 @@ Registry: 3234 cells (1426 yes, 1798 no, 10 partial) over 6 model kinds, 11 meth
 | first-order reactivity worth (`reactivity_worth`) | no [12] | no [1] | no [1] | no [1] | no [1] | no [1] | no [1] |
 | SPH (coarse model solved by the method) (`sph`) | no [12] | no [12] | no [12] | no [12] | no [12] | no [12] | no [12] |
 | SPH-DF (boundary factors) (`sph_df`) | no [12] | no [12] | no [12] | no [12] | no [12] | no [12] | no [12] |
-| frequency-domain noise (`noise`) | no [12] | no [12] | no [12] | no [12] | no [12] | no [12] | no [12] |
+| frequency-domain noise (not a core solver) (`noise`) | no [12] | no [12] | no [12] | no [12] | no [12] | no [12] | no [12] |
 | GPU (device='gpu'): steady and a null transient (`gpu`) | yes* | no [1]* | no [1]* | no [1]* | no [1]* | no [1]* | no [1]* |
 
 1. MeshModel is diffusion only (steady, adjoint, transient): no SP_N/SDP_N or S_N on unstructured meshes

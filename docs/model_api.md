@@ -1382,6 +1382,10 @@ SPH-DF a diffusion coarse model, noise diffusion and SP3/SP5/SP7
   every `critical_angle` solve must converge too (the error names the
   angle). `noise(solver_kwargs=)` takes `dtype`, `precond_degree` and
   `marshak_vacuum` and refuses the others.
+- **Noise is not a core solver.** It has no S_N, SDP_N, 2D/1D or mesh
+  version, no per-material kinetics, feedback, moving fuel or adjoint, and
+  `NoiseSolver.generation_time()` is not adjoint-weighted (it warns). Use
+  `effective_kinetics` for the generation time.
 - **Forward fluxes only.** `pin_powers`, `power_at`, `homogenize`,
   `region_flux` and `power_density` raise on an adjoint result.
 - **`homogenize`** keeps the fine materials' scattering moments with the

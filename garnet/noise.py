@@ -1,5 +1,12 @@
 """Frequency-domain multigroup neutron noise (linearized diffusion).
 
+Status: **not a core solver of GARNET.** It is a side module that lacks
+important features: S_N, SDP_N and 2D/1D noise, unstructured meshes,
+per-material kinetics data, moving fuel, thermal feedback, boundary and
+discontinuity factors, and an adjoint; and :meth:`NoiseSolver.generation_time`
+is not adjoint-weighted (see there). Check a result against an independent
+solution before relying on it.
+
 Neutron noise analysis studies the small stationary fluctuations delta-phi(r, t)
 that a fluctuating cross section delta-Sigma(r, t) induces on top of a critical
 mean flux phi_0(r). Writing every quantity as mean + fluctuation, dropping
@@ -65,6 +72,7 @@ helpers the transient solver uses.
 from __future__ import annotations
 
 import time
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -202,6 +210,9 @@ _ANDERSON_RESTART_GROWTH = 1.5
 class NoiseSolver:
     """Frequency-domain multigroup neutron-noise solver (linearized diffusion).
 
+    Not a core solver of GARNET: important features are missing (listed under
+    "Status" in :mod:`garnet.noise`).
+
     Solves the static k-eigenvalue problem once to obtain the critical mean flux
     phi_0 and k_eff, then answers noise queries: for a given cross-section
     fluctuation (:class:`NoiseSource`) and angular frequency ``omega`` (rad/s),
@@ -324,13 +335,29 @@ class NoiseSolver:
 
     # -- point-kinetics reference parameters --------------------------------
     def generation_time(self) -> float:
-        """Prompt neutron generation time Lambda = <phi*, (1/v) phi> /
-        <phi*, F phi> (fission scaled by 1/k, as in the noise operator).
+        """An UNWEIGHTED neutron generation time,
 
-        Uses the forward flux as its own weight (self-adjoint leakage+removal);
-        exact for the flat, symmetric problems used to validate against point
-        kinetics, and a consistent generation time for the transfer function
-        otherwise."""
+            Lambda = sum (1/v) phi / (sum nuSigma_f phi / k)
+
+        over all groups and cells: every neutron counts the same (weight 1).
+        It is not the adjoint-weighted <phi*, (1/v) phi> / <phi*, F phi> of
+        point kinetics. The two agree only where the importance is flat or
+        drops out of the ratio (the one-group homogeneous problems of
+        tests/benchmarks/test_noise_point_kinetics.py). With several groups,
+        leakage or heterogeneity they differ, and a
+        :func:`zero_power_transfer_function` built on this value is off at the
+        frequencies where Lambda matters. The sums also carry no cell volumes,
+        so r-z grids are wrong in addition.
+
+        Known issue, kept for now (maintainer decision, 2026-12-28); every
+        call issues a UserWarning. :meth:`solve` does not use this value. For
+        the adjoint-weighted Lambda of a model use
+        ``result.effective_kinetics(adjoint)``."""
+        warnings.warn(
+            "NoiseSolver.generation_time is not adjoint-weighted (every neutron has "
+            "weight 1): it is the point-kinetics Lambda only for one-group homogeneous "
+            "problems. Use result.effective_kinetics(adjoint).generation_time instead.",
+            UserWarning, stacklevel=2)
         xp, G = self.xp, self.n_groups
         num = sum(self._inv_v[g] * xp.sum(self.flux0[g]) for g in range(G))
         prod = self.fields.fission_source(self.flux0)

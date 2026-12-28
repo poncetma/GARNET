@@ -191,3 +191,30 @@ def test_localized_source_global_to_local_transition():
     assert cos[0.01] > 0.99                 # low frequency: fundamental shape
     assert cos[10.0] > 0.99                 # still global below beta/Lambda
     assert 0.25 < cos[1000.0] < 0.5         # localized at 1 kHz (0.384)
+
+
+def test_generation_time_warns_and_is_not_the_adjoint_weighted_value():
+    """The documented limitation of ``NoiseSolver.generation_time`` (weight 1
+    for every neutron): it warns, equals the adjoint-weighted Lambda in the
+    one-group homogeneous case, and does not in a leaking two-group core. If
+    the last assertion ever fails the weighting was fixed: drop the warning
+    and the docstring's caveat with it."""
+    from garnet import Model
+
+    kin = dict(beta=[0.0065], decay=[0.0784])
+    mat, grid, bc = _critical_one_group()
+    two = Material(name="two", diffusion=[1.4, 0.4], sigma_a=[0.010, 0.08],
+                   nu_sigma_f=[0.007, 0.14], sigma_s=[[0.0, 0.02], [0.0, 0.0]], chi=[1, 0])
+    ratio = []
+    for m, g, b, v in ((mat, grid, bc, [2.2e5]),
+                       (two, Grid(shape=(8, 8, 1), size=(60.0, 60.0, 1.0)),
+                        ("zero-flux", "zero-flux", "reflective"), [1.0e7, 2.2e5])):
+        kinetics = Kinetics(velocities=v, **kin)
+        with pytest.warns(UserWarning, match="not adjoint-weighted"):
+            unweighted = NoiseSolver(g, m, kinetics=kinetics, bc=b,
+                                     device="cpu").generation_time()
+        model = Model.from_grid(g, [m], np.zeros(g.shape, int), bc=b, kinetics=kinetics)
+        forward, adjoint = (model.steady(device="cpu", adjoint=a) for a in (False, True))
+        ratio.append(unweighted / forward.effective_kinetics(adjoint).generation_time)
+    assert ratio[0] == pytest.approx(1.0, abs=1e-8)
+    assert abs(ratio[1] - 1.0) > 0.01, ratio

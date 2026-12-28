@@ -8,6 +8,14 @@ The work plan and its rationale are in
 
 ### Added
 
+- **`cmfd_two_level` on prisms:** the GMRES + two-grid solve of the
+  triangular S_N step CMFD (`TriSNTransportSolver(cmfd_two_level=b)`,
+  `levels` engine), 2-D only until now, takes extruded prisms: b x b rhombus
+  blocks of each layer (the plane is coarsened, the layers are not), no
+  per-group 3-D LU. Same steps and sweeps as the default. Off by default; see
+  [time integration](docs/time_integration.md) for when it pays
+  (tests/verification/test_tri_sn_prism_levels_transient.py).
+
 - **`PrecursorFlow(symmetry=...)` / `coupled_flow(symmetry=...)`:** domain
   faces (`"x_lo"` ... `"z_hi"`) that are mirror planes of the field. A
   cell-centred velocity is mirrored there (zero normal flow, the full core's
@@ -233,6 +241,24 @@ The work plan and its rationale are in
   layers); it was refused there before.
 
 ### Changed
+
+- **The noise solver is marked "not a core solver"** in the docs and the
+  capability tables: important features are missing (listed in
+  `garnet/noise.py`). `NoiseSolver.generation_time()` now warns: it weights
+  every neutron by 1, not by the adjoint as its docstring said (34 % low in a
+  leaking two-group test core). Its value is unchanged and
+  `NoiseSolver.solve` does not use it. Use
+  `result.effective_kinetics(adjoint).generation_time`.
+
+- **Fewer steady S_N outers with `cmfd_coarsening` > 1:** the outers
+  accepted from the coarse CMFD are Anderson-mixed on the group fluxes, in
+  both the Cartesian and the triangular/prism engine. Same converged k and
+  flux; HP-MR 2-D (refine 4) takes 13 outers instead of 19 at b = 2 and 16
+  instead of 29 at b = 4, and 10 x 10 cells of tau = 10, c = 0.9 at b = 4,
+  not converged in 300 outers before, take 74. Outer counts and results move
+  within the convergence tolerance; the per-cell CMFD (b = 1, the default)
+  and the 2D/1D solvers are unchanged
+  (tests/verification/test_coarse_outer_mixing.py).
 
 - **`coupled_flow(location="cell")` checks the shape of its inputs:** each
   velocity input must be a cell field of exactly the grid's shape (what
@@ -570,6 +596,18 @@ The work plan and its rationale are in
   their numeric checks, and a tight SDP2 eigenvalue pin, run without it.
 
 ### Removed
+
+- **`garnet.sn_2d1d.SN2D1DSolver`** (the CPU 2D/1D prototype, with
+  `SN2D1DResult` / `SN2D1DEigenResult`, `garnet._sn_plane`,
+  `examples/sn_2d1d_fixed_source.py` and its guide). Use `TriSN2D1DSolver`,
+  same equations. Two things go with it: prescribed-source 2D/1D solves and
+  periodic radial boundaries. The SCB fixed point is now checked against a
+  dense eigenproblem over plane responses
+  (tests/verification/test_tri_sn_2d1d.py).
+
+- **`garnet.HexDiffusionEigenSolver`** and `garnet.hex.HexGroupOperator` (one
+  cell per hexagon; no model used them). Use a `HexLattice` or a `TriGrid`.
+  `HexGrid` and `offset_to_axial` stay.
 
 - **The dedicated two-moment SP3/SDP1 blocks** (deprecated earlier in this
   cycle): `SP3EigenSolver`, `TriSP3EigenSolver`, `TransientSP3Solver`,

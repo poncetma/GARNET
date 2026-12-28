@@ -204,7 +204,7 @@ FEATURES = {
                    "coarse.sph(reference, regions, method=method)"),
     "sph_df": Feature("analysis", "SPH-DF (boundary factors)",
                       "coarse.sph(..., boundary_regions=[...])"),
-    "noise": Feature("analysis", "frequency-domain noise", "model.noise(omega, source, "
+    "noise": Feature("analysis", "frequency-domain noise (not a core solver)", "model.noise(omega, source, "
                      "angular=method)"),
     # device
     "gpu": Feature("device", "GPU (device='gpu'): steady and a null transient",
