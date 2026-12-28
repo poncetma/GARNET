@@ -483,7 +483,7 @@ def test_batched_group_loop_reproduces_the_unbatched_solve(monkeypatch):
     from garnet import DiffusionEigenSolver, PWR_TWO_GROUP
     from garnet.benchmarks import build_c5g7_2d
 
-    prob = build_c5g7_2d(cells_per_pin=1)          # 7 groups, real upscatter-free set
+    prob = build_c5g7_2d(refine=1)          # 7 groups, real upscatter-free set
     tol = dict(tol_k=1e-9, tol_source=1e-8)
 
     def solve():

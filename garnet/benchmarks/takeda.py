@@ -29,7 +29,7 @@ H = side * sqrt(3)/2, row i spanning y in (i H, (i+1) H); cell (i, j, 0)
 points up with its base from x0 = j side + i side/2 to x0 + side, cell
 (i, j, 1) points down with its top from x0 + side/2 to x0 + 3 side/2 (the
 neighbour structure of :class:`~garnet.tri_sn.TriSNTransportSolver`).
-``n_per_5cm`` rows per 5 cm align every y interface with row boundaries;
+``refine`` rows per 5 cm align every y interface with row boundaries;
 x interfaces cut triangles, which get the volume-weighted blend of their
 exact area fractions (one blended material per distinct fraction set).
 The outer x faces are zigzags of triangle edges; each row keeps a centred
@@ -43,6 +43,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ._arguments import renamed_argument
 from ..materials import Material
 from ..tri import TriGrid
 
@@ -141,15 +142,17 @@ class Takeda1Problem:
         return out
 
 
-def build_takeda1(case: int = 2, n_per_5cm: int = 5, dz: float = 5.0) -> Takeda1Problem:
-    """Full-core Takeda Model 1 on triangular prisms (see module docstring)."""
+@renamed_argument("n_per_5cm")
+def build_takeda1(case: int = 2, refine: int = 5, dz: float = 5.0) -> Takeda1Problem:
+    """Full-core Takeda Model 1 on triangular prisms (see module docstring):
+    ``refine`` triangle rows per 5 cm, layers of height ``dz``."""
     if case not in (1, 2):
         raise ValueError("case must be 1 (void channel) or 2 (rod inserted)")
     nzh = 25.0 / dz
     if abs(nzh - round(nzh)) > 1e-9 or abs(15.0 / dz - round(15.0 / dz)) > 1e-9:
         raise ValueError("dz must divide 5 cm")
     nz = 2 * int(round(nzh))
-    H = 5.0 / n_per_5cm
+    H = 5.0 / refine
     side = 2.0 * H / np.sqrt(3.0)
     nr = int(round(50.0 / H))
     # x0(i, j) = j side + i side/2 - shift; cover x in (-25, 25) for every row
@@ -250,11 +253,12 @@ class Takeda1CartesianProblem:
         return out
 
 
-def build_takeda1_cartesian(case: int = 2, cells_per_5cm: int = 4,
+@renamed_argument("cells_per_5cm")
+def build_takeda1_cartesian(case: int = 2, refine: int = 4,
                             dz: float = 5.0, quarter: bool = False) -> Takeda1CartesianProblem:
     """Takeda Model 1 on a Cartesian grid: every region boundary lies on a
     cell face, so the geometry is exact (no blended cells, no zigzag faces).
-    ``cells_per_5cm`` cells per 5 cm radially; layers of height ``dz``
+    ``refine`` cells per 5 cm radially; layers of height ``dz``
     dividing 5 cm.
 
     Default: the full core, x, y, z in (-25, 25), vacuum on all six faces
@@ -272,7 +276,7 @@ def build_takeda1_cartesian(case: int = 2, cells_per_5cm: int = 4,
         raise ValueError("case must be 1 (void channel) or 2 (rod inserted)")
     if abs(5.0 / dz - round(5.0 / dz)) > 1e-9:
         raise ValueError("dz must divide 5 cm")
-    half = 5 * int(cells_per_5cm)                 # cells per 25 cm
+    half = 5 * int(refine)                 # cells per 25 cm
     nzh = int(round(25.0 / dz))
     h = 25.0 / half
     if quarter:

@@ -115,7 +115,7 @@ def ladder(case, t_pert, t_end, dts, t_report, t_restored=None, kinetics=None,
            scheme="backward-euler"):
     """kinetics: optional transient-only kinetics (negative controls); the
     estimators always use the nominal prob.kinetics."""
-    prob = build_c5g7_td(case, cells_per_pin=1)
+    prob = build_c5g7_td(case, refine=1)
     k0, phi0 = eig(prob, 0.0)
     _, adj0 = eig(prob, 0.0, adjoint=True)
     k1, _ = eig(prob, t_pert)
@@ -213,7 +213,7 @@ if "breaks" in STUDIES:   # negative controls at the test settings
     out["breaks"] = {}
     for case, tp, te, dt, tr, trs in (("TD0-1", 0.5, 0.2, 0.02, (0.04, 0.2), None),
                                       ("TD3-4", 1.0, 3.0, 0.1, (1.0,), 2.0)):
-        p = build_c5g7_td(case, cells_per_pin=1)
+        p = build_c5g7_td(case, refine=1)
         chi_uo2 = np.asarray(p.problem_at(0.0)[0][0].chi)
         for label, kw in (("beta x1.05", dict(beta=1.05)), ("beta x0.95", dict(beta=0.95)),
                           ("decay x1.1", dict(decay=1.1)), ("decay x0.9", dict(decay=0.9)),

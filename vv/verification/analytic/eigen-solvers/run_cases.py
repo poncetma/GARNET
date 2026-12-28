@@ -272,7 +272,7 @@ for nm in ("cg", "gmres", "bicgstab"):
     inner["eigen_cyl"].append(dict(solver=nm, k=r.k_eff, outers=r.outer_iterations, inners=r.inner_iterations,
                                    seconds=sec))
 log("eigen cyl", inner["eigen_cyl"])
-prob = build_twigl(perturbation="step", cells_per_8cm=1)
+prob = build_twigl(perturbation="step", refine=1)
 pw = {}
 for nm in ("cg", "gmres", "bicgstab"):
     s = TransientSolver(prob.grid, prob.problem_at, prob.kinetics, bc=prob.bc, device="cpu", linear_solver=nm)

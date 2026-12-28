@@ -73,7 +73,7 @@ def main():
     out_dir = HERE / "data" / "mesh_order_steady"
     out_dir.mkdir(parents=True, exist_ok=True)
     for s in map(int, sys.argv[2:]):
-        prob = build_c5g7_td(CASE, cells_per_pin=s)
+        prob = build_c5g7_td(CASE, refine=s)
         rec = dict(provenance=vv.provenance(), case=CASE, variant=variant, cells_per_pin=s,
                    shape=list(prob.grid.shape), tol=TOL, states={})
         for name, t in STATES.items():

@@ -17,7 +17,7 @@ SPN/SDPN order (vv/validation/carreno2024-sdpn).
 
 Expect k_eff within a few hundred pcm of the transport reference — the
 residual is the physics gap (diffusion + volume homogenization vs. transport),
-not solver error; the solver's own discretization converges with cells_per_pin.
+not solver error; the solver's own discretization converges with refine.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ._arguments import renamed_argument
 from ..grid import Grid
 from ..materials import Material
 from ._c5g7_data import C5G7_XS
@@ -193,19 +194,20 @@ def pin_coverage(s: int, sub: int | None = None) -> np.ndarray:
     return frac
 
 
-def build_c5g7_2d(cells_per_pin: int = 2,
+@renamed_argument("cells_per_pin")
+def build_c5g7_2d(refine: int = 2,
                   pin_resolved: bool = False, exact_area: bool = True,
                   outer_bc: str = "zero-flux") -> C5G7Problem:
     """Assemble the 2D quarter-core problem on a Cartesian grid.
 
-    cells_per_pin: spatial cells per pin-cell side; the 64.26 cm quarter core
-    becomes a (51 * cells_per_pin)^2 x 1 grid. z is reflective (exact 2D).
+    refine       : spatial cells per pin-cell side; the 64.26 cm quarter core
+    becomes a (51 * refine)^2 x 1 grid. z is reflective (exact 2D).
 
     pin_resolved: when True, follow the benchmark's heterogeneous geometry -- the
     r = 0.54 cm fuel cylinder is rasterized onto the fine mesh (interior cells
     take the pin's own material, the rest water) instead of volume-homogenizing
     each pin cell. The staircase fuel area converges to pi r^2 / pitch^2 as
-    cells_per_pin grows, so this needs a fine mesh (cells_per_pin >= 8-10). This
+    refine grows, so this needs a fine mesh (refine >= 8-10). This
     is the pin-resolved treatment used by pin-transport codes and by the FE
     solutions of Carreno et al. (2024); the default (False) keeps the fast
     volume-homogenized pin cells.
@@ -213,7 +215,7 @@ def build_c5g7_2d(cells_per_pin: int = 2,
     exact_area: pin-resolved only. True (default) computes each cell's
     covered fraction in closed form, so every pin holds exactly pi r^2 of fuel.
     False restores the 16 x 16-point sampling used before 2026-10-30, which
-    misstates the fuel area by -0.66% at cells_per_pin = 4 and +0.06% at 8 and
+    misstates the fuel area by -0.66% at refine = 4 and +0.06% at 8 and
     moves k by +226 and -22 pcm (vv/validation/carreno2024-sdpn).
 
     outer_bc: boundary on the two outer faces. The benchmark specifies
@@ -247,7 +249,7 @@ def build_c5g7_2d(cells_per_pin: int = 2,
                     pin_map[bj * N_PIN + pj, bi * N_PIN + pi] = idx[c]
 
     # Expand to the solve grid: [row, col] -> [x=col, y=row], z thickness 1 cell.
-    s = cells_per_pin
+    s = refine
     expanded = np.kron(pin_map, np.ones((s, s), dtype=np.int64))
     mix_material = mix_weight = None
     if pin_resolved:
@@ -257,7 +259,7 @@ def build_c5g7_2d(cells_per_pin: int = 2,
         # their covered area fraction (mix_material / mix_weight). This conserves
         # the pi r^2 / pitch^2 fuel loading at *any* resolution -- a plain
         # in/out raster does not, and its fuel area (hence k) swings wildly with
-        # cells_per_pin.
+        # refine.
         frac = np.tile(pin_coverage(s, None if exact_area else 16), (n, n))
         frac[expanded == water_idx] = 0.0                  # water pins: no fuel
         eps = 1e-9
@@ -365,13 +367,14 @@ class C5G73DProblem:
         return Model.from_grid(self.grid, self.materials, self.material_map, bc=self.bc)
 
 
-def build_c5g7_3d(config: str = "unrodded", cells_per_pin: int = 2, dz: float = 3.57,
+@renamed_argument("cells_per_pin")
+def build_c5g7_3d(config: str = "unrodded", refine: int = 2, dz: float = 3.57,
                   full_core: bool = True) -> C5G73DProblem:
     """The C5G7 3D extension with volume-homogenized pin cells (the variant
     of Stimpson et al. 2017, Tables VIII-X, whose Shift reference is
     :data:`C5G7_3D_K_REFERENCE` ["homogenized"]) on a Cartesian grid.
 
-    ``cells_per_pin`` cells per 1.26 cm pin side; ``dz`` layer height, which
+    ``refine`` cells per 1.26 cm pin side; ``dz`` layer height, which
     must divide 7.14 cm (so layers align with the slices and the reflector).
     ``full_core``: unfold the quarter core across both symmetry planes
     (vacuum all round, the same solution by symmetry) for solvers with vacuum
@@ -423,7 +426,7 @@ def build_c5g7_3d(config: str = "unrodded", cells_per_pin: int = 2, dz: float = 
     per_slice = int(round(C5G7_3D_SLICE / dz))
     n_refl = int(round((C5G7_3D_HEIGHT - C5G7_3D_FUEL) / dz))
     pin_maps = [s for s in slices for _ in range(per_slice)] + [refl] * n_refl
-    s = int(cells_per_pin)
+    s = int(refine)
 
     def to_grid(pm):
         if full_core:                                        # mirror rows and columns

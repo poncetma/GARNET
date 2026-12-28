@@ -122,7 +122,7 @@ def test_reflective_sides_refusals():
 
 def _solve(case, axial, quarter, radial_bc=None, **extra):
     warnings.filterwarnings("ignore")
-    p = build_takeda1_cartesian(case=case, cells_per_5cm=2, dz=5.0, quarter=quarter)
+    p = build_takeda1_cartesian(case=case, refine=2, dz=5.0, quarter=quarter)
     s = CartSN2D1DSolver(p.grid, p.materials, p.material_map,
                          radial_bc=p.radial_bc if radial_bc is None else radial_bc,
                          axial_bc=p.axial_bc, n_polar=2, n_azi=8, axial_solver=axial,

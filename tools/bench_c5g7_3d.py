@@ -93,7 +93,7 @@ def main(argv):
            + ("_" + o["extra"].replace(":", "").replace(",", "_") if o["extra"] else "")
            + f"_{o['device']}")
     t0 = time.perf_counter()
-    p = build_c5g7_3d(o["config"], cells_per_pin=cpp, dz=dz, full_core=True)
+    p = build_c5g7_3d(o["config"], refine=cpp, dz=dz, full_core=True)
     t_build = time.perf_counter() - t0
     t1 = time.perf_counter()
     solver = CartSN2D1DSolver(p.grid, p.materials, p.material_map,

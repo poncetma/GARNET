@@ -169,7 +169,7 @@ def bl_line(phi, n):
 def c5g7_problem(s, geometry, vacuum, area="exact", nz=1):
     outer = "zero-flux" if vacuum == "zero-flux" else "vacuum"
     resolved = geometry == "pin-resolved"
-    prob = build_c5g7_2d(cells_per_pin=s, pin_resolved=resolved,
+    prob = build_c5g7_2d(refine=s, pin_resolved=resolved,
                          exact_area=area == "exact", outer_bc=outer)
     if nz > 1:
         grid, mm, mx, mw = _extrude(prob.grid, nz, prob.material_map,

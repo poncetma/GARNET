@@ -80,7 +80,7 @@ def test_hpmr3d_to_model_keeps_the_axial_faces():
 # ------------------------------------------------- pin-resolved C5G7 -> Model (mix)
 @pytest.fixture(scope="module")
 def c5g7():
-    return build_c5g7_2d(cells_per_pin=1, pin_resolved=True)
+    return build_c5g7_2d(refine=1, pin_resolved=True)
 
 
 def test_c5g7_to_model_carries_the_pin_volume_mix(c5g7):

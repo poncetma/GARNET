@@ -34,7 +34,7 @@ cpp = int(sys.argv[1]) if len(sys.argv) > 1 else 2
 device = sys.argv[2] if len(sys.argv) > 2 else "cpu"
 pin_resolved = "--pin-resolved" in sys.argv
 
-prob = build_c5g7_2d(cells_per_pin=cpp, pin_resolved=pin_resolved)
+prob = build_c5g7_2d(refine=cpp, pin_resolved=pin_resolved)
 nx, ny, _ = prob.grid.shape
 kw = dict(bc=prob.bc, device=device)
 if pin_resolved:

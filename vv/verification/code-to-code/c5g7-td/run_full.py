@@ -29,7 +29,7 @@ dt = float(sys.argv[3]) if len(sys.argv) > 3 else 0.01
 t_end = float(sys.argv[4]) if len(sys.argv) > 4 else 10.0
 
 R = vv.Report(__file__)
-prob = build_c5g7_td(case, cells_per_pin=s)
+prob = build_c5g7_td(case, refine=s)
 nx, ny, _ = prob.grid.shape
 print(f"C5G7-TD {case} s={s} ({nx}x{ny}x7) dt={dt} t_end={t_end}", flush=True)
 with vv.Timer() as tm:

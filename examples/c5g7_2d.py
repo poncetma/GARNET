@@ -14,7 +14,7 @@ from garnet.benchmarks import K_REFERENCE_2D, build_c5g7_2d
 s = int(sys.argv[1]) if len(sys.argv) > 1 else 2
 device = sys.argv[2] if len(sys.argv) > 2 else "auto"
 
-prob = build_c5g7_2d(cells_per_pin=s)
+prob = build_c5g7_2d(refine=s)
 nx, ny, _ = prob.grid.shape
 
 

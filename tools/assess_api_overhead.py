@@ -57,7 +57,7 @@ def cases(size, device):
     returns an object with k_eff and a flux."""
     sz = SIZES[size]
     for s in sz["c5g7"]:
-        p = build_c5g7_2d(cells_per_pin=s, pin_resolved=True)
+        p = build_c5g7_2d(refine=s, pin_resolved=True)
         model = p.to_model()
         yield ("C5G7 pin-resolved, Model", f"{s} cells/pin", p.grid.n_cells if hasattr(p.grid, "n_cells")
                else int(np.prod(p.grid.shape)),

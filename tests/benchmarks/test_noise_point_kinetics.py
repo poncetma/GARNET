@@ -169,7 +169,7 @@ def test_localized_source_global_to_local_transition():
     (drop > 0.02, measured 0.033) sat on the shoulder of the transition.
     """
     from garnet.benchmarks import build_twigl
-    p = build_twigl("none", cells_per_8cm=2)
+    p = build_twigl("none", refine=2)
     mats, mmap = p.problem_at(0.0)
     ns = NoiseSolver(p.grid, mats, mmap, kinetics=p.kinetics, bc=p.bc)
     nx, ny, _ = p.grid.shape

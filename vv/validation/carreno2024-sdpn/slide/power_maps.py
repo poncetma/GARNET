@@ -39,7 +39,7 @@ def blend(a, b, w):
 def run_sn(s):
     from garnet.benchmarks import build_c5g7_2d
     from garnet.sn import SNTransportSolver
-    p = build_c5g7_2d(cells_per_pin=s, pin_resolved=True, exact_area=True)
+    p = build_c5g7_2d(refine=s, pin_resolved=True, exact_area=True)
     mm = p.material_map[:, :, 0]
     mix = p.mix_material[:, :, 0]
     wt = np.where(mix >= 0, p.mix_weight[:, :, 0], 0.0)
@@ -71,7 +71,7 @@ def run_sn(s):
 def run_spn(s):
     from garnet import SP3UEigenSolver
     from garnet.benchmarks import build_c5g7_2d
-    p = build_c5g7_2d(cells_per_pin=s)
+    p = build_c5g7_2d(refine=s)
     t0 = time.perf_counter()
     res = SP3UEigenSolver(p.grid, p.materials, p.material_map, bc=p.bc,
                           device="cpu").solve(tol_k=1e-7, tol_source=1e-6)

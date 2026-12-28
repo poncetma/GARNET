@@ -224,7 +224,7 @@ def test_auto_drift_relaxation_converges_the_void_channel():
     control) no convergence in 40 outers, k 27 pcm off. SP3: 13 outers with
     the switch against 19 without, same k."""
     from garnet.benchmarks.takeda import build_takeda1_cartesian
-    p = build_takeda1_cartesian(case=1, cells_per_5cm=2, dz=5.0)
+    p = build_takeda1_cartesian(case=1, refine=2, dz=5.0)
 
     def solve(axial, w):
         s = CartSN2D1DSolver(p.grid, p.materials, p.material_map, axial_bc="vacuum",

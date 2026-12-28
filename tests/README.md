@@ -99,6 +99,7 @@ data. No external data is needed except where marked `ext`.
 | `test_neutron_balance.py` | production/k = absorption + leakage for the converged eigenpair, leakage read from the operator | |
 | `test_mixing.py` | two-material volume mixing: linear cross-section blend, harmonic diffusion-coefficient blend, degenerate weights | |
 | `test_device_default.py` | the S_N engines' `device="auto"` default; CPU-only options keep the CPU | |
+| `test_benchmark_refine_argument.py` | `refine=` in the benchmark builders, the former names as warning aliases | |
 | `test_prism_quadrature.py` | `n_polar` per hemisphere in 2-D and on prisms: same levels, same k on a z-uniform core, defaults | |
 | `test_hex_lattice.py` | `offset_to_axial`: a 7-hex cluster keeps its six neighbours | |
 | `test_tri_boundaries.py` | unmasked triangular outer edges take `bc`; axial active/inactive faces are mask boundaries; discontinuity-factor adjoint = dense left eigenvector | |

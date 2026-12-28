@@ -77,7 +77,7 @@ def rss_mb():
 
 # ------------------------------------------------------------------ BIBLIS
 def biblis_power(r, **build_kw):
-    p = build_biblis(cells_per_assembly=r, **build_kw)
+    p = build_biblis(refine=r, **build_kw)
     res, sec = solve(p)
     node, _ = node_power(p, res.flux_numpy, r, (17, 17, 1))
     node = node[:, :, 0]
@@ -144,7 +144,7 @@ fuel = ref_node > 1e-5
 
 
 def iaea_case(r, layout):
-    p = build_iaea(cells_per_node=r, layout=layout)
+    p = build_iaea(refine=r, layout=layout)
     res, sec = solve(p)
     node, _ = node_power(p, res.flux_numpy, r, (17, 17, 19))
     node = node.transpose(2, 0, 1)                               # [z][x][y] -> compare below
@@ -198,7 +198,7 @@ if "iaea" in SECTIONS:
 # ------------------------------------------------------------------ checks
 checks = []
 if "biblis" in SECTIONS:
-    p = build_biblis(cells_per_assembly=2)
+    p = build_biblis(refine=2)
     m = p.material_map[:, :, 0]
     checks.append(dict(name="BIBLIS active cells at $r=2$ (FEMFFUSION: $257\\times4$)",
                        value=int(p.active.sum()), ref=257 * 4, ok=int(p.active.sum()) == 1028))
@@ -210,10 +210,10 @@ if "biblis" in SECTIONS:
                        value=int(B_FUEL.sum()), ref=193,
                        ok=int(B_FUEL.sum()) == 193 and bool(np.array_equal(B_FUEL, fuel_map))))
 if "iaea" in SECTIONS:
-    p = build_iaea(cells_per_node=2)
+    p = build_iaea(refine=2)
     checks.append(dict(name="IAEA active cells at $r=2$ ($241\\times19\\times8$)",
                        value=int(p.active.sum()), ref=241 * 19 * 8, ok=int(p.active.sum()) == 241 * 19 * 8))
-    m = build_iaea(cells_per_node=1).material_map
+    m = build_iaea(refine=1).material_map
     sym = all(np.array_equal(m[:, :, z], m[:, :, z].T) and np.array_equal(m[:, :, z], m[::-1, :, z])
               and np.array_equal(m[:, :, z], m[:, ::-1, z]) for z in range(19))
     rods = {tuple(x) for x in np.argwhere(m[:, :, 17] == 5)}
@@ -221,13 +221,13 @@ if "iaea" in SECTIONS:
     checks.append(dict(name="IAEA planes octant-symmetric, rodded reflector above the 13 rods",
                        value="yes" if sym and rods == above and len(rods) == 13 else "no",
                        ref="yes", ok=bool(sym and rods == above and len(rods) == 13)))
-    p = build_iaea(cells_per_node=1)
+    p = build_iaea(refine=1)
     k_alb = solve(p)[0].k_eff
     k_ref = solve(p, bc="reflective", mask_bc="reflective")[0].k_eff
     checks.append(dict(name="IAEA $r=1$: albedo $-$ reflective outer boundary (pcm, test: $<500$)",
                        value=round((k_alb - k_ref) * 1e5, 1), ref="$<500$", ok=abs(k_alb - k_ref) < 5e-3))
 if "biblis" in SECTIONS:
-    pb = build_biblis(cells_per_assembly=8)
+    pb = build_biblis(refine=8)
     k_vac = solve(pb)[0].k_eff
     k_rfl = solve(pb, bc="reflective", mask_bc="reflective")[0].k_eff
     checks.append(dict(name="BIBLIS $r=8$: vacuum $-$ reflective outer boundary (pcm)",

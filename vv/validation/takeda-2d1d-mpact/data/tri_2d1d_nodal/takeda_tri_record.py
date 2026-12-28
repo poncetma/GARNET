@@ -9,7 +9,7 @@ gpu-review/profile_cases.py, as a standalone A/B driver that runs on any
 commit from abf10d0 (2026-12-02, the first with the nodal axial solver) on.
 
 Same call as run_takeda2d1d: TriSN2D1DSolver directly (not the model API) on
-build_takeda1(case, n_per_5cm=n, dz=dz), n_polar=4, n_azi=64, scheme="scb",
+build_takeda1(case, refine=n, dz=dz), n_polar=4, n_azi=64, scheme="scb",
 axial_solver="sp3", axial_discretization="nodal", sweep="fused",
 engine="levels", cmfd_solver="mg", device="gpu"; solve(tol_k=1e-7,
 tol_source=1e-6, max_outer=300). ``--set KEY=VALUE`` adds/overrides a solver
@@ -189,7 +189,7 @@ def main(argv=None):
             json.dump(rec, fh, indent=1, default=str)
 
     t0 = time.perf_counter()
-    p = build_takeda1(case=a.case, n_per_5cm=a.n, dz=a.dz)
+    p = build_takeda1(case=a.case, refine=a.n, dz=a.dz)
     rec["build_s"] = time.perf_counter() - t0
     k_ref = REFERENCE_K[a.case]
     rec["k_ref"] = k_ref

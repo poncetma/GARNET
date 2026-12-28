@@ -37,7 +37,7 @@ def _solve(p):
 
 
 def test_biblis_geometry():
-    p = build_biblis(cells_per_assembly=2)
+    p = build_biblis(refine=2)
     assert p.grid.shape == (34, 34, 1)
     assert int(p.active.sum()) == 257 * 4        # matches FEMFFUSION active cells
     # Fully symmetric octagonal core.
@@ -77,7 +77,7 @@ def test_biblis_femffusion_data_converges_to_femffusion_reference():
     # face-mean defects: the reflector screens the boundary (vacuum vs
     # reflective moves k by 3 pcm) and all compositions share nearly the same
     # D; tests/verification covers those.
-    k = {c: _solve(build_biblis(cells_per_assembly=c, xs="femffusion")) for c in (4, 8)}
+    k = {c: _solve(build_biblis(refine=c, xs="femffusion")) for c in (4, 8)}
     assert all(r.converged for r in k.values())
     err = {c: k[c].k_eff - BIBLIS_K_FEMFFUSION for c in k}
     assert 0.0 < err[8] < 3e-4
@@ -108,7 +108,7 @@ def _biblis_power_errors(r, reference=None, **build_kw):
     193 fuel assemblies, the reference's normalisation.
     """
     ref = BIBLIS_PUBLISHED_POWER if reference is None else reference
-    p = build_biblis(cells_per_assembly=r, **build_kw)
+    p = build_biblis(refine=r, **build_kw)
     res = _solve(p)
     assert res.converged
     w = np.stack([np.asarray(m.nu_sigma_f) for m in p.materials])
@@ -177,7 +177,7 @@ def _iaea_errors(r):
     # FEMFFUSION's rod layout (top-reflector rod at (4, 11)); build_iaea now
     # defaults to the specification layout, (4, 12), which moves node
     # [z=17, 4, 11] by 2-7 %. IAEA_MEASURED is on the FEMFFUSION layout.
-    p = build_iaea(cells_per_node=r, layout="femffusion")
+    p = build_iaea(refine=r, layout="femffusion")
     res = _solve(p)
     assert res.converged
     w = np.stack([np.asarray(m.nu_sigma_f) for m in p.materials])
@@ -233,7 +233,7 @@ RMS_BAND = 0.2        # %-points on the RMS node-power error
 
 
 def test_iaea_geometry():
-    p = build_iaea(cells_per_node=2)
+    p = build_iaea(refine=2)
     assert p.grid.shape == (34, 34, 38)
     assert int(p.active.sum()) == 241 * 19 * 8   # 241 active/plane, 19 planes, r^3
     assert IAEA_FE3_NODE_POWER.shape == (19, 17, 17)
@@ -293,7 +293,7 @@ def test_iaea_keff_and_node_power_r4():
 
 def test_boundary_barely_matters_for_reflected_iaea():
     # The thick reflector screens the outer boundary: k is nearly BC-independent.
-    p = build_iaea(cells_per_node=1)
+    p = build_iaea(refine=1)
     kw = dict(active=p.active, device="cpu")
     k_alb = DiffusionEigenSolver(p.grid, p.materials, p.material_map,
                                  bc=p.bc, mask_bc=p.mask_bc, **kw).solve(**TOL).k_eff

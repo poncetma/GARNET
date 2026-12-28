@@ -52,7 +52,7 @@ def strip(rec):
 if "twigl" in STUDIES:
     static = []
     for c in (1, 2, 4, 8, 16):
-        p = build_twigl("step", cells_per_8cm=c)
+        p = build_twigl("step", refine=c)
         mats, mmap = p.problem_at(0.0)
         with vv.Timer() as t:
             r = DiffusionEigenSolver(p.grid, mats, mmap, bc=p.bc, device="cpu").solve(**TOL)
@@ -63,7 +63,7 @@ if "twigl" in STUDIES:
     mesh = []          # BDF2, dt = 2 ms, mesh ladder
     for pert in ("step", "ramp"):
         for c in (1, 2, 4, 8):
-            rec = march(build_twigl(pert, cells_per_8cm=c), 0.5, 2e-3, "bdf2", keep_every=5)
+            rec = march(build_twigl(pert, refine=c), 0.5, 2e-3, "bdf2", keep_every=5)
             rec.update(perturbation=pert, c=c, dt=2e-3, scheme="bdf2",
                        P01=at(rec, 0.1), P05=at(rec, 0.5))
             print(f"mesh {pert} c={c} P01={rec['P01']:.4f} P05={rec['P05']:.4f} "
@@ -73,14 +73,14 @@ if "twigl" in STUDIES:
     dtlad = []         # c = 2, BE and BDF2, dt ladder, against a fine BDF2 reference
     ref = {}
     for pert in ("step", "ramp"):
-        rr = march(build_twigl(pert, cells_per_8cm=2), 0.5, 2.5e-4, "bdf2")
+        rr = march(build_twigl(pert, refine=2), 0.5, 2.5e-4, "bdf2")
         ref[pert] = dict(dt=2.5e-4, seconds=rr["seconds"], P01=at(rr, 0.1), P05=at(rr, 0.5))
         grid_t = np.round(np.arange(0.02, 0.5001, 0.02), 6)
         ref_p = np.array([at(rr, x) for x in grid_t])
         print(f"dtref {pert} P01={ref[pert]['P01']:.6f} {rr['seconds']:.1f}s", flush=True)
         for scheme in ("backward-euler", "bdf2"):
             for dt in (2e-2, 1e-2, 5e-3, 2.5e-3, 1.25e-3):
-                rec = march(build_twigl(pert, cells_per_8cm=2), 0.5, dt, scheme)
+                rec = march(build_twigl(pert, refine=2), 0.5, dt, scheme)
                 p = np.array([at(rec, x) for x in grid_t])
                 dtlad.append(dict(perturbation=pert, scheme=scheme, dt=dt, seconds=rec["seconds"],
                                   inners=rec["inners"], P01=at(rec, 0.1), P05=at(rec, 0.5),

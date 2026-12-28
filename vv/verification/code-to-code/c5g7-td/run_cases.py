@@ -42,7 +42,7 @@ def k_at(prob, t):
 
 
 def march(case, t_end, dt):
-    prob = build_c5g7_td(case, cells_per_pin=1)
+    prob = build_c5g7_td(case, refine=1)
     with vv.Timer() as t:
         r = TransientSolver(prob.grid, prob.problem_at, prob.kinetics, bc=prob.bc,
                             device="cpu").solve(t_end=t_end, dt=dt)
@@ -52,7 +52,7 @@ def march(case, t_end, dt):
 if "static" in STUDIES:
     rows, k0 = [], None
     for case, (ex, _) in CASES.items():
-        prob = build_c5g7_td(case, cells_per_pin=1)
+        prob = build_c5g7_td(case, refine=1)
         with vv.Timer() as t:
             if k0 is None:
                 k0 = k_at(prob, 0.0)
@@ -60,7 +60,7 @@ if "static" in STUDIES:
         rho = (k1 - k0) / (k1 * k0)
         rows.append(dict(case=case, exercise=ex, t=T_PEAK[ex], k=k1, rho_pcm=rho * 1e5, seconds=t.s))
         print(f"{case} k={k1:.6f} rho={rho * 1e5:+.1f} pcm {t.s:.1f}s", flush=True)
-    st = build_c5g7_2d(cells_per_pin=1)
+    st = build_c5g7_2d(refine=1)
     k_st = DiffusionEigenSolver(st.grid, st.materials, st.material_map, bc=st.bc,
                                 device="cpu").solve(**TOL).k_eff
     R.save_json("static.json", dict(provenance=vv.provenance(), k0=k0, k_steady_builder=k_st, rows=rows))
@@ -93,7 +93,7 @@ if "checks" in STUDIES:
 
     out = {}
     # TD0-1 (test_td0_1_prompt_drop_matches_static_worth): dt = 0.02 s to 0.2 s
-    prob = build_c5g7_td("TD0-1", cells_per_pin=1)
+    prob = build_c5g7_td("TD0-1", refine=1)
     with vv.Timer() as tm:
         res, fluxes = T._march_with_fluxes(prob, 0.2, 0.02)
         k1, adj1 = T._perturbed_adjoint(prob, 0.5)
@@ -117,7 +117,7 @@ if "checks" in STUDIES:
         p1[case] = float(r.power[-1])
     out["td1_order"] = p1
     # TD3-4 dip, identities and recovery (test_td3_density_dip_and_recovery, dt = 0.1 s)
-    prob = build_c5g7_td("TD3-4", cells_per_pin=1)
+    prob = build_c5g7_td("TD3-4", refine=1)
     with vv.Timer() as tm:
         res, fluxes = T._march_with_fluxes(prob, 3.0, 0.1)
         tt, pp = res.times, res.power

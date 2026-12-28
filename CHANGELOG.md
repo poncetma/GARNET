@@ -259,6 +259,15 @@ The work plan and its rationale are in
   cores). It now matches the 1/v insertion to 1e-8 (steps, SCB, prisms, P0
   and P2). It costs one more sweep of each solve; `angular=False` keeps the
   scalar product (tests/verification/test_tri_sn_adjoint.py).
+- **`refine=` in every benchmark builder.** `build_twigl` (was
+  `cells_per_8cm`), `build_takeda1` (`n_per_5cm`), `build_takeda1_cartesian`
+  (`cells_per_5cm`), `build_c5g7_2d`, `build_c5g7_3d` and `build_c5g7_td`
+  (`cells_per_pin`), `build_biblis` (`cells_per_assembly`) and `build_iaea`
+  (`cells_per_node`). The former names still work, with a
+  `DeprecationWarning`. Meaning, defaults and positions are unchanged, and
+  so is the `cells_per_pin` attribute of the C5G7 problems. Layer heights
+  and counts (`dz`, `nz`) keep their names
+  (tests/verification/test_benchmark_refine_argument.py).
 
 - **`n_polar` counts polar levels per hemisphere on prisms too.** For S_N on
   extruded prisms (`SN(n_polar=)`, `TriSNTransportSolver`,

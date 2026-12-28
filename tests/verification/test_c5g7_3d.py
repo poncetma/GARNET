@@ -30,7 +30,7 @@ def test_rods_and_fuel_per_slice_follow_the_configuration(config, rods):
     24 guide tubes per assembly; the reflector carries rods over all four
     assemblies (96) and the four fission chambers, no fuel; the fuel pins of
     every slice are those of the 2D benchmark."""
-    p = build_c5g7_3d(config, cells_per_pin=1, dz=7.14, full_core=False)
+    p = build_c5g7_3d(config, refine=1, dz=7.14, full_core=False)
     assert p.material_map.shape == (51, 51, 9)
     fuel2d = int((build_c5g7_2d(1).pin_map < 4).sum())
     for i in range(3):
@@ -44,8 +44,8 @@ def test_rods_and_fuel_per_slice_follow_the_configuration(config, rods):
 
 
 def test_full_core_unfolding_mirrors_the_quarter():
-    q = build_c5g7_3d("rodded-B", cells_per_pin=2, dz=7.14, full_core=False)
-    f = build_c5g7_3d("rodded-B", cells_per_pin=2, dz=7.14, full_core=True)
+    q = build_c5g7_3d("rodded-B", refine=2, dz=7.14, full_core=False)
+    f = build_c5g7_3d("rodded-B", refine=2, dz=7.14, full_core=True)
     mm, h = f.material_map, f.material_map.shape[0] // 2
     np.testing.assert_array_equal(mm, mm[::-1])
     np.testing.assert_array_equal(mm, mm[:, ::-1])
@@ -56,7 +56,7 @@ def test_full_core_unfolding_mirrors_the_quarter():
 def test_layer_height_must_divide_7_14_cm():
     with pytest.raises(ValueError):
         build_c5g7_3d("unrodded", dz=5.0)
-    assert build_c5g7_3d("unrodded", cells_per_pin=1, dz=3.57).nz == 18
+    assert build_c5g7_3d("unrodded", refine=1, dz=3.57).nz == 18
 
 
 def test_unfolded_full_core_matches_the_reflective_quarter_core():
@@ -74,8 +74,8 @@ def test_unfolded_full_core_matches_the_reflective_quarter_core():
     in 3 outers)."""
     from garnet.cart_2d1d import CartSN2D1DSolver
     from garnet.sn import SNTransportSolver
-    q = build_c5g7_3d("unrodded", cells_per_pin=2, dz=7.14, full_core=False)
-    f = build_c5g7_3d("unrodded", cells_per_pin=2, dz=7.14, full_core=True)
+    q = build_c5g7_3d("unrodded", refine=2, dz=7.14, full_core=False)
+    f = build_c5g7_3d("unrodded", refine=2, dz=7.14, full_core=True)
     nq = q.grid.shape[0]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

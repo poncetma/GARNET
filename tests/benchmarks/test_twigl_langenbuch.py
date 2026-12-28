@@ -17,7 +17,7 @@ from garnet.benchmarks.twigl import K_REFERENCE, P_REFERENCE
 def test_twigl_step_and_ramp():
     results = {}
     for pert in ("step", "ramp"):
-        prob = build_twigl(perturbation=pert, cells_per_8cm=1)
+        prob = build_twigl(perturbation=pert, refine=1)
         materials, mmap = prob.problem_at(0.0)
         core = Model.from_grid(prob.grid, materials, mmap, bc=prob.bc, kinetics=prob.kinetics)
         res = core.transient(t_end=0.5, dt=2e-3, at=prob.problem_at, device="cpu")

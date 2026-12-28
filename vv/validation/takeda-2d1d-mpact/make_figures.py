@@ -367,7 +367,7 @@ def save(fig, name):
 # geometry: midplane map (n = 5) and the x-z layout
 from garnet.benchmarks.takeda import build_takeda1  # noqa: E402
 
-p = build_takeda1(case=2, n_per_5cm=5, dz=5.0)
+p = build_takeda1(case=2, refine=5, dz=5.0)
 nr, nc = p.active.shape[:2]
 H = 1.0
 sd = 2.0 * H / math.sqrt(3.0)

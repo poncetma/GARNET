@@ -217,7 +217,7 @@ R.save_json("femffusion.json", dict(provenance=vv.provenance(), cases=ff))
 
 # ----------------------------------------------- global-to-local (TWIGL core)
 from garnet.benchmarks import build_twigl  # noqa: E402
-p = build_twigl("none", cells_per_8cm=2)
+p = build_twigl("none", refine=2)
 mats, mmap = p.problem_at(0.0)
 ns = NoiseSolver(p.grid, mats, mmap, kinetics=p.kinetics, bc=p.bc)
 nx, ny, _ = p.grid.shape

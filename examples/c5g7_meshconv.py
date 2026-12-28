@@ -45,7 +45,7 @@ def main():
     print("-" * 58)
     ss, ks = [], []
     for s in sizes:
-        prob = build_c5g7_2d(cells_per_pin=s, pin_resolved=True)
+        prob = build_c5g7_2d(refine=s, pin_resolved=True)
         t0 = time.perf_counter()
         res = prob.to_model().steady(method, device="cpu", tol_k=1e-7, tol_source=1e-6)
         dt = time.perf_counter() - t0

@@ -31,7 +31,7 @@ Simulations run to 10 s.
 
 As in the steady benchmark, the geometry is either pin-cell volume-homogenized
 (default) or pin-resolved (exact-area rasterization of the 0.54 cm cylinders,
-cells_per_pin >= 8-10). Kinetics are the benchmark's material-dependent
+refine >= 8-10). Kinetics are the benchmark's material-dependent
 tables: per-material group velocities (1/v volume-averaged over the pin cell
 in the homogenized model), per-fuel delayed fractions, and per-family delayed
 spectra (the spectra differ across fuels only in the third digit; the UO2 set
@@ -47,6 +47,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ._arguments import renamed_argument
 from ..grid import Grid
 from ..materials import Kinetics
 from ._c5g7_data import C5G7_XS
@@ -199,14 +200,15 @@ class C5G7TDProblem:
     mix_weight: np.ndarray = None
 
 
-def build_c5g7_td(case: str = "TD1-1", cells_per_pin: int = 2,
+@renamed_argument("cells_per_pin")
+def build_c5g7_td(case: str = "TD1-1", refine: int = 2,
                   pin_resolved: bool = False, exact_area: bool = True) -> C5G7TDProblem:
     """Assemble a 2D C5G7-TD transient case.
 
     case          : one of CASES ("TD0-1" ... "TD3-4").
-    cells_per_pin : spatial cells per 1.26 cm pin cell (as build_c5g7_2d).
+    refine        : spatial cells per 1.26 cm pin cell (as build_c5g7_2d).
     pin_resolved  : heterogeneous pin geometry via exact-area mixing
-                    (needs cells_per_pin >= 8-10) instead of volume-
+                    (needs refine >= 8-10) instead of volume-
                     homogenized pin cells.
     exact_area    : pin-resolved only; as for build_c5g7_2d. False restores the
                     16 x 16-point sampling used before 2026-10-30.
@@ -239,7 +241,7 @@ def build_c5g7_td(case: str = "TD1-1", cells_per_pin: int = 2,
                     idx = 3 + bank if c == "G" else fuel_idx[c]
                     pin_map[bj * N_PIN + pj, bi * N_PIN + pi] = idx
 
-    s = cells_per_pin
+    s = refine
     expanded = np.kron(pin_map, np.ones((s, s), dtype=np.int64))
     mix_material = mix_weight = None
     if pin_resolved:

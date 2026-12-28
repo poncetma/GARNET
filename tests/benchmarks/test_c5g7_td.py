@@ -183,7 +183,7 @@ def test_case_table_and_perturbation_laws():
 
 
 def test_geometry_bank_split():
-    prob = build_c5g7_td("TD0-5", cells_per_pin=1)
+    prob = build_c5g7_td("TD0-5", refine=1)
     counts = np.bincount(prob.pin_map.ravel(), minlength=11)
     assert all(counts[3 + b] == 24 for b in range(1, 5))   # 24 GTs per bank
     assert counts[8] == 4                                  # fission chambers
@@ -192,7 +192,7 @@ def test_geometry_bank_split():
     assert counts[10] == 51 * 51 - 4 * 289                 # reflector
     # rodding bank 1 must change exactly the bank-1 guide-tube material
     m0, _ = prob.problem_at(0.0)
-    prob1 = build_c5g7_td("TD0-1", cells_per_pin=1)
+    prob1 = build_c5g7_td("TD0-1", refine=1)
     m1, _ = prob1.problem_at(0.5)
     changed = [k for k in range(11)
                if not np.allclose(m0[k].sigma_a, m1[k].sigma_a)]
@@ -203,11 +203,11 @@ def test_t0_matches_steady_c5g7_builder():
     """At t=0 the TD problem is exactly the steady C5G7 problem (same XS,
     finer material split), so the eigenvalues must coincide."""
     kw = dict(tol_k=1e-8, tol_source=1e-7)
-    td = build_c5g7_td("TD1-1", cells_per_pin=1)
+    td = build_c5g7_td("TD1-1", refine=1)
     mats, mmap = td.problem_at(0.0)
     k_td = DiffusionEigenSolver(td.grid, mats, mmap, bc=td.bc,
                                 device="cpu").solve(**kw).k_eff
-    st = build_c5g7_2d(cells_per_pin=1)
+    st = build_c5g7_2d(refine=1)
     k_st = DiffusionEigenSolver(st.grid, st.materials, st.material_map,
                                 bc=st.bc, device="cpu").solve(**kw).k_eff
     assert k_td == pytest.approx(k_st, abs=1e-9), (k_td, k_st)
@@ -239,7 +239,7 @@ def test_td0_1_prompt_drop_matches_static_worth():
     (2) catches the beta breaks only (0.868 / 0.960), not decay or
     chi_delayed. Decay is caught with a clearer margin over 1 s in TD3-4.
     """
-    prob = build_c5g7_td("TD0-1", cells_per_pin=1)
+    prob = build_c5g7_td("TD0-1", refine=1)
     res, fluxes = _march_with_fluxes(prob, 0.2, 0.02)
     k1, adjoint = _perturbed_adjoint(prob, 0.5)
     beta_i = _fission_weighted_beta(prob, res.steady.flux)
@@ -264,7 +264,7 @@ def test_td1_worth_ordering_at_peak_insertion():
     0.5026 / 0.4772), against a smallest gap of 0.025 (TD1-4 vs TD1-5)."""
     p_at_1s = {}
     for case in ("TD1-1", "TD1-2", "TD1-3", "TD1-4", "TD1-5"):
-        prob = build_c5g7_td(case, cells_per_pin=1)
+        prob = build_c5g7_td(case, refine=1)
         res = TransientSolver(prob.grid, prob.problem_at, prob.kinetics,
                               bc=prob.bc, device="cpu").solve(t_end=1.0, dt=0.2)
         p_at_1s[case] = res.power[-1]
@@ -318,7 +318,7 @@ def test_td3_density_dip_and_recovery():
     velocities (they enter only through the time term, small at 1 s; (3)
     catches them by 28x).
     """
-    prob = build_c5g7_td("TD3-4", cells_per_pin=1)
+    prob = build_c5g7_td("TD3-4", refine=1)
     res, fluxes = _march_with_fluxes(prob, 3.0, 0.1)
     p_at = lambda t: res.power[np.searchsorted(res.times, t)]
     assert p_at(1.0) < 0.2                    # deep dip at peak (measured 0.0875)

@@ -52,7 +52,7 @@ def pin_materials(pin_resolved=False):
     Pin-cell-homogenized by default; with ``pin_resolved`` the pure pin
     materials followed by water (index ``WATER``).
     """
-    problem = build_c5g7_2d(cells_per_pin=1, pin_resolved=pin_resolved)
+    problem = build_c5g7_2d(refine=1, pin_resolved=pin_resolved)
     n = len(PIN_CHARS) + pin_resolved
     return problem.materials[:n], np.asarray(problem.fission_xs)[:n]
 

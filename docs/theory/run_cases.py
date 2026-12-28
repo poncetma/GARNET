@@ -270,7 +270,7 @@ def study_twigl():
     from garnet.benchmarks.twigl import K_REFERENCE, P_REFERENCE
     static = []
     for c in (1, 2, 4, 8, 16):
-        p = build_twigl("step", cells_per_8cm=c)
+        p = build_twigl("step", refine=c)
         mats, mmap = p.problem_at(0.0)
         r = best_of(lambda: DiffusionEigenSolver(p.grid, mats, mmap, bc=p.bc,
                                                  device="cpu").solve(**TOL))
@@ -278,7 +278,7 @@ def study_twigl():
     transient = []
     for pert in ("step", "ramp"):
         for c, dt in ((2, 2e-3), (4, 1e-3), (8, 5e-4)):
-            p = build_twigl(pert, cells_per_8cm=c)
+            p = build_twigl(pert, refine=c)
             r = TransientSolver(p.grid, p.problem_at, p.kinetics, bc=p.bc, device="cpu").solve(
                 t_end=0.5, dt=dt, time_scheme="bdf2")
             at = lambda tt: float(r.power[np.argmin(np.abs(r.times - tt))])   # noqa: E731

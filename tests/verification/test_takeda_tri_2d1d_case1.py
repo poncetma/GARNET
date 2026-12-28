@@ -75,7 +75,7 @@ _PROBLEMS = {}
 
 def _problem(case, n):
     if (case, n) not in _PROBLEMS:
-        _PROBLEMS[case, n] = build_takeda1(case=case, n_per_5cm=n, dz=5.0)
+        _PROBLEMS[case, n] = build_takeda1(case=case, refine=n, dz=5.0)
     return _PROBLEMS[case, n]
 
 

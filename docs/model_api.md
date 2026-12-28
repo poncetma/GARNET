@@ -42,7 +42,7 @@ edge law, kinetics, raster):
 
 ```python
 core = build_hpmr2d(refine=4, drum_angle_deg=30).to_model()     # TriReactor
-cart = build_c5g7_2d(cells_per_pin=8, pin_resolved=True).to_model()  # Model, pin mix
+cart = build_c5g7_2d(refine=8, pin_resolved=True).to_model()  # Model, pin mix
 mesh = lattice.build_mesh(levels=1).to_model()                   # MeshModel, drum mix
 result = core.steady(method="sp3")
 ```

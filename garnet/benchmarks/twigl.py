@@ -21,6 +21,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ._arguments import renamed_argument
 from ..grid import Grid
 from ..materials import Kinetics, Material
 
@@ -62,15 +63,16 @@ class TwiglProblem:
     problem_at: object  # callable t -> (materials, material_map)
 
 
-def build_twigl(perturbation: str = "ramp", cells_per_8cm: int = 2) -> TwiglProblem:
+@renamed_argument("cells_per_8cm")
+def build_twigl(perturbation: str = "ramp", refine: int = 2) -> TwiglProblem:
     """Assemble the TWIGL quarter core.
 
     perturbation : "step", "ramp", or "none" (constant cross sections).
-    cells_per_8cm: mesh refinement; the base lattice is 10 x 10 cells of 8 cm.
+    refine       : cells per 8 cm; the base lattice is 10 x 10 cells of 8 cm.
     """
     if perturbation not in ("step", "ramp", "none"):
         raise ValueError(f"unknown perturbation {perturbation!r}")
-    r = cells_per_8cm
+    r = refine
     n = 10 * r
     grid = Grid(shape=(n, n, 1), size=(80.0, 80.0, 8.0))
 

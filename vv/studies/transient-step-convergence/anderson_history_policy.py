@@ -79,7 +79,7 @@ def twigl_ramp():
     """TWIGL 2-group quarter core (20 x 20), ramp of the perturbed seed's
     thermal absorption over 0.2 s (a time-dependent cross section every step)."""
     from garnet.benchmarks.twigl import build_twigl
-    p = build_twigl("ramp", cells_per_8cm=2)
+    p = build_twigl("ramp", refine=2)
     return dict(grid=p.grid, problem=p.problem_at, kin=p.kinetics, bc=p.bc, extra={})
 
 

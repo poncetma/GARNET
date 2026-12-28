@@ -35,6 +35,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ._arguments import renamed_argument
 from ..grid import Grid
 from ..materials import Material
 
@@ -146,10 +147,11 @@ class IaeaProblem:
     mask_bc: object
 
 
-def build_iaea(cells_per_node: int = 1, layout: str = "specification") -> IaeaProblem:
+@renamed_argument("cells_per_node")
+def build_iaea(refine: int = 1, layout: str = "specification") -> IaeaProblem:
     """Assemble the 3D IAEA core.
 
-    cells_per_node : mesh refinement; each 20 cm node is split into r x r x r
+    refine : cells per node side; each 20 cm node is split into r x r x r
     cells (base lattice 17 x 17 x 19).
     layout : ``"specification"`` (default since 2026-12-16): the top-reflector
     rod of row 4 above the rod at (4, 12), every plane symmetric;
@@ -159,7 +161,7 @@ def build_iaea(cells_per_node: int = 1, layout: str = "specification") -> IaeaPr
     """
     if layout not in LAYOUTS:
         raise ValueError(f"layout must be one of {LAYOUTS}, not {layout!r}")
-    r = cells_per_node
+    r = refine
     base = np.stack([_plane_array(name) for name in _AXIAL], axis=2)  # 17x17x19
     if base.shape != (17, 17, 19):
         raise ValueError("IAEA map must be 17 x 17 x 19")

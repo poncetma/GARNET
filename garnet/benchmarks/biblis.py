@@ -23,6 +23,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ._arguments import renamed_argument
 from ..grid import Grid
 from ..materials import Material
 
@@ -152,10 +153,11 @@ class BiblisProblem:
     mask_bc: object
 
 
-def build_biblis(cells_per_assembly: int = 1, xs: str = "published") -> BiblisProblem:
+@renamed_argument("cells_per_assembly")
+def build_biblis(refine: int = 1, xs: str = "published") -> BiblisProblem:
     """Assemble the 2D BIBLIS core.
 
-    cells_per_assembly : mesh refinement; each 23.1226 cm assembly is split into
+    refine : cells per assembly side; each 23.1226 cm assembly is split into
     r x r cells (base lattice 17 x 17).
     xs : "published" (default) is the benchmark specification, _XS (pairs with
     K_PUBLISHED = K_REFERENCE and ASSEMBLY_POWER_PUBLISHED); "femffusion" is
@@ -168,7 +170,7 @@ def build_biblis(cells_per_assembly: int = 1, xs: str = "published") -> BiblisPr
     if xs == "femffusion":
         tr1, a1, nsf1, s12, tr2, _, nsf2 = _XS[1]
         table[1] = (tr1, a1, nsf1, s12, tr2, SIGMA_A2_MAT1_FEMFFUSION, nsf2)
-    r = cells_per_assembly
+    r = refine
     base = np.array([[0 if ch == "." else int(ch) for ch in row] for row in _MAP],
                     dtype=np.int64)
     if base.shape != (17, 17):

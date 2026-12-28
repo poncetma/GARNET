@@ -203,7 +203,7 @@ def test_coarse_blocks_average_out_the_negative_diamond_difference_fluxes():
     some are negative on average.) Broken (the coarse drift check rejecting
     every step): 76 outers, as b = 1."""
     from garnet.benchmarks.c5g7 import build_c5g7_2d
-    p = build_c5g7_2d(cells_per_pin=1)
+    p = build_c5g7_2d(refine=1)
     mm = np.asarray(p.material_map).reshape(p.grid.shape[:2])
     bc = (("reflective", "vacuum"), ("reflective", "vacuum"))
     runs = {}

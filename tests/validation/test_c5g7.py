@@ -29,7 +29,7 @@ NEA_PIN_POWERS = "examples/2D_C5G7/c5g7_transport.ref"
 
 
 def test_c5g7_geometry():
-    prob = build_c5g7_2d(cells_per_pin=2)
+    prob = build_c5g7_2d(refine=2)
     assert prob.grid.shape == (102, 102, 1)
     assert prob.material_map.shape == (102, 102, 1)
     assert len(prob.materials) == 7
@@ -64,22 +64,22 @@ def test_c5g7_exact_pin_area(s):
     from garnet.benchmarks.c5g7 import pin_coverage
     from garnet.benchmarks.c5g7_td import build_c5g7_td
     assert pin_coverage(s).mean() == pytest.approx(FUEL_FRACTION, rel=1e-12)
-    prob = build_c5g7_2d(cells_per_pin=s, pin_resolved=True, outer_bc="vacuum")
+    prob = build_c5g7_2d(refine=s, pin_resolved=True, outer_bc="vacuum")
     assert _fuel_area_fraction(prob, prob.pin_map < 4, s) == pytest.approx(
         1056 * FUEL_FRACTION, rel=1e-12)
     assert prob.bc[0] == ("reflective", "vacuum") and prob.bc[1] == ("reflective", "vacuum")
-    td = build_c5g7_td(cells_per_pin=s, pin_resolved=True)
+    td = build_c5g7_td(refine=s, pin_resolved=True)
     td_fuel = np.isin(td.pin_map, (0, 1, 2, 3))
     assert td_fuel.sum() == 1056
     assert _fuel_area_fraction(td, td_fuel, s) == pytest.approx(1056 * FUEL_FRACTION, rel=1e-12)
     if s == 4:
-        old = build_c5g7_2d(cells_per_pin=s, pin_resolved=True, exact_area=False)
+        old = build_c5g7_2d(refine=s, pin_resolved=True, exact_area=False)
         assert _fuel_area_fraction(old, old.pin_map < 4, s) / (1056 * FUEL_FRACTION) - 1 == \
             pytest.approx(-0.0066, abs=5e-4)
 
 
 def test_c5g7_solves_to_reasonable_k():
-    prob = build_c5g7_2d(cells_per_pin=1)
+    prob = build_c5g7_2d(refine=1)
     res = DiffusionEigenSolver(prob.grid, prob.materials, prob.material_map,
                                bc=prob.bc, device="cpu").solve(
         tol_k=1e-6, tol_source=1e-5)
@@ -92,7 +92,7 @@ def test_c5g7_solves_to_reasonable_k():
 @pytest.fixture(scope="module")
 def family_keff():
     """k_eff of the full angular hierarchy at cells_per_pin=1 (~6 s total)."""
-    prob = build_c5g7_2d(cells_per_pin=1)
+    prob = build_c5g7_2d(refine=1)
     out = {}
     for name, cls in [("diffusion", DiffusionEigenSolver),
                       ("sp3", SP3UEigenSolver), ("sp5", SP5EigenSolver),
@@ -147,7 +147,7 @@ def test_pin_resolved_diffusion_reproduces_the_paper():
     -6.8 pcm; -11 pcm at the mesh limit) and a pin-power AVG against the NEA MCNP
     pin powers within 0.06 points of the paper's 1.43% (measured 1.46%; 1.43% at
     the mesh limit)."""
-    prob = build_c5g7_2d(cells_per_pin=8, pin_resolved=True, exact_area=True,
+    prob = build_c5g7_2d(refine=8, pin_resolved=True, exact_area=True,
                          outer_bc="vacuum")
     r = DiffusionEigenSolver(prob.grid, prob.materials, prob.material_map, bc=prob.bc,
                              device="cpu", mix_material=prob.mix_material,

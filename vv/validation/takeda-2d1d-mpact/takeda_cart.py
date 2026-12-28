@@ -198,7 +198,7 @@ def main(argv=None):
             json.dump(rec, fh, indent=1, default=str)
 
     t0 = time.perf_counter()
-    p = build_takeda1_cartesian(case=a.case, cells_per_5cm=a.cells, dz=a.dz,
+    p = build_takeda1_cartesian(case=a.case, refine=a.cells, dz=a.dz,
                                 quarter=a.quarter)
     rec["build_s"] = time.perf_counter() - t0
     rec["grid_shape"] = list(p.grid.shape)

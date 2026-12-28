@@ -89,9 +89,9 @@ def run(method, o):
     t0 = time.perf_counter()
     if method == "cart":
         from garnet.benchmarks.takeda import build_takeda1_cartesian
-        p = build_takeda1_cartesian(case=case, cells_per_5cm=n, dz=dz)
+        p = build_takeda1_cartesian(case=case, refine=n, dz=dz)
     else:
-        p = build_takeda1(case=case, n_per_5cm=n, dz=dz)
+        p = build_takeda1(case=case, refine=n, dz=dz)
     t_build = time.perf_counter() - t0
     common = dict(scheme=o["scheme"], device=o["device"], n_azi=naz,
                   engine="levels" if o["device"] != "cpu" else None,

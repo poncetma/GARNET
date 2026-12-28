@@ -24,7 +24,7 @@ opt = {k: float(sys.argv[sys.argv.index(k) + 1])
        for k in ("--t-end", "--dt") if k in sys.argv}
 t_end, dt = opt.get("--t-end", 10.0), opt.get("--dt", 0.01)
 
-prob = build_c5g7_td(case, cells_per_pin=s, pin_resolved=pin_resolved)
+prob = build_c5g7_td(case, refine=s, pin_resolved=pin_resolved)
 nx, ny, _ = prob.grid.shape
 mode = "pin-resolved" if pin_resolved else "pin-cell homogenized"
 print(f"C5G7-TD {case} ({C5G7TD_CASES[case]}), {mode}, "

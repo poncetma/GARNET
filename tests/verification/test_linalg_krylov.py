@@ -362,7 +362,7 @@ def test_eigensolver_matches_cg(name):
 
 @pytest.mark.parametrize("name", ["gmres", "bicgstab"])
 def test_transient_matches_cg(name):
-    prob = build_twigl(perturbation="step", cells_per_8cm=1)
+    prob = build_twigl(perturbation="step", refine=1)
     power = {}
     for solver_name in ("cg", name):
         s = TransientSolver(prob.grid, prob.problem_at, prob.kinetics,

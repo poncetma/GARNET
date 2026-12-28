@@ -1373,7 +1373,7 @@ model 1 with 5 cm layers:
 ```python
 from garnet.benchmarks.takeda import build_takeda1
 
-p = build_takeda1(case=2, n_per_5cm=10, dz=5.0)
+p = build_takeda1(case=2, refine=10, dz=5.0)
 solver = TriSN2D1DSolver(p.grid, p.materials, p.material_map, active=p.active,
                          axial_bc="vacuum", n_polar=4, n_azi=64, scheme="scb",
                          device="gpu", cmfd_solver="mg", sweep="fused",

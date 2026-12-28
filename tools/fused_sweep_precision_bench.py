@@ -43,7 +43,7 @@ def _solver(case):
     kind, *a = case.split(":")
     if kind == "takeda":
         from garnet.benchmarks.takeda import build_takeda1
-        p = build_takeda1(case=2, n_per_5cm=int(a[0]), dz=5.0)
+        p = build_takeda1(case=2, refine=int(a[0]), dz=5.0)
         return TriSN2D1DSolver(p.grid, p.materials, p.material_map, active=p.active,
                                axial_bc="vacuum", n_polar=4, n_azi=64, scheme="scb",
                                engine="levels", device="gpu", sweep="fused",

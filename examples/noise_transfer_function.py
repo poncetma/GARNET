@@ -56,7 +56,7 @@ for f in (0.01, 0.1, 1.0, 10.0, 100.0, 1000.0):
 # --- Part 2: global-to-local transition in a heterogeneous core --------------
 from garnet.benchmarks import build_twigl                       # noqa: E402
 
-p = build_twigl("none", cells_per_8cm=2)
+p = build_twigl("none", refine=2)
 mats, mmap = p.problem_at(0.0)
 nsc = NoiseSolver(p.grid, mats, mmap, kinetics=p.kinetics, bc=p.bc, device=device)
 nx, ny, _ = p.grid.shape
