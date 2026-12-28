@@ -20,7 +20,7 @@ from .hex import HexGrid, offset_to_axial
 from .materials import (Kinetics, Material, ONE_GROUP_DEMO, PWR_TWO_GROUP,
                         net_absorption, transport_corrected)
 from .mesh import (Mesh, MeshGrid, MeshGroupOperator, MeshResult,
-                  UnstructuredDiffusionSolver, assemble_mesh, assemble_mesh_3d, read_gmsh)
+                  UnstructuredDiffusionSolver, assemble_mesh, assemble_mesh_3d, extrude_mesh, read_gmsh)
 from .model import (CylindricalModel, FeedbackSpec, HexLattice, MaterialSummary,
                    MeshModel, Model, ModelResult,
                    ReactorResult, TransientModelResult, TriReactor, hex_disk,
@@ -210,6 +210,7 @@ __all__ = [
     "read_gmsh",
     "assemble_mesh",
     "assemble_mesh_3d",
+    "extrude_mesh",
     "flux_weighted_homogenize",
     "region_average",
     "sph_correct",

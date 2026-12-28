@@ -855,6 +855,65 @@ def assemble_mesh_3d(coords, cells, tags) -> Mesh:
     return mesh
 
 
+def extrude_mesh(mesh, z, tags=None) -> Mesh:
+    """The 3D mesh of whole layers on a 2D one: every cell, of any number of
+    sides, becomes an upright prism between consecutive heights ``z``.
+
+    Hanging nodes of the plane become hanging edges with the same overlaps, so
+    nothing is paired again and polygons :func:`assemble_mesh_3d` has no element
+    for are fine. Cells are numbered layer by layer from the bottom, in the order
+    of ``mesh``; ``tags`` (n_layers, n_cells) or (n_cells,), default ``mesh.cell_tag``.
+    A cell lists its bottom nodes, then its top ones.
+    """
+    z = np.asarray(z, dtype=float).reshape(-1)
+    if z.size < 2 or not np.all(np.diff(z) > 0.0):
+        raise ValueError("z must hold at least two increasing heights")
+    if mesh.face_normal is None or np.shape(mesh.centroid)[1] != 2:
+        raise ValueError("extrude_mesh needs a 2D mesh with face normals and centres")
+    n, layers, nodes = mesh.n_cells, z.size - 1, len(mesh.coords)
+    height, middle = np.diff(z), 0.5 * (z[1:] + z[:-1])
+    tags = np.asarray(mesh.cell_tag if tags is None else tags)
+    if tags.shape not in ((n,), (layers, n)):
+        raise ValueError(f"tags must have shape ({n},) or ({layers}, {n}), got {tags.shape}")
+
+    def lift(v, w):                          # plane vectors with a third component
+        return np.column_stack([np.asarray(v, float).reshape(-1, 2),
+                                np.full(len(v), float(w))])
+
+    def side(table, centers, normals, owners):
+        """Vertical faces, ``owners`` leading columns being cell indices."""
+        rows = [tuple(int(c) + l * n for c in f[:owners])
+                + (f[owners] * height[l],) + tuple(f[owners + 1:])
+                for l in range(layers) for f in table]
+        return (rows, np.tile(lift(normals, 0.0), (layers, 1)),
+                np.concatenate([lift(centers, m) for m in middle]))
+    area, cells = np.asarray(mesh.area, float), np.arange(n)
+    faces, fn, fc = side(mesh.faces, mesh.face_center, mesh.face_normal, 2)
+    bfaces, bn, bc = side(mesh.bfaces, mesh.bface_center, mesh.bface_normal, 1)
+    up = np.array([0.0, 0.0, 1.0])
+    for l in range(layers - 1):
+        distance = 0.5 * (height[l] + height[l + 1])
+        faces += [(int(c) + l * n, int(c) + (l + 1) * n, float(area[c]), distance) for c in cells]
+    fn = np.concatenate([fn, np.tile(up, ((layers - 1) * n, 1))])
+    fc = np.concatenate([fc] + [lift(mesh.centroid, h) for h in z[1:-1]])
+    for l, h, sign in ((0, z[0], -1.0), (layers - 1, z[-1], 1.0)):
+        bfaces += [(int(c) + l * n, float(area[c]), 0.5 * height[l]) for c in cells]
+        bn = np.concatenate([bn, np.tile(sign * up, (n, 1))])
+        bc = np.concatenate([bc, lift(mesh.centroid, h)])
+    split = None
+    if mesh.face_distances is not None:
+        split = np.concatenate([np.tile(mesh.face_distances, (layers, 1))]
+                               + [np.tile(0.5 * height[l:l + 2], (n, 1)) for l in range(layers - 1)])
+    return Mesh(coords=np.concatenate([lift(mesh.coords, h) for h in z]),
+                cells=[tuple(int(i) + l * nodes for i in c) + tuple(int(i) + (l + 1) * nodes for i in c)
+                       for l in range(layers) for c in mesh.cells],
+                cell_tag=(np.tile(tags, layers) if tags.ndim == 1 else tags.reshape(-1)),
+                centroid=np.concatenate([lift(mesh.centroid, m) for m in middle]),
+                area=np.concatenate([area * h for h in height]), faces=faces, bfaces=bfaces,
+                face_normal=fn, face_center=fc, bface_normal=bn, bface_center=bc,
+                face_distances=split)
+
+
 @dataclass
 class MeshResult:
     k_eff: float

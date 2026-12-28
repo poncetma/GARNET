@@ -17,6 +17,12 @@ mesh in mm takes `scale=0.1` (in m, `100`); `MeshModel(path, scale=...)`
 passes it on. MSH 4, binary files, higher-order elements and pyramids are
 refused; export with `gmsh -format msh22`.
 
+`extrude_mesh(mesh, z, tags=None)` turns a 2-D mesh into whole layers between
+the increasing heights `z`. Cells may have any number of sides and the plane
+may have hanging nodes; `assemble_mesh_3d` takes tetrahedra, prisms and
+hexahedra only. Cells are numbered layer by layer from the bottom, each layer
+in the order of the 2-D mesh.
+
 - **Physical groups.** The first element tag, the physical group, is the
   cell tag. `$PhysicalNames` fills `mesh.physical_names` as
   `{name: (dim, tag)}` (dim `None` for an MSH 2.0 file). MSH 2 writes an

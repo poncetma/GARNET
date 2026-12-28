@@ -8,6 +8,12 @@ The work plan and its rationale are in
 
 ### Added
 
+- **`extrude_mesh(mesh, z, tags=)`:** a 2-D mesh made into whole 3-D layers
+  between the heights `z`, with polygons of any number of sides and hanging
+  nodes, so drums meshed along their arc can be solved in 3-D
+  ([docs](docs/mesh_solvers.md#assembly-and-gmsh-input),
+  tests/verification/test_extrude_mesh.py).
+
 - **`Model.refine(where=, levels=, axial=)`:** a 2-D or 3-D Cartesian model
   with the selected cells (a mask, a callable on the cell centre, material
   names) split 2**levels times per edge, as a `MeshModel` with hanging nodes;
