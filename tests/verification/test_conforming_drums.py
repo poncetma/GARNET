@@ -104,3 +104,19 @@ def test_hpmr_problem():
     assert fissile.sum() == raster.sum() > 90 * len(HPMR_FUEL_SITES)
     hexagon = CORE_PITCH ** 2 * math.sqrt(3) / 2
     assert q.mesh.area.sum() == pytest.approx(55 * hexagon)
+
+
+def test_undershoot_in_the_absorber_keeps_the_cmfd():
+    """HP-MR, drums out: SCB undershoots zero in the B4C by 1e-8 of the peak flux. 20 outers;
+    not converged after 60 when one such cell discarded the whole CMFD (before 2026-12-28)."""
+    from garnet.benchmarks.hpmr import hpmr_conforming_problem
+    from garnet.benchmarks.hpmr_core_pins import hpmr_pin_core_materials
+    from garnet.mesh_sn import MeshSNTransportSolver
+    materials, _ = hpmr_pin_core_materials("g11", "outscatter")
+    q = hpmr_conforming_problem(2, 180.0, materials=materials, sectors=48, absorber_rings=3)
+    m = q.to_model()
+    s = MeshSNTransportSolver(m.mesh, m._materials, m._cellmat, bc=m._face_bc, n_polar=1,
+                              n_azi=12, scheme="scb", device="cpu")
+    r = s.solve(tol_k=1e-7, tol_source=1e-6, max_outer=30)
+    assert np.asarray(r.flux).min() < 0.0
+    assert r.converged, r.outer_iterations

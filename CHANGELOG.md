@@ -66,6 +66,10 @@ The work plan and its rationale are in
   mesh S_N; `garnet.benchmarks.hpmr.hpmr_conforming_problem` is the HP-MR,
   homogenized or pin-resolved (tests/verification/test_conforming_drums.py).
 
+- **Mesh S_N, fixed:** one cell whose SCB flux undershoots zero (deep in a black absorber, by
+  1e-8 of the peak) no longer discards the whole CMFD correction. HP-MR with meshed drums turned
+  out: about 20 outers instead of 200. Steady and transient; k is unchanged.
+
 - **Mesh S_N, cost:** large 3-D meshes use a multigrid preconditioner
   (`dsa_solver`, needs `pyamg`), the level sweep stores its corner blocks once per cell
   shape, and the outers no longer converge at the rate of the upscatter or of the

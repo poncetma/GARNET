@@ -698,6 +698,19 @@ class MeshSNTransportSolver:
         """Complete the face currents of a sweep over the groups, in place, from
         its cell fluxes: nothing to do where the sweep crosses every face."""
 
+    def _positive(self, average, tolerance):
+        """The cell averages made positive for the CMFD, or None if that is no detail. SCB undershoots zero deep in a black absorber, by 1e-8 of the
+        peak flux: there the CMFD takes the magnitude, as long as the collisions
+        this changes stay below ``tolerance`` of all."""
+        changed = total = 0.0
+        for g, p in enumerate(average):
+            rate = np.abs(p) * self.st[g].reshape(-1) * self.grid.cell_volume
+            total += rate.sum()
+            changed += 2.0 * rate[p <= 0.0].sum()
+        if changed > tolerance * total:
+            return None
+        return [np.maximum(np.abs(p), 1e-30) for p in average]
+
     def solve(self, tol_k: float = 1e-7, tol_source: float = 1e-6, max_outer: int = 500,
               verbose: bool = False, phi0=None) -> SNResult:
         """k-eigenvalue solve; ``phi0`` (G, n_cells) is a starting flux.
@@ -752,8 +765,8 @@ class MeshSNTransportSolver:
                     p, _, J, Jb = self._sweep(g, q, self._incoming[g], currents=True)
                     swept.append(p)
                     face_currents.append((J, Jb))
-                average = [self._cell_average(p) for p in swept]
-                ok = min(p.min() for p in average) > 0.0
+                average = self._positive([self._cell_average(p) for p in swept], 0.01 * tol_k)
+                ok = average is not None
                 if ok:
                     self._finish_currents(average, face_currents, k)
                     coarse, k_new, ok = self._cmfd(average, face_currents, k, order)

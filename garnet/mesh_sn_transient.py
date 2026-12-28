@@ -164,9 +164,9 @@ class MeshSNEngine:
                                    angular=self._angular(g, ctx["psi_old"][g]))
             swept.append(p)
             currents.append((J, Jb))
-        average = [s._cell_average(p) for p in swept]
+        average = s._positive([s._cell_average(p) for p in swept], 1e-9)
         self.t_cmfd_reject = "undefined"
-        if min(p.min() for p in average) <= 0.0:
+        if average is None:
             return None
         s._finish_currents(average, currents, k0)
         c = s._cmfd_system(average, currents)
