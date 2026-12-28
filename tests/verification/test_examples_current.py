@@ -60,7 +60,8 @@ def test_cross_example_import_works_from_documented_entry_point():
         cwd=ROOT,
         text=True,
         capture_output=True,
-        timeout=10,
+        # a cold import from a shared filesystem took 9 s and more
+        timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr
 
