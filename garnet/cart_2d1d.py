@@ -150,7 +150,7 @@ class CartesianPlanes:
     WAVEFRONT_ENGINE = "auto"
 
     def __init__(self, shape, hx, hy, st, ss_self, nsf, chi, scatter, *, n_polar=3,
-                 n_azi=12, device="cpu", acceleration="dsa", max_inner=800,
+                 n_azi=12, device="auto", acceleration="dsa", max_inner=800,
                  cmfd_solver="lu", dsa_rtol=1e-4, dsa_maxiter=100, fused=None,
                  radial_bc="vacuum"):
         nx, ny, nz = shape

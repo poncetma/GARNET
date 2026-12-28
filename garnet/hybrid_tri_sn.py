@@ -122,7 +122,7 @@ class HybridTriSNDiffusionSolver:
                  active=None, mask_bc="vacuum", n_polar: int = 3, n_azi: int = 12,
                  mix_material=None, mix_weight=None,
                  acceleration: str = "dsa-gmres", coupling: str = "krylov",
-                 engine: str | None = None, device: str = "cpu"):
+                 engine: str | None = None, device: str = "auto"):
         # acceleration applies to the coupling="schwarz" path only (the nested
         # drum-box within-group solves); default "dsa-gmres" there because the
         # Schwarz loop re-solves each warm-started box against a changing

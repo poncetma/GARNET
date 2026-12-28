@@ -98,6 +98,7 @@ data. No external data is needed except where marked `ext`.
 | `test_boundary_conditions.py` | bc spec forms; symmetry-plane invariant | |
 | `test_neutron_balance.py` | production/k = absorption + leakage for the converged eigenpair, leakage read from the operator | |
 | `test_mixing.py` | two-material volume mixing: linear cross-section blend, harmonic diffusion-coefficient blend, degenerate weights | |
+| `test_device_default.py` | the S_N engines' `device="auto"` default; CPU-only options keep the CPU | |
 | `test_hex_lattice.py` | `offset_to_axial`: a 7-hex cluster keeps its six neighbours | |
 | `test_tri_boundaries.py` | unmasked triangular outer edges take `bc`; axial active/inactive faces are mask boundaries; discontinuity-factor adjoint = dense left eigenvector | |
 | `test_tri_periodic.py` | periodic triangular lattices (diffusion, SP_N, SDP_N): the wrap faces are interior faces; GPU fused stencil | device |

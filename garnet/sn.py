@@ -100,7 +100,7 @@ from scipy.linalg import solve_banded
 from scipy.sparse.linalg import factorized
 
 from ._coarse_cmfd import CoarseGroupFactor
-from .backend import asnumpy, get_backend
+from .backend import asnumpy, get_backend, resolve_device
 from .capabilities import Unsupported
 from .linalg import gmres as gmres_dev
 from .grid import Grid
@@ -658,7 +658,8 @@ class SNTransportSolver:
                     option -- with sweep="rows").
     sweep         : "wavefront" (default; vectorized diagonal sweep, CPU/GPU)
                     or "rows" (per-direction scipy banded row solves, CPU only).
-    device        : "cpu" (default), "gpu"/"cuda", or "auto" -- array backend
+    device        : "auto" (default: a GPU if there is one; the CPU with
+                    sweep="rows"), "cpu" or "gpu"/"cuda" -- array backend
                     for the wavefront sweep (numpy or cupy).
     max_inner     : cap on source iterations per within-group solve.
     dsa_on_device : GPU only -- keep the DSA diffusion solve on the device
@@ -709,7 +710,7 @@ class SNTransportSolver:
                  quadrature=None,
                  require_fissile: bool = True, acceleration: str = "dsa",
                  outer_acceleration: str | None = None,
-                 sweep: str = "wavefront", device: str = "cpu",
+                 sweep: str = "wavefront", device: str = "auto",
                  max_inner: int = 800, dsa_on_device: bool = True,
                  dsa_rtol: float = 1e-4, dsa_maxiter: int = 100,
                  cmfd_coarsening: int = 1, cmfd_coarse_backend: str = "auto",
@@ -779,7 +780,7 @@ class SNTransportSolver:
         self.dsa_on_device = dsa_on_device  # False = old host-LU path (A/B knob)
         self.dsa_rtol = dsa_rtol            # device DSA solve: loose tol + capped
         self.dsa_maxiter = dsa_maxiter      # iters (an accelerator, not exact)
-        self.xp = get_backend(device)
+        self.xp = get_backend(resolve_device(device, cpu_only=sweep == "rows"))
         if sweep == "rows" and self.xp is not np:
             raise ValueError("sweep='rows' is CPU-only; use sweep='wavefront'")
 

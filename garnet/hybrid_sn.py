@@ -45,7 +45,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.sparse.linalg import LinearOperator, factorized, gmres
 
-from .backend import asnumpy
+from .backend import asnumpy, resolve_device
 from .capabilities import Unsupported
 from .grid import Grid
 from .materials import Material
@@ -74,11 +74,11 @@ class HybridSNDiffusionSolver:
     def __init__(self, grid: Grid, materials, material_map=None, sn_mask=None,
                  n_polar: int = 3, n_azi: int = 12, bc: str = "vacuum",
                  acceleration: str = "dsa", coupling: str = "krylov",
-                 device: str = "cpu"):
+                 device: str = "auto"):
         if coupling not in ("krylov", "schwarz"):
             raise ValueError("coupling must be 'krylov' or 'schwarz'")
         self.coupling = coupling
-        self.device = device
+        self.device = resolve_device(device)
         if grid.shape[2] != 1:
             raise ValueError("hybrid solver is 2D: grid must have nz == 1")
         self.grid = grid

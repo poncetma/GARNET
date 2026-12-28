@@ -12,6 +12,7 @@ import numpy as np
 import scipy.sparse as sp
 
 from .axial_diffusion import AxialDiffusionOperator
+from .backend import resolve_device
 from .materials import Material
 from .capabilities import Unsupported
 from .solver import Fields
@@ -181,7 +182,7 @@ class TriSN2D1DSolver:
     def __init__(self, grid: TriGrid, materials, material_map=None, *, active=None,
                  axial_bc="vacuum", n_polar: int = 3, n_azi: int = 12,
                  scheme: str = "step", engine: str | None = None,
-                 device: str = "cpu", acceleration: str = "dsa",
+                 device: str = "auto", acceleration: str = "dsa",
                  max_inner: int = 800, scattering_order: int = 0,
                  axial_diffusion: str = "auto", axial_coupling: str = "implicit",
                  inner: str = "auto", inner_sweeps: int = 1, cmfd_solver: str = "lu",
@@ -197,6 +198,7 @@ class TriSN2D1DSolver:
                  graphs: bool = True, quadrature_check: str = "raise",
                  dsa_rtol: float = 1e-4, dsa_maxiter: int = 100):
         self._check_grid(grid)
+        device = resolve_device(device, cpu_only=engine == "lu")
         self._axial_bc = axial_bc
         if axial_coupling not in ("implicit", "lagged"):
             raise ValueError("axial_coupling must be 'implicit' or 'lagged'")

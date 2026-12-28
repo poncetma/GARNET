@@ -45,6 +45,24 @@ def get_backend(device: str = "auto"):
         f"unknown device {device!r}; use 'auto', 'gpu', 'cuda', 'rocm', or 'cpu'")
 
 
+def _auto_device() -> str:
+    """What "auto" means here and now: "gpu" if a GPU backend works, else "cpu"."""
+    return "cpu" if get_backend("auto") is np else "gpu"
+
+
+def resolve_device(device: str = "auto", *, cpu_only: bool = False) -> str:
+    """The definite device name for ``device``: "auto" becomes "gpu" or "cpu".
+
+    ``cpu_only``: the caller asked for an option that exists only on the CPU
+    (an LU sweep engine, a periodic boundary, ...). "auto" then means the CPU;
+    an explicit GPU request is returned as given, for the solver to refuse.
+    Solvers that compare the name with "cpu" must resolve it first."""
+    device = str(device).lower()
+    if device == "auto":
+        return "cpu" if cpu_only else _auto_device()
+    return device
+
+
 def is_rocm(xp) -> bool:
     """Identify CuPy's HIP build without importing CuPy on CPU."""
     return xp is not np and bool(xp.cuda.runtime.is_hip)

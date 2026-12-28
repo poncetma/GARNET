@@ -8,7 +8,7 @@ from .analytic import (geometric_buckling_box, k_bare_box, k_bare_box_sp3,
                        k_from_buckling, k_from_buckling_sp3, k_infinite)
 from .adf import (assembly_face_factors, expand_region_side_factors,
                   region_side_traces)
-from .backend import asnumpy, device_name, get_backend
+from .backend import asnumpy, device_name, get_backend, resolve_device
 from .femffusion import read_material_xml, read_xsec
 from .serpent_xs import SerpentXSRecord, read_serpent_results, read_serpent_xs
 from .precursor_drift import ExternalLoop, PrecursorFlow, coupled_flow
@@ -179,6 +179,7 @@ __all__ = [
     "asnumpy",
     "device_name",
     "get_backend",
+    "resolve_device",
     "geometric_buckling_box",
     "k_bare_box",
     "k_from_buckling",

@@ -40,7 +40,8 @@ from enum import Enum, auto
 
 import numpy as np
 
-from .backend import asnumpy, device_name, get_backend, synchronize
+from .backend import (asnumpy, device_name, get_backend, resolve_device,
+                      synchronize)
 from .capabilities import Unsupported, refuse
 from .grid import Grid
 from .linalg import (clip_roundoff_negatives, get_linear_solver,
@@ -3254,7 +3255,8 @@ class TransientSNSolver:
     bc : the engine's boundary law -- "vacuum"/"reflective" for Cartesian,
         "vacuum"/"periodic" for tri. The reflective boundary fixed point is
         Anderson-accelerated and warm-started across sweeps and time steps.
-    device : "cpu" (default) or "gpu"/"cuda" -- the transient runs on the
+    device : "auto" (default: a GPU if there is one; the CPU with an option
+        that exists only there), "cpu" or "gpu"/"cuda" -- the transient runs on the
         vectorized wavefront sweep, so the whole per-step transport solve is a
         fixed sequence of batched numpy/cupy kernels.
     step_acceleration : "auto" (default; "cmfd" whenever the engine accumulates
@@ -3274,7 +3276,7 @@ class TransientSNSolver:
 
     def __init__(self, grid: Grid, problem_at, kinetics: Kinetics,
                  engine_cls=SNTransportSolver, bc: str = "vacuum",
-                 device: str = "cpu", dtype=np.float64,
+                 device: str = "auto", dtype=np.float64,
                  step_acceleration: str = "auto", on_step=None, precursor_flow=None,
                  **engine_kwargs):
         _require_global_kinetics(kinetics, "TransientSNSolver", per_family_chi_delayed=True,
@@ -3303,7 +3305,10 @@ class TransientSNSolver:
         self.kinetics = kinetics
         self.engine_cls = engine_cls
         self.bc = bc
-        self.device_arg = device
+        # one definite device for the driver and every engine it builds
+        self.device_arg = device = resolve_device(device, cpu_only=(
+            engine_kwargs.get("engine") == "lu" or engine_kwargs.get("sweep") == "rows"
+            or "periodic" in (bc if isinstance(bc, (tuple, list)) else (bc,))))
         self.engine_kwargs = engine_kwargs
         self.xp = get_backend(device)
         self.device = device_name(self.xp)

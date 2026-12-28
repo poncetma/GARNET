@@ -63,14 +63,14 @@ from __future__ import annotations
 
 import numpy as np
 
-from .backend import asnumpy, get_backend
+from .backend import asnumpy, get_backend, resolve_device
 from .capabilities import Unsupported, refuse
 from .materials import Kinetics
 from .sn_stepper import SNTransientStepper
 from .transient import _time_typed
 
 _PLANAR_DEFAULTS = dict(n_polar=3, n_azi=12, scheme="step", acceleration="dsa",
-                        max_inner=800, engine=None, device="cpu", lu_cache="all",
+                        max_inner=800, engine=None, device="auto", lu_cache="all",
                         cmfd_solver="lu", graphs=True, scattering_order=0,
                         quadrature_check="raise", dsa_rtol=1e-4, dsa_maxiter=100,
                         sweep="levels")
@@ -622,7 +622,10 @@ class TransientSN2D1DSolver:
                               "was requested")
         self.step_acceleration = "none"
         self.engine_cls = _Engine2D1D
-        self.device_arg = solver_kwargs.get("device", "cpu")
+        # one definite device for the driver and every engine it builds
+        self.device_arg = resolve_device(self.solver_kwargs.get("device", "auto"),
+                                         cpu_only=self.solver_kwargs.get("engine") == "lu")
+        self.solver_kwargs["device"] = self.device_arg
         self.xp = get_backend(self.device_arg)
         self.device = "cpu" if self.xp is np else "gpu"
         self.dtype = np.dtype(np.float64)

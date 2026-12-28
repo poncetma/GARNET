@@ -242,6 +242,16 @@ The work plan and its rationale are in
 
 ### Changed
 
+- **The S_N engines default to `device="auto"`**, as every other solver does:
+  `SNTransportSolver`, `TriSNTransportSolver`, `TriSN2D1DSolver`,
+  `CartSN2D1DSolver`, `HybridSNDiffusionSolver`, `HybridTriSNDiffusionSolver`,
+  `TransientSNSolver` and `TransientSN2D1DSolver` used the CPU unless told
+  otherwise. On a machine with a GPU, a script that builds them directly now
+  runs there; pass `device="cpu"` to keep the CPU. Results are still NumPy
+  arrays. With an option that exists only on the CPU (`engine="lu"`,
+  `sweep="rows"`, a periodic boundary, Schwarz coupling) "auto" means the CPU.
+  Model methods are unchanged (tests/verification/test_device_default.py).
+
 - **The noise solver is marked "not a core solver"** in the docs and the
   capability tables: important features are missing (listed in
   `garnet/noise.py`). `NoiseSolver.generation_time()` now warns: it weights

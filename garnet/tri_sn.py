@@ -58,7 +58,7 @@ from scipy.sparse.linalg import LinearOperator, factorized, gmres, splu
 
 from . import kernels
 from ._coarse_cmfd import CoarseGroupFactor
-from .backend import asnumpy, get_backend
+from .backend import asnumpy, get_backend, resolve_device
 from .capabilities import Unsupported, refuse
 from .materials import Material
 from .sn import SNResult, _anderson, _cmfd_power, quadrature_2d, quadrature_3d
@@ -377,7 +377,7 @@ class TriSNTransportSolver:
                  scheme: str = "step", require_fissile: bool = True,
                  mix_material=None, mix_weight=None, acceleration: str = "dsa",
                  outer_acceleration: str = "cmfd", max_inner: int = 800,
-                 engine: str | None = None, device: str = "cpu",
+                 engine: str | None = None, device: str = "auto",
                  lu_cache: str = "all",
                  dsa_rtol: float = 1e-4, dsa_maxiter: int = 100,
                  cmfd_solver: str = "lu", sigma_t_shift=None,
@@ -412,7 +412,9 @@ class TriSNTransportSolver:
             raise ValueError(f"acceleration must be one of {self.ACCELERATIONS}")
         if outer_acceleration not in ("cmfd", "power"):
             raise ValueError("outer_acceleration must be 'cmfd' or 'power'")
-        self.xp = get_backend(device)
+        # "auto": the CPU when an option exists only there (LU, periodic)
+        self.xp = get_backend(resolve_device(
+            device, cpu_only=engine == "lu" or "periodic" in (bc_radial, bc_axial)))
         if engine is None:                       # LU is scipy-bound: CPU only
             engine = "lu" if self.xp is np else "levels"
         if engine not in ("lu", "levels"):
