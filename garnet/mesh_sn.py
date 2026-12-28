@@ -284,10 +284,16 @@ class MeshSNTransportSolver:
         k = np.flatnonzero(corners == 3)               # the mean of a triangle's corners
         if mean.any():
             first = np.searchsorted(self.cell, self.cell[k])
+            if self.adjoint:                           # its outflow: our inflow
+                rows.append(k)
+                cols.append(k)
+                vals.append(net[k])
             for step in range(3):
                 rows.append(k)
                 cols.append(first + step)
-                vals.append(net[k] / 3.0)
+                # the mean is not symmetric: the adjoint takes the transpose of
+                # the reversed direction's block, so that its k is the forward one
+                vals.append(-net[first + step] / 3.0 if self.adjoint else net[k] / 3.0)
         return sp.csr_matrix((np.concatenate(vals),
                               (np.concatenate(rows), np.concatenate(cols))), shape=(n, n))
 

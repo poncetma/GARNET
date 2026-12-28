@@ -116,6 +116,16 @@ def test_neutron_balance_over_hanging_nodes(scheme):
     assert made == pytest.approx(absorbed + leak, rel=1e-7)
 
 
+def test_the_adjoint_has_the_forward_k():
+    """Triangles (whose three-corner mean is not symmetric: without the reversed
+    block the adjoint misses by about 1 pcm) and squares, vacuum and reflective."""
+    square = _model(4).refine(lambda c: c[0] > 6 and c[1] > 6)
+    drum = _lattice(3).refine_mesh("drums", levels=1)
+    for model in (square, drum):
+        k = [model.steady("sn", adjoint=a, **_sn("scb")).k_eff for a in (False, True)]
+        assert k[1] == pytest.approx(k[0], rel=3e-9)
+
+
 def test_order_across_a_hanging_interface():
     """A quarter split once, n = 8, 16, 32, against diamond difference at 128:
     SCB second order, step first order; SCB is far closer."""

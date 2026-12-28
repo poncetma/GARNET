@@ -30,6 +30,16 @@ The work plan and its rationale are in
   ([docs](docs/mesh_solvers.md#mesh-spn-and-sdpn),
   tests/verification/test_mesh_moment_correction.py).
 
+- **`TriSNTransportSolver(scb_form="corner")`:** a more accurate simple corner
+  balance on triangles and prisms, with the source by corner and the mean of the
+  triangle's corners on its internal faces: second order, where the default
+  form ("cell", unchanged) is first order on fine meshes and thousands of pcm
+  low on coarse ones. Steady, forward and adjoint, LU and level engines, CPU and
+  GPU, P_L included; not in transients, 2D/1D, the hybrid or the fused sweep.
+  From a model: `solver_kwargs={"scb_form": "corner"}`
+  ([docs](docs/mesh_solvers.md#mesh-s_n),
+  tests/verification/test_tri_sn_corner_form.py).
+
 - **S_N on 2-D unstructured meshes:** `MeshModel.steady(method="sn",
   transport=SN(scheme="step" | "scb"))`, forward and adjoint, on the CPU
   (`MeshSNTransportSolver`), so refined and skewed meshes solve S_N too;

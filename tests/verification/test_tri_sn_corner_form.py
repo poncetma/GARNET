@@ -1,0 +1,187 @@
+"""SCB with scb_form="corner" in TriSNTransportSolver: the source by corner and
+the mean of the triangle's corners on its internal faces.
+
+The independent check is garnet.mesh_sn, which assembles the same scheme from a
+general mesh. Broken on purpose: the mean replaced by the two-corner average, a
+source flat over the cell, and the adjoint without the reversed block.
+"""
+
+import numpy as np
+import pytest
+
+from garnet import SN, Material, TriGrid, Unsupported
+from garnet.mesh_sn import MeshSNTransportSolver
+from garnet.tri_sn import TriSNTransportSolver
+from test_lattice_refine_mesh import _lattice, _order
+
+TIGHT = dict(tol_k=1e-10, tol_source=1e-9)
+ENGINES = ("lu", "levels")
+
+
+def _solver(reactor, **kw):
+    kw = dict(dict(scheme="scb", scb_form="corner", device="cpu"), **kw)
+    return TriSNTransportSolver(reactor.grid, reactor.materials, reactor.material_map,
+                                active=reactor.active, mix_material=reactor.mix_material,
+                                mix_weight=reactor.mix_weight, **kw)
+
+
+@pytest.fixture(scope="module")
+def core():
+    """A 7-hexagon core with a drum: reactor, its mesh and the mesh S_N answer."""
+    lattice = _lattice(3)
+    reactor, mesh = lattice.build(), lattice.refine_mesh(levels=0)
+    result = MeshSNTransportSolver(mesh.mesh, mesh.materials, mesh.material_map, scheme="scb",
+                                   mix_material=mesh._mix_material,
+                                   mix_weight=mesh._mix_weight).solve(**TIGHT)
+    return reactor, mesh, result
+
+
+@pytest.mark.parametrize("kw", [dict(engine="lu"), dict(engine="levels"),
+                                dict(engine="lu", acceleration="dsa-gmres"),
+                                dict(engine="levels", acceleration="si"),
+                                dict(engine="levels", cmfd_coarsening=2),
+                                dict(engine="lu", cmfd_eigen="wielandt"),
+                                dict(engine="lu", outer_acceleration="power"),
+                                dict(engine="lu", lu_cache="group")],
+                         ids=lambda kw: "-".join(map(str, kw.values())))
+def test_equals_the_mesh_solver(core, kw):
+    reactor, mesh, b = core
+    a = _solver(reactor, **kw).solve(**TIGHT)
+    assert a.converged and a.k_eff == pytest.approx(b.k_eff, rel=1e-9)
+    fa, fb = a.flux[:, reactor.active], b.flux[:, _order(mesh, reactor)]
+    np.testing.assert_allclose(fa / fa.sum(), fb / fb.sum(), rtol=1e-6)
+    # the default form is thousands of pcm away on this coarse lattice
+    assert abs(_solver(reactor, scb_form="cell").solve(**TIGHT).k_eff / b.k_eff - 1) > 0.05
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("broken", ["average", "flat source"])
+def test_each_half_of_the_correction_matters(core, broken, engine, monkeypatch):
+    reactor, _, b = core
+    if broken == "flat source":
+        sweep = TriSNTransportSolver._corner_sweep
+        monkeypatch.setattr(TriSNTransportSolver, "_corner_sweep", lambda self, g, q, S=None: sweep(
+            self, g, self._corner_spread(self._corner_mean(q)), S))
+    elif engine == "lu":
+        pytest.skip("the LU assembly has the mean built in")
+    else:
+        monkeypatch.setattr(TriSNTransportSolver, "_mean_faces", lambda *a: None)
+    k = _solver(reactor, engine=engine).solve(**TIGHT).k_eff
+    assert abs(k / b.k_eff - 1) > 1e-3
+
+
+def _with_moments(reactor, order=2):
+    """The reactor's materials with P1 and P2 scattering added (true totals)."""
+    out = []
+    for m in reactor.materials:
+        s0 = np.asarray(m.sigma_s, float).copy()
+        removal = np.asarray(m.sigma_a, float) + s0.sum(1) - np.diag(s0)
+        total = np.maximum(1.0 / (3.0 * np.asarray(m.diffusion, float)), 1.2 * removal)
+        np.fill_diagonal(s0, total - removal)
+        out.append(Material(name=m.name, diffusion=1.0 / (3.0 * total), sigma_a=m.sigma_a,
+                            nu_sigma_f=m.nu_sigma_f, chi=m.chi, sigma_s=s0,
+                            total=total, sigma_s_moments=np.stack([s0, 0.4 * s0, 0.15 * s0])))
+    return out
+
+
+@pytest.mark.parametrize("order", [0, 2])
+@pytest.mark.parametrize("corners", [None, 1, 2])
+def test_engines_and_adjoint_agree(corners, order):
+    """Triangles (None) and prisms with one or two axial corners, P0 and P2:
+    LU = levels, and the adjoint k = the forward k."""
+    reactor = _lattice(2).build()
+    grid, extra = reactor.grid, dict(scattering_order=order, scheme="scb", scb_form="corner",
+                                     n_polar=2 if order == 0 else 3, device="cpu")
+    fields = [reactor.material_map, reactor.active, reactor.mix_material, reactor.mix_weight]
+    if corners:
+        grid = TriGrid(grid.shape + (3,), side=grid.side, height=12.0)
+        fields = [np.repeat(np.asarray(f)[..., None], 3, -1) for f in fields]
+        extra["axial_corners"] = corners
+    cells, active, mix, weight = fields
+    k = [TriSNTransportSolver(grid, _with_moments(reactor), cells, active=active,
+                              mix_material=mix, mix_weight=weight, engine=engine, adjoint=adjoint,
+                              **extra).solve(tol_k=1e-9, tol_source=1e-8)
+         for engine, adjoint in (("lu", False), ("levels", False), ("levels", True), ("lu", True))]
+    assert all(r.converged for r in k)
+    for r in k[1:]:
+        assert r.k_eff == pytest.approx(k[0].k_eff, rel=3e-8)
+
+
+def test_an_adjoint_without_the_reversed_block_misses(core, monkeypatch):
+    """The mean is not symmetric: the forward block gives another k."""
+    reactor, _, b = core
+    mean = TriSNTransportSolver._mean_faces
+
+    def forward_block(self, *args):
+        self.adjoint = False
+        mean(self, *args)
+        self.adjoint = True
+    monkeypatch.setattr(TriSNTransportSolver, "_mean_faces", forward_block)
+    k = _solver(reactor, engine="levels", adjoint=True).solve(**TIGHT).k_eff
+    assert 1e-7 < abs(k / b.k_eff - 1) < 1e-2
+
+
+@pytest.mark.parametrize("corners", [1, 2])
+def test_a_uniform_prism_stack_is_the_plane(corners):
+    reactor = _lattice(2).build()
+    grid = TriGrid(reactor.grid.shape + (2,), side=reactor.grid.side, height=6.0)
+    ex = lambda f: np.repeat(np.asarray(f)[..., None], 2, -1)
+    flat = _solver(reactor, n_polar=2).solve(**TIGHT).k_eff
+    stack = TriSNTransportSolver(grid, reactor.materials, ex(reactor.material_map),
+                                 active=ex(reactor.active), mix_material=ex(reactor.mix_material),
+                                 mix_weight=ex(reactor.mix_weight), scheme="scb", engine="lu",
+                                 scb_form="corner", bc=("vacuum", "periodic"), n_polar=2,
+                                 axial_corners=corners, device="cpu").solve(**TIGHT)
+    assert stack.k_eff == pytest.approx(flat, rel=1e-8)
+
+
+def test_isotropic_moments_change_nothing_and_p2_does(core):
+    reactor, _, _ = core
+    mats = _with_moments(reactor)
+    zero = [m.replace(sigma_s_moments=m.sigma_s_moments * np.array([1, 0, 0])[:, None, None])
+            for m in mats]
+
+    def k(materials, order):
+        return TriSNTransportSolver(reactor.grid, materials, reactor.material_map,
+                                    active=reactor.active, mix_material=reactor.mix_material,
+                                    mix_weight=reactor.mix_weight, scheme="scb",
+                                    scb_form="corner", scattering_order=order,
+                                    device="cpu").solve(**TIGHT).k_eff
+    p0 = k(mats, 0)
+    assert k(zero, 2) == pytest.approx(p0, rel=1e-9)
+    assert abs(k(mats, 2) / p0 - 1) > 1e-3
+
+
+def test_refusals(core):
+    reactor, _, _ = core
+    with pytest.raises(ValueError, match="scb_form"):
+        _solver(reactor, scb_form="linear")
+    with pytest.raises(ValueError, match="scheme='scb'"):
+        _solver(reactor, scheme="step")
+    with pytest.raises(ValueError, match="fused"):
+        _solver(reactor, engine="levels", sweep="fused")
+    solver = _solver(reactor, engine="levels")
+    result = solver.solve()
+    for call in (solver._t_check, lambda: solver.steady_psi(0, result.flux[0]),
+                 lambda: solver.region_partial_currents(result, reactor.material_map)):
+        with pytest.raises(Unsupported, match="scb_form"):
+            call()
+    k = reactor.steady("sn", device="cpu", transport=SN(scheme="scb"),
+                       solver_kwargs={"scb_form": "corner"}).k_eff
+    assert k == pytest.approx(result.k_eff, rel=1e-6)
+
+
+@pytest.mark.parametrize("order", [0, 2])
+@pytest.mark.parametrize("graphs", [True, False])
+def test_gpu(core, order, graphs):
+    cp = pytest.importorskip("cupy")
+    if not cp.cuda.is_available():
+        pytest.skip("no GPU")
+    reactor, _, _ = core
+    k = [TriSNTransportSolver(reactor.grid, _with_moments(reactor), reactor.material_map,
+                              active=reactor.active, mix_material=reactor.mix_material,
+                              mix_weight=reactor.mix_weight, scheme="scb", scb_form="corner",
+                              scattering_order=order, graphs=graphs, engine="levels",
+                              device=device).solve(tol_k=1e-9, tol_source=1e-8).k_eff
+         for device in ("cpu", "gpu")]
+    assert k[1] == pytest.approx(k[0], rel=1e-8)

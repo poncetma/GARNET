@@ -350,6 +350,16 @@ class TriSNTransportSolver:
                     unlike the earlier edge-average scheme -- reaches second-order
                     convergence, resolving the HP-MR drum worth at far coarser mesh
                     than step. Costs ~3x the unknowns of step.
+    scb_form      : "cell" (default) or "corner", the form of SCB. "cell" takes
+                    the scattering and fission source flat over the cell and
+                    averages two corners on the faces between them, which
+                    leaves a first-order error on fine meshes. "corner" takes
+                    the source corner by corner and the mean of the triangle's
+                    three corners on those faces: second order, and an order
+                    of magnitude closer on coarse meshes. Steady solves, forward
+                    and adjoint, on triangles and prisms, both engines, P_L
+                    included; transients, the angular-flux tallies and
+                    sweep="fused" refuse it.
     scattering_order : 0 (default) for isotropic scattering, whose total
                     cross section must then be transport-corrected data
                     (:func:`garnet.materials.transport_corrected`) if the
@@ -408,7 +418,7 @@ class TriSNTransportSolver:
                  cmfd_eigen: str = "power", cmfd_shift: float = 0.03,
                  cmfd_precond: str = "auto", cmfd_options: dict | None = None,
                  cmfd_coarsening: int | str = "auto", cmfd_coarsening_z: int = 1,
-                 cmfd_coarse_backend: str = "auto"):
+                 cmfd_coarse_backend: str = "auto", scb_form: str = "cell"):
         if len(grid.shape) not in (3, 4) or grid.shape[2] != 2:
             raise ValueError("tri-S_N grid shape must be (nr, nc, 2) or "
                              "(nr, nc, 2, nz) for extruded prisms")
@@ -444,6 +454,14 @@ class TriSNTransportSolver:
         if engine == "lu" and self.xp is not np:
             raise ValueError("engine='lu' is CPU-only; use engine='levels'")
         self.engine = engine
+        if scb_form not in ("cell", "corner"):
+            raise ValueError("scb_form must be 'cell' or 'corner'")
+        if scb_form == "corner" and scheme != "scb":
+            raise ValueError("scb_form='corner' needs scheme='scb'")
+        if scb_form == "corner" and sweep == "fused":
+            raise ValueError("scb_form='corner' runs on sweep='levels', not 'fused'")
+        self.scb_form = scb_form
+        self._corner = scb_form == "corner"
         if sweep not in ("levels", "fused"):
             raise ValueError("sweep must be 'levels' or 'fused'")
         if sweep == "fused" and engine != "levels":
@@ -630,6 +648,8 @@ class TriSNTransportSolver:
             self._solvers = [[None] * self.M for _ in range(self.G)]
             self._lu_resident = None
             self._prefactor([])
+        if self._corner:
+            self._setup_corner_form()
 
     def _set_fields(self, mats, mmap, mix_material, mix_weight):
         """Per-cell cross-section fields (st with the transient shift, ss_self,
@@ -1587,6 +1607,8 @@ class TriSNTransportSolver:
                 for lc in range(3):
                     for f in range(2):
                         B[rK, lc, wloc[:, lc, f]] += oi[m, :, lc, f] * hi * 0.5
+                if self._corner:
+                    self._mean_faces(B, oi[m] * hi, wloc, np)
                 Binv[m] = np.linalg.inv(B)
             Binv = Binv.reshape(M * K, 3, 3)
             out = [xp.asarray(Binv[asnumpy(lev.angular_cell_indices)]) for lev in self._levels]
@@ -1712,12 +1734,20 @@ class TriSNTransportSolver:
             xp.multiply(work.gathered_inflow, level.inflow_weights,
                         out=work.gathered_inflow)
             xp.sum(work.gathered_inflow, axis=2, out=work.corner_rhs)
-            if self._aniso:
-                xp.take(bufs["rhs_ang"], level.angular_cell_indices,
-                        out=work.cell_source)
+            if self._corner:                 # a source per corner
+                if self._aniso:
+                    xp.take(bufs["rhs_ang"], level.angular_indices,
+                            out=work.interface_source.reshape(-1))
+                else:
+                    xp.take(base, level.cell_indices, axis=0, out=work.interface_source)
+                xp.add(work.corner_rhs, work.interface_source, out=work.corner_rhs)
             else:
-                xp.take(base, level.cell_indices, out=work.cell_source)
-            xp.add(work.corner_rhs, work.cell_source[:, None], out=work.corner_rhs)
+                if self._aniso:
+                    xp.take(bufs["rhs_ang"], level.angular_cell_indices,
+                            out=work.cell_source)
+                else:
+                    xp.take(base, level.cell_indices, out=work.cell_source)
+                xp.add(work.corner_rhs, work.cell_source[:, None], out=work.corner_rhs)
             if iface:
                 xp.take(IF, level.angular_cell_indices, axis=0,
                         out=work.interface_source)
@@ -1731,6 +1761,8 @@ class TriSNTransportSolver:
                             out=work.matrix_products)
                 xp.sum(work.matrix_products, axis=2, out=work.corner_flux)
             xp.put(psi, level.angular_indices, work.corner_flux)
+        if self._corner:                         # _corner_sweep reduces psi
+            return
         K = self._scb["K"]
         _corner_sum(xp, psi, self.M, K, self._scb.get("nc", 3), bufs["mk"])
         # phi_k = sum_m (w_m/3) mk[m, k].
@@ -2126,6 +2158,7 @@ class TriSNTransportSolver:
         height and unit source normalization of ``result.flux``. Levels engine
         only (the LU engine keeps no angular-flux buffer).
         """
+        self._cell_form_only("region_partial_currents")
         if self.adjoint:
             raise Unsupported("region_partial_currents is a forward tally; the "
                               "adjoint solve carries the reversed angular flux")
@@ -2353,6 +2386,7 @@ class TriSNTransportSolver:
             if self.scheme == "scb":
                 return self._sweep_scb_3d(g, src_flat)
             return self._sweep_3d(g, src_flat)
+        self._cell_form_only("a sweep with one source per cell")
         self._sweep_count += 1
         if self.engine == "levels":
             if iface_in is not None:
@@ -2409,6 +2443,7 @@ class TriSNTransportSolver:
         """Which transient path this engine takes: the host LU engine
         (isotropic, 2-D and prisms) or the level-scheduled sweep (2-D and
         prisms, step and SCB, isotropic or P_L, numpy or cupy)."""
+        self._cell_form_only("transients")
         if self.adjoint:
             raise Unsupported("adjoint transients are not implemented")
         if self.engine == "levels":
@@ -2531,6 +2566,7 @@ class TriSNTransportSolver:
         solve's moments. Every steady engine, forward or adjoint (then
         psi~(O) = psi+(-O)), in the engine's layout: (M, N) for step, (M,
         active cells, corners) for SCB."""
+        self._cell_form_only("steady_psi")
         S = None
         if self._aniso:
             if self._last_moments is None:
@@ -3022,6 +3058,7 @@ class TriSNTransportSolver:
         (refreshed IN PLACE so captured CUDA graphs stay valid) and the DSA
         factors (rebuilt on next use). The level-scheduled engine only: the LU
         engine would have to refactorize every (group, ordinate) operator."""
+        self._cell_form_only("t_update_materials")
         if self.engine != "levels":
             raise Unsupported("t_update_materials needs the levels engine")
         if self.adjoint:
@@ -3041,6 +3078,220 @@ class TriSNTransportSolver:
         self._refresh_lv_tables()
 
     # ---- simple corner balance (SCB), second-order ------------------------
+    # ---- the corner form of SCB (scb_form="corner") ---------------------------
+    # State: the scalar flux of every corner, _cphi[g] (K nc,), and the higher
+    # flux moments _cmom[g] (J, K nc), on the sweep's backend. The cell averages
+    # go to DSA, CMFD and the outer iteration, which stay on cells; whatever
+    # they do to a cell's flux, its corners are scaled with (_corner_follow).
+    def _cell_form_only(self, what):
+        if self._corner:
+            raise Unsupported(f"scb_form='corner' is a steady k solver: {what} needs "
+                              "scb_form='cell'")
+
+    def _mean_faces(self, B, flow, wloc, xp):
+        """Corner blocks B (..., K, nc, nc) from the average of two corners on
+        the lateral internal faces to the mean of the triangle's three
+        (within an axial half). The adjoint takes the transpose of the
+        reversed direction's block, so that its k is the forward one: unlike
+        the two-corner average the mean is not symmetric. ``flow`` (..., K, nc, 2) is Omega.n times the
+        face area, ``wloc`` the corner behind each face."""
+        rK = xp.arange(B.shape[-3])
+        for cc in range(B.shape[-1]):
+            low = 3 * (cc // 3)
+            net = flow[..., cc, :].sum(-1)
+            # adjoint: + net turns the outflow on the diagonal into the inflow
+            B[..., cc, cc] += (0.5 if self.adjoint else -0.5) * net
+            for f in range(2):
+                B[..., rK, cc, xp.asarray(wloc[:, cc, f])] -= 0.5 * flow[..., cc, f]
+            for other in range(low, low + 3):
+                if self.adjoint:
+                    B[..., cc, other] -= flow[..., other, :].sum(-1) / 3.0
+                else:
+                    B[..., cc, other] += net / 3.0
+
+    def _setup_corner_form(self):
+        xp = self.xp if self.engine == "levels" else np
+        d = self._scb
+        self._cxp, self._nco = xp, d.get("nc", 3)
+        self._cac = xp.asarray(d["ac"])
+        self._cw = xp.asarray(self.w)
+        self._cfield_cache = {}
+        size = d["K"] * self._nco
+        if self.engine == "levels":
+            if self._aniso:
+                self._bufs["rhs_ang"] = xp.zeros(self.M * size)
+            else:
+                self._bufs["rhs"] = xp.zeros((d["K"], self._nco))
+
+    def _cfield(self, values):
+        """A cell field (N,) on the corners (K nc,), kept on the backend."""
+        key = id(values)
+        if key not in self._cfield_cache:
+            self._cfield_cache[key] = (values, self._cxp.repeat(
+                self._cxp.asarray(np.asarray(values, float).reshape(-1))[self._cac], self._nco))
+        return self._cfield_cache[key][1]
+
+    def _corner_mean(self, x):
+        """Cell averages (N,) of a corner field."""
+        out = self._cxp.zeros(self.N)
+        out[self._cac] = x.reshape(-1, self._nco).mean(1)
+        return out
+
+    def _corner_spread(self, x):
+        """A backend cell field (N,) repeated over the corners."""
+        return self._cxp.repeat(x[self._cac], self._nco)
+
+    def _corner_sweep(self, g, q, S=None):
+        """One sweep with the isotropic source ``q`` (K nc,) and the moment
+        source ``S`` (J, K nc), per volume: corner flux, corner moments (None
+        without P_L) and the angular flux (levels: a reused buffer)."""
+        self._sweep_count += 1
+        xp, M, volume = self._cxp, self.M, self._measure / self._nco
+        ang = None if S is None else self._expand(S)
+        if self.engine == "levels":
+            if self._aniso:
+                R = self._bufs["rhs_ang"].reshape(M, -1)
+                R[...] = q[None, :]
+                if ang is not None:
+                    R += ang
+                R *= volume
+            else:
+                xp.multiply(q.reshape(-1, self._nco), volume, out=self._bufs["rhs"])
+            self._levels_exec(g, False)
+            psi = self._bufs["psi"].reshape(M, -1)
+        else:
+            psi = np.stack([self._lu(g, m)((q if ang is None else q + ang[m]) * volume)
+                            for m in range(M)])
+        mom = None
+        if self._aniso:
+            mom = (self._Rw if xp is np else self._Rw_dev) @ psi
+        return self._cw @ psi, mom, psi
+
+    def _corner_moment_source(self, g, exclude_self):
+        """P_L in-scattering into group g (J, K nc) from the current moments."""
+        S = self._cxp.zeros((len(self._mom_l), self._scb["K"] * self._nco))
+        for gf in range(self.G):
+            if exclude_self and gf == g:
+                continue
+            for j, l in enumerate(self._mom_l):
+                c = self._scat_l[l - 1][gf][g]
+                if c is not None:
+                    S[j] += self._cfield(c) * self._cmom[gf][j]
+        return S
+
+    def _corner_start(self, phi):
+        """Corner state of a cell-flux guess."""
+        xp = self._cxp
+        self._cphi = [self._corner_spread(xp.asarray(p, dtype=float)) for p in phi]
+        self._cmom = ([xp.zeros((len(self._mom_l), p.size)) for p in self._cphi]
+                      if self._aniso else None)
+
+    def _corner_fission(self, fs, nsf):
+        """The cell fission source ``fs`` spread over the corners with the
+        shape of the current corner flux's production."""
+        xp = self._cxp
+        shape = sum(self._cfield(nsf[g]) * self._cphi[g] for g in range(self.G))
+        mean = self._corner_spread(self._corner_mean(shape))
+        ok = xp.abs(mean) > 1e-300
+        shape = xp.where(ok, shape / xp.where(ok, mean, 1.0), 1.0)
+        return self._corner_spread(xp.asarray(asnumpy(fs), dtype=float)) * shape
+
+    def _corner_external(self, g, fission, chi, scat):
+        q = self._cfield(chi[g]) * fission
+        for gf in range(self.G):
+            if gf != g and scat[gf][g] is not None:
+                q = q + self._cfield(scat[gf][g]) * self._cphi[gf]
+        return q
+
+    def _solve_group_corner(self, g, fission, chi, scat, tol):
+        """Within-group solve on the corners: source iteration with DSA on the
+        cell averages, or GMRES. Updates the corner state; returns the cell
+        flux (N,), host."""
+        xp, aniso = self._cxp, self._aniso
+        q = self._corner_external(g, fission, chi, scat)
+        ss = self._cfield(self.ss_self[g])
+        tol = min(tol, 1e-4)
+        dsa = self.acceleration in ("dsa", "dsa-gmres")
+        fac = self._dsa_factor(g) if dsa else None
+
+        def correct(r):
+            """DSA flux of the scattering source left by a corner residual."""
+            return self._corner_spread(xp.asarray(fac(self._corner_mean(ss * r))))
+        if self.acceleration in ("gmres", "dsa-gmres"):
+            n = q.size
+            b = asnumpy(self._corner_sweep(g, q)[0])
+
+            def op(x):
+                return x - asnumpy(self._corner_sweep(g, ss * xp.asarray(x))[0])
+            P = None if fac is None else LinearOperator(
+                (n, n), matvec=lambda x: x + asnumpy(correct(xp.asarray(x))), dtype=float)
+            x, _ = gmres(LinearOperator((n, n), matvec=op, dtype=float), b,
+                         x0=asnumpy(self._cphi[g]), M=P, rtol=tol, atol=0.0, maxiter=400)
+            self._cphi[g] = xp.asarray(x)
+            return asnumpy(self._corner_mean(self._cphi[g]))
+        S_ext, selfl, S = None, [], None
+        if aniso:
+            S_ext = self._corner_moment_source(g, exclude_self=True)
+            selfl = [(j, self._cfield(self._scat_l[l - 1][g][g]))
+                     for j, l in enumerate(self._mom_l) if self._scat_l[l - 1][g][g] is not None]
+        phi, mom = self._cphi[g], self._cmom[g] if aniso else None
+        prev, bad = None, 0
+        for _ in range(self.max_inner):
+            if aniso:
+                S = S_ext.copy()
+                for j, c in selfl:
+                    S[j] += c * mom[j]
+            half, mom_new, _ = self._corner_sweep(g, q + ss * phi, S)
+            new = half + correct(half - phi) if fac is not None else half
+            d = float(xp.max(xp.abs(new - phi)))
+            if aniso:
+                d = max(d, float(xp.max(xp.abs(mom_new - mom))))
+            scale = max(float(xp.max(xp.abs(new))), 1e-300)
+            phi, mom = new, mom_new
+            if d <= tol * scale:
+                break
+            if fac is not None:                  # the same watchdog as the cell form
+                bad = bad + 1 if prev is not None and d > prev else 0
+                if bad >= 3:
+                    fac = None
+                prev = d
+        self._cphi[g] = phi
+        if aniso:
+            self._cmom[g] = mom
+        return asnumpy(self._corner_mean(phi))
+
+    def _corner_currents(self, fission, chi, scat):
+        """One sweep per group at the converged sources, for CMFD: the cell
+        fluxes and the face currents of every group. The corner state becomes
+        that of the sweeps."""
+        cells, currents, cphi, cmom = [], [], [], []
+        for g in range(self.G):
+            q = (self._corner_external(g, fission, chi, scat)
+                 + self._cfield(self.ss_self[g]) * self._cphi[g])
+            S = self._corner_moment_source(g, exclude_self=False) if self._aniso else None
+            phi, mom, psi = self._corner_sweep(g, q, S)
+            currents.append(self._fold_currents_scb_3d(psi, self._cxp) if self.is3d
+                            else self._currents_from_psi(g, psi.reshape(-1)))
+            cells.append(asnumpy(self._corner_mean(phi)))
+            cphi.append(phi)
+            cmom.append(mom)
+        self._cphi = cphi
+        if self._aniso:
+            self._cmom = cmom
+        return cells, currents
+
+    def _corner_follow(self, phi):
+        """Scale every cell's corners (and moments) to the cell fluxes ``phi``."""
+        xp = self._cxp
+        for g in range(self.G):
+            old = self._corner_mean(self._cphi[g])
+            ok = xp.abs(old) > 1e-300
+            ratio = self._corner_spread(xp.where(
+                ok, xp.asarray(phi[g], dtype=float) / xp.where(ok, old, 1.0), 1.0))
+            self._cphi[g] = self._cphi[g] * ratio
+            if self._aniso:
+                self._cmom[g] = self._cmom[g] * ratio[None, :]
+
     def _build_corners(self):
         """Corner connectivity for SCB (direction-independent). Each active cell
         is split into three corner sub-volumes (one per vertex); each corner has
@@ -3134,6 +3385,9 @@ class TriSNTransportSolver:
                 diag = st_c[:, None] * A3                    # (K, 3)
                 diag = diag + (np.where(oe > 0, oe, 0.0) * h2).sum(2)
                 diag = diag + (oi * hi * 0.5).sum(2)
+                if self._corner:                 # the cell mean on internal faces
+                    net = (oi * hi).sum(2)
+                    diag = diag + (0.5 if self.adjoint else -0.5) * net
                 rid = (np.arange(K)[:, None] * 3 + np.arange(3)[None, :]).ravel()
                 rows = [rid]
                 cols = [rid]
@@ -3144,9 +3398,17 @@ class TriSNTransportSolver:
                 cols.append(d["ext_nbr"][inflow])
                 vals.append((oe * h2)[inflow])
                 # internal faces -> other-corner share
-                rows.append(row.ravel())
-                cols.append(d["int_w"].ravel())
-                vals.append((oi * hi * 0.5).ravel())
+                if self._corner:
+                    rows.append(np.repeat(rid, 3))
+                    cols.append((np.arange(K)[:, None, None] * 3
+                                 + np.broadcast_to(np.arange(3), (3, 3))[None]).ravel())
+                    # the adjoint: the reversed direction's block, transposed
+                    vals.append(np.repeat(-net / 3.0, 3, axis=0).ravel() if self.adjoint
+                                else np.repeat(net.ravel() / 3.0, 3))
+                else:
+                    rows.append(row.ravel())
+                    cols.append(d["int_w"].ravel())
+                    vals.append((oi * hi * 0.5).ravel())
                 Amat = sp.csr_matrix((np.concatenate(vals),
                                       (np.concatenate(rows), np.concatenate(cols))),
                                      shape=(3 * K, 3 * K))
@@ -3313,6 +3575,8 @@ class TriSNTransportSolver:
             B[:, cc, cc] = diag[:, cc]
             for f in range(2):
                 B[rK, cc, wloc[:, cc, f]] += oi[:, cc, f] * hi * 0.5
+        if self._corner:
+            self._mean_faces(B, oi * hi, wloc, np)
         if d["ncz"] == 2:
             c_ax = d["axi_sign"] * self.xi[m] * Acap * 0.5      # (6,)
             for cc in range(nco):
@@ -3355,6 +3619,8 @@ class TriSNTransportSolver:
                     B[:, :, cc, int(col[0])] += oi[:, :, cc, f] * hi * 0.5
                 else:
                     B[:, rK, cc, xp.asarray(col)] += oi[:, :, cc, f] * hi * 0.5
+        if self._corner:
+            self._mean_faces(B, oi * hi, dv["wloc"], xp)
         if d["ncz"] == 2:
             c_ax = xp.asarray(d["axi_sign"])[None, :] * xi[:, None] * (Acap * 0.5)
             for cc in range(nco):
@@ -4208,7 +4474,12 @@ class TriSNTransportSolver:
                  else self.scatter[gf][g].reshape(-1) for g in range(G)]
                 for gf in range(G)]
         fiss = sum(nsf[g] * phi[g] for g in range(G))
-        aniso = self._aniso
+        corner = self._corner
+        aniso = self._aniso and not corner      # the corner form holds its moments
+        if corner:
+            if drift is not None:
+                self._cell_form_only("precursor drift")
+            self._corner_start(phi)
         # Gauss-Seidel over groups in the direction the transfers run: fast to
         # thermal, and thermal to fast for the adjoint (transposed transfers).
         order = list(range(G))[::-1] if self.adjoint else list(range(G))
@@ -4236,7 +4507,13 @@ class TriSNTransportSolver:
             mom_new = [None] * G
             tg = time.perf_counter()
             extra = None if drift is None else drift(fs)
+            if corner:
+                corner_in = list(self._cphi)
+                corner_fs = self._corner_fission(fs, nsf)
             for g in order:
+                if corner:
+                    phi_new[g] = self._solve_group_corner(g, corner_fs, chi, scat, tol)
+                    continue
                 q = chi[g] * fs
                 if extra is not None and np.ndim(extra[g]):
                     q = q + np.asarray(asnumpy(extra[g]), dtype=float).reshape(-1)
@@ -4261,7 +4538,13 @@ class TriSNTransportSolver:
                 # drift-corrected diffusion eigensolve replaces the iterate.
                 tc = time.perf_counter()
                 phi_h, facs = [None] * G, [None] * G
-                for g in range(G):
+                if corner:
+                    phi_h, facs = self._corner_currents(corner_fs, chi, scat)
+                    if not coarse:
+                        factor = (self._wielandt_cmfd().matrix if self.cmfd_eigen == "wielandt"
+                                  else self._cmfd_factor_3d if self.is3d else self._cmfd_factor)
+                        facs = [factor(g, phi_h[g], facs[g]) for g in range(G)]
+                for g in range(G) if not corner else ():
                     q = chi[g] * fs
                     for gf in range(G):
                         if gf != g and scat[gf][g] is not None:
@@ -4341,6 +4624,12 @@ class TriSNTransportSolver:
             dk = abs(k_new - k)
             rel = max(np.max(np.abs(phi_new[g] - phi[g])) /
                       max(np.max(np.abs(phi_new[g])), 1e-30) for g in range(G))
+            if corner:
+                self._corner_follow([asnumpy(p) for p in phi_new])
+                rel = max(rel, max(
+                    float(self._cxp.max(self._cxp.abs(a - b)))
+                    / max(float(self._cxp.max(self._cxp.abs(a))), 1e-30)
+                    for a, b in zip(self._cphi, corner_in)))
             phi_in, phi, k = phi, phi_new, k_new
             if aniso:
                 mom = mom_new
@@ -4362,6 +4651,8 @@ class TriSNTransportSolver:
                     raw = phi
                     phi, fiss = mixer(phi_in, [asnumpy(p) for p in phi], rel)
                     total = fiss.sum()
+                    if corner:
+                        self._corner_follow(phi)
                     if aniso:                 # the higher moments follow cell by cell
                         for g in range(G):
                             r0 = asnumpy(raw[g])
@@ -4385,6 +4676,8 @@ class TriSNTransportSolver:
             prev_rel = max(rel, dk)
             prev_err = rel
         flux = np.stack([phi[g].reshape(self.grid.shape) for g in range(G)])
+        if corner:
+            self._cfield_cache.clear()
         return SNResult(k_eff=k, flux=flux, converged=converged,
                         outer_iterations=outer,
                         solve_seconds=time.perf_counter() - t0,

@@ -311,6 +311,7 @@ data. No external data is needed except where marked `ext`.
 | `test_model_refine.py` | `Model.refine`: structured solves under no and uniform splitting, order and balance across hanging nodes, what carries over | |
 | `test_lattice_refine_mesh.py` | `TriReactor.refine`, `HexLattice.refine_mesh`: the finer lattice under uniform splitting, convergence of a refined drum band | |
 | `test_mesh_moment_correction.py` | SP_N/SDP_N with the non-orthogonal correction and the coupled Marshak vacuum: linear exactness, exact transpose, order on triangles and hanging nodes, `MeshModel` steady and transient against the structured solvers | |
+| `test_tri_sn_corner_form.py` | `scb_form="corner"` of the triangular S_N engine: the mesh solver cell for cell, engines, prisms, P2, adjoint, refusals | device |
 | `test_mesh_sn.py` | S_N on 2-D unstructured meshes, step and SCB: the triangular engine cell for cell, k-infinity, balance, order and corner volumes at hanging nodes, reflective faces, distorted triangles | |
 | `test_model_mesh_kinetics.py` | `MeshModel` adjoint and transient through the model | |
 | `test_model_analysis_api.py` | analysis wrappers (worth, effective kinetics, homogenization, SPH) equal the low-level calls | device |

@@ -178,7 +178,9 @@ the faces between corners carry the mean of the three corners, not the average
 of two, with which the scheme falls to first order on fine triangular meshes
 (measured against the exact flux in an absorber).
 `solver_kwargs={"tri_engine_scb": True}` restores the engine's form, and
-then, as with step, k agrees with it to 1e-6 pcm. Error in k on a seven-hexagon
+then, as with step, k agrees with it to 1e-6 pcm. The engine has the new form as
+`TriSNTransportSolver(scb_form="corner")` (steady, triangles and prisms, CPU and
+GPU), which agrees with the mesh solver as closely. Error in k on a seven-hexagon
 core with one drum, against the Richardson limit of the new form:
 
 | lattice `refine` | engine's SCB | mesh SCB |
