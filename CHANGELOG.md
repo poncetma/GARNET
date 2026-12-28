@@ -30,6 +30,16 @@ The work plan and its rationale are in
   ([docs](docs/mesh_solvers.md#mesh-spn-and-sdpn),
   tests/verification/test_mesh_moment_correction.py).
 
+- **S_N on 2-D unstructured meshes:** `MeshModel.steady(method="sn",
+  transport=SN(scheme="step" | "scb"))`, forward and adjoint, on the CPU
+  (`MeshSNTransportSolver`), so refined and skewed meshes solve S_N too;
+  vacuum and reflective faces, isotropic scattering, no transient yet. Its SCB
+  takes the source by corner and is second order on triangles, unlike the
+  triangular engine's (`tri_engine_scb=True` reproduces that one)
+  ([docs](docs/mesh_solvers.md#mesh-s_n), tests/verification/test_mesh_sn.py).
+  `TriMeshProblem.to_model()` now sets `"vacuum"` instead of the coefficient
+  0.5: the same k for diffusion and SP_N/SDP_N, and S_N accepts it.
+
 - **2D/1D step CMFD:** `TransientSN2D1DSolver(step_acceleration=)`, "auto"
   (default: on, except on steps with moving fuel), "cmfd" or "none", on
   triangles (`lu` and `levels`, step and SCB) and Cartesian planes, with every

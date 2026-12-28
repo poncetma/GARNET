@@ -312,18 +312,19 @@ def _diffusion_only(model, method, feature, what):
 
 
 def _mesh_method(model, method, feature):
-    """MeshModel's method check: the name in lower case for diffusion and
-    SP_N/SDP_N; another registry method refuses through the registry, an
+    """MeshModel's method check: the name in lower case for diffusion,
+    SP_N/SDP_N and, steady, S_N; another registry method refuses through the registry, an
     unknown name is a ValueError."""
     if not isinstance(method, str):
         raise TypeError(f"method must be a string, got {type(method).__name__}")
     name = method.lower()
-    if name == "diffusion" or name in _transport.SPN_TRANSIENTS:
+    if (name == "diffusion" or name in _transport.SPN_TRANSIENTS
+            or (name == "sn" and feature == "steady")):
         return name
     if name in _REGISTRY_METHODS:
         refuse(model, name, feature)
     raise ValueError(f"MeshModel method must be one of "
-                     f"{['diffusion', *_transport.SPN_TRANSIENTS]}, got {method!r}")
+                     f"{['diffusion', *_transport.SPN_TRANSIENTS, 'sn']}, got {method!r}")
 
 
 def _hybrid_mask_options(model, transport_region, solver_kwargs, materials, material_map):
@@ -2392,9 +2393,11 @@ class MeshModel:
 
         Same signature as the other model classes. ``method``: ``"diffusion"``
         or an SP_N/SDP_N name (``"sp1"``..``"sp7"``, ``"sdp1"``..``"sdp3"``;
-        coupled Marshak vacuum by default, as on the other models); S_N, or
-        ``transport`` settings, raise :class:`~garnet.capabilities.Unsupported`.
-        Every method carries the non-orthogonal correction, off with
+        coupled Marshak vacuum by default, as on the other models), or, on a
+        2-D mesh and the CPU, ``"sn"`` with the settings ``transport=SN(...)``
+        (:class:`~garnet.mesh_sn.MeshSNTransportSolver`: step or SCB, vacuum
+        and reflective faces, isotropic scattering).
+        Diffusion and SP_N/SDP_N carry the non-orthogonal correction, off with
         ``solver_kwargs=dict(nonorthogonal_correction=False)``.
         For diffusion, ``adjoint=True`` solves the exact transpose (non-orthogonal correction
         included) with the mesh transient framework's solver, with the same
@@ -2411,6 +2414,16 @@ class MeshModel:
             raise TypeError("MeshModel.steady takes the method first: "
                             "steady(method, device=...)")
         method = _mesh_method(self, method, "steady")
+        if method == "sn":
+            if not self._materials:
+                raise ValueError("empty model: call fill() first")
+            from .mesh_sn import MeshSNTransportSolver
+            _check_keywords(solve_kw, MeshSNTransportSolver.solve, "steady()")
+            solver = _transport.mesh_solver(self, device, adjoint, transport, solver_kwargs)
+            raw = solver.solve(tol_k=tol_k, tol_source=tol_source, **solve_kw)
+            res = _transport.sn_result(raw, (self.mesh.n_cells,), "cpu", "sn")
+            return _keep(self._wrap_result(res, "sn", adjoint=adjoint), solver, keep_solver,
+                         solver_kwargs)
         if transport is not None:
             refuse(self, method, "anisotropic_scattering")
         if not self._materials:

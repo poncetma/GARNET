@@ -252,6 +252,38 @@ def tri_solver(reactor, method, device, adjoint, transport, region, solver_kwarg
                                       **options)
 
 
+def mesh_solver(model, device, adjoint, transport, solver_kwargs):
+    """MeshSNTransportSolver for a 2-D MeshModel (steady, CPU)."""
+    from .mesh_sn import MeshSNTransportSolver
+    from ._model_support import solver_options
+
+    sn = checked_sn(transport)
+    if model._dim != 2:
+        raise Unsupported("S_N on unstructured meshes is 2-D; this mesh is 3-D")
+    if sn.scattering_order:
+        refuse(model, "sn", "anisotropic_scattering")
+    if sn.scheme == "diamond":
+        raise ValueError("mesh S_N schemes are 'step' and 'scb', not 'diamond'")
+    if sn.engine is not None:
+        raise ValueError("SN.engine applies to triangular S_N only")
+    law = model._bc if model._face_bc is None else model._face_bc
+    unknown = sorted({str(f) for f in ([law] if np.ndim(law) == 0 else law)}
+                     - {"vacuum", "reflective"})
+    if unknown:
+        raise Unsupported("S_N faces on a mesh must be 'vacuum' or 'reflective', not "
+                          f"{', '.join(unknown)} (no zero-flux or albedo law in S_N)")
+    kw = dict(n_polar=_n_polar(sn, False), n_azi=sn.n_azi, device=device)
+    for field, key in (("scheme", "scheme"), ("acceleration", "acceleration"),
+                       ("outer", "outer_acceleration")):
+        if getattr(sn, field) is not None:
+            kw[key] = getattr(sn, field)
+    _no_overlap(kw, solver_kwargs)
+    options = solver_options(dict(kw, boundary_conditions=law, adjoint=bool(adjoint),
+                                  mix_material=model._mix_material,
+                                  mix_weight=model._mix_weight), solver_kwargs)
+    return MeshSNTransportSolver(model.mesh, model._materials, model._cellmat, **options)
+
+
 # ------------------------------------------------------------ 2D/1D (P5)
 def sn2d1d_solver(model, device, adjoint, transport, solver_kwargs):
     """TriSN2D1DSolver for an extruded TriReactor, CartSN2D1DSolver for a 3-D

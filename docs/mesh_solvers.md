@@ -160,6 +160,65 @@ core, two groups) is 448, 137 and 33 pcm from the Cartesian limit with 512,
 carries the boundary (leave `bc` unset); fixed and adaptive BDF, Crank-Nicolson
 and theta run as on the structured grids.
 
+## Mesh S_N
+
+`MeshSNTransportSolver` (`MeshModel.steady(method="sn", transport=SN(...))`)
+is a 2-D, steady, CPU discrete-ordinates solver on convex polygons, hanging
+nodes included. Scattering is isotropic; forward and adjoint.
+
+- **`scheme="step"`** (default): one unknown per cell, upwind, first order.
+- **`scheme="scb"`**: simple corner balance, one unknown per polygon corner,
+  second order. A hanging node is one more corner of the coarse cell, so the
+  corners on both sides of a face match one to one and nothing is
+  interpolated. A square with one hanging node has five corners.
+
+SCB here differs from `TriSNTransportSolver`'s in two ways. The scattering and
+fission source is taken corner by corner, not flat over the cell. In triangles
+the faces between corners carry the mean of the three corners, not the average
+of two, with which the scheme falls to first order on fine triangular meshes
+(measured against the exact flux in an absorber).
+`solver_kwargs={"tri_engine_scb": True}` restores the engine's form, and
+then, as with step, k agrees with it to 1e-6 pcm. Error in k on a seven-hexagon
+core with one drum, against the Richardson limit of the new form:
+
+| lattice `refine` | engine's SCB | mesh SCB |
+|---|---|---|
+| 3 | -7881 pcm | -709 pcm |
+| 6 | -2970 pcm | -102 pcm |
+| 12 | -1122 pcm | -54 pcm |
+| 24 | -412 pcm | -14 pcm |
+
+On Cartesian cells neither scheme is the diamond difference of `Model`, so
+`model.refine(levels=0)` does not give the structured S_N k; the difference
+vanishes with the mesh. A 24 cm quarter core (12 cm of fuel in water, n x n
+cells) with the outer quarter of the fuel split once, against diamond
+difference on 128 x 128 cells:
+
+| n | step, refined | SCB, refined | diamond difference, not refined |
+|---|---|---|---|
+| 8 | -11136 pcm | 236 pcm | -160 pcm |
+| 16 | -5765 pcm | 71 pcm | -39 pcm |
+| 32 | -2885 pcm | 15 pcm | -9 pcm |
+
+**On a plain Cartesian core the structured S_N of `Model` stays the better
+choice.** Mesh S_N is for geometry it cannot represent. Use SCB: step needs
+far finer meshes for the same answer. SCB has about four times the unknowns on
+squares: on 24,768 cells, 36 ordinates and two groups,
+52 s and 1.8 GB against 13 s and 1.0 GB for step (one thread).
+
+Boundary faces are `"vacuum"` or `"reflective"`. A reflective face must map the
+ordinates onto themselves: its normal lies at a multiple of 180/`n_azi`
+degrees, which x and y always do. Other faces raise `ValueError`.
+
+Convex cells in two dimensions have an upwind order for every direction, so
+each ordinate's matrix is factorized once in that order without fill. The
+within-group problem (scalar flux and the reflective faces' incoming flux) is
+solved by GMRES, preconditioned by two-point diffusion, which also estimates
+the error: with little leakage and absorption the residual alone is far below
+it. A CMFD eigenproblem on the mesh cells follows every outer.
+
+Tests: `tests/verification/test_mesh_sn.py`.
+
 ## Volume-weighted power iteration
 
 On a `MeshGrid`, power iteration integrates the fission source with the cell

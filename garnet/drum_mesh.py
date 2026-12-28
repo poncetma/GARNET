@@ -61,7 +61,8 @@ class TriMeshProblem:
 
     def to_model(self):
         """This mesh as a :class:`~garnet.MeshModel`: the base materials, the
-        drum volume mix and the outer Robin law ``alpha_boundary``."""
+        drum volume mix and the outer Robin law ``alpha_boundary`` (0.5, the
+        Marshak vacuum, becomes ``"vacuum"``, which every method takes)."""
         from ._model_support import checked_materials
         from .model import MeshModel, _checked_mix
         out = MeshModel(self.mesh)
@@ -71,7 +72,8 @@ class TriMeshProblem:
             None if self.mix_material is None else np.reshape(self.mix_material, -1),
             None if self.mix_weight is None else np.reshape(self.mix_weight, -1),
             (self.mesh.n_cells,), len(out._materials))
-        return out.set_boundary(float(self.alpha_boundary))
+        alpha = float(self.alpha_boundary)
+        return out.set_boundary("vacuum" if alpha == 0.5 else alpha)
 
     def solver_materials(self, materials=None, cell_material=None, mix_material=None):
         """(materials, cell_material) for UnstructuredDiffusionSolver; pass zone

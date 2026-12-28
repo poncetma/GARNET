@@ -1,0 +1,511 @@
+"""Discrete-ordinates (S_N) transport on 2-D unstructured meshes, CPU.
+
+The S_N counterpart of :class:`garnet.solver.MeshDiffusionEigenSolver`: convex
+polygons that may meet at hanging nodes (``Model.refine``, Gmsh meshes). Step
+and simple corner balance (SCB), the schemes of
+:class:`~garnet.tri_sn.TriSNTransportSolver`, whose results it reproduces on an
+equilateral-triangle mesh.
+
+Everything is assembled from *links*, directed exchanges between two unknowns
+through a line segment with an area vector: an upwind link lies on a cell face,
+a central one (SCB) between two corners of a cell. A hanging node is one more
+vertex of the coarse polygon, so its corners face the fine cells' one to one
+and no interpolation is needed.
+
+* step: one unknown per cell, one link per mesh face.
+* SCB: one unknown per polygon corner; its sub-volume is spanned by the vertex,
+  the midpoints of its two faces and the cell centroid. A face gives two links,
+  one per half, upwinded between the corners at the shared vertex. Two
+  things differ from the triangular engine (``tri_engine_scb=True`` restores
+  its scheme): the scattering and fission source is that of each corner, not
+  flat over the cell, and in triangles the faces between corners carry the mean
+  of the three corners, as linear finite elements do, not the average of two,
+  with which SCB falls to first order on fine triangular meshes.
+
+In two dimensions convex cells can always be ordered along a direction, so each
+ordinate's operator is block lower triangular; it is factorized once per group
+in that order, without fill, and a sweep is a triangular solve. Reflective
+faces, whose incoming flux another ordinate supplies, join the within-group
+GMRES as unknowns.
+"""
+
+from __future__ import annotations
+
+import time
+
+import numpy as np
+import scipy.sparse as sp
+from scipy.sparse.linalg import LinearOperator, gmres, splu
+
+from .backend import resolve_device
+from .capabilities import refuse
+from .materials import Material
+from .mesh import Mesh, MeshGrid
+from .sn import DEFAULT_N_POLAR, SNResult, _anderson, _cmfd_power, quadrature_2d
+from .tri_sn import TriSNTransportSolver, _topological_sweep_levels
+
+SCHEMES = ("step", "scb")
+
+
+def polygon_faces(mesh):
+    """The faces of every cell in counter-clockwise order.
+
+    Returns ``(cell, face, sign, start)``: entry e is the ``face[e]``-th face
+    (interior ones first, then ``mesh.bfaces``) seen from ``cell[e]``, ``sign``
+    +1 where the face normal points out of the cell; cell c's entries are
+    ``start[c]:start[c + 1]``.
+    """
+    ni, nb = len(mesh.faces), len(mesh.bfaces)
+    ends = np.array([f[:2] for f in mesh.faces], dtype=float).reshape(ni, 2).astype(np.int64)
+    owner = np.array([f[0] for f in mesh.bfaces], dtype=float).reshape(nb).astype(np.int64)
+    cell = np.concatenate([ends[:, 0], ends[:, 1], owner])
+    face = np.concatenate([np.arange(ni), np.arange(ni), ni + np.arange(nb)])
+    sign = np.concatenate([np.ones(ni), -np.ones(ni), np.ones(nb)])
+    center = np.concatenate([np.reshape(mesh.face_center, (ni, 2)),
+                             np.reshape(mesh.bface_center, (nb, 2))])
+    d = center[face] - mesh.centroid[cell]
+    order = np.lexsort([np.arctan2(d[:, 1], d[:, 0]), cell])
+    start = np.concatenate([[0], np.cumsum(np.bincount(cell, minlength=mesh.n_cells))])
+    return cell[order], face[order], sign[order], start
+
+
+class MeshSNTransportSolver:
+    """S_N k-eigenvalue solver on a 2-D :class:`~garnet.Mesh` or
+    :class:`~garnet.MeshGrid`.
+
+    boundary_conditions (or bc) : one class for every boundary face, or one per
+        face in ``mesh.bfaces`` order: ``"vacuum"`` or ``"reflective"``. A
+        reflective face must map the ordinates onto themselves: normals along
+        x or y, or at a multiple of 180/n_azi degrees.
+    n_polar, n_azi : product quadrature, as for the other 2-D S_N solvers.
+    scheme : ``"step"`` (first order, non-negative) or ``"scb"`` (second order,
+        one unknown per polygon corner).
+    tri_engine_scb : ``"scb"`` exactly as
+        :class:`~garnet.tri_sn.TriSNTransportSolver` has it, for comparisons:
+        a source flat over each cell and two-corner averages on the faces
+        between corners. Default False: the more accurate form.
+    acceleration : the within-group iteration, ``"dsa-gmres"`` (default: GMRES
+        on the scalar flux and the reflective faces' incoming flux,
+        preconditioned by the mesh's two-point diffusion)
+        or ``"gmres"``.
+    outer_acceleration : ``"cmfd"`` (default: a drift-corrected diffusion
+        eigenproblem on the mesh cells after every outer) or ``"power"``
+        (Anderson-accelerated power iteration).
+    adjoint : solve the adjoint problem (transposed transfers, fission spectrum
+        and production swapped); its flux is that of the reversed directions.
+    mix_material, mix_weight : per-cell volume mixing, as everywhere.
+
+    Isotropic scattering, CPU. ``flux`` has shape ``(G, n_cells)``, cell
+    averages; after ``solve()``, ``point_flux`` holds the flux of each source
+    point (corner or cell).
+    """
+
+    ACCELERATIONS = ("dsa-gmres", "gmres")
+    _set_fields = TriSNTransportSolver._set_fields      # cross sections of a cell field
+    _make_adjoint = TriSNTransportSolver._make_adjoint
+    _aniso = False
+    sigma_t_shift = None
+
+    def __init__(self, mesh, materials, material_map=None, *, boundary_conditions=None, bc=None,
+                 n_polar=None, n_azi: int = 12, scheme: str = "step",
+                 tri_engine_scb: bool = False,
+                 acceleration: str = "dsa-gmres", outer_acceleration: str = "cmfd",
+                 mix_material=None, mix_weight=None, adjoint: bool = False,
+                 device: str = "auto"):
+        if boundary_conditions is not None and bc is not None:
+            raise ValueError("pass boundary_conditions or bc, not both")
+        specs = boundary_conditions if boundary_conditions is not None else bc
+        if isinstance(mesh, MeshGrid):
+            grid = mesh if specs is None else MeshGrid(mesh.mesh, specs)
+        elif isinstance(mesh, Mesh):
+            grid = MeshGrid(mesh, "vacuum" if specs is None else specs)
+        else:
+            raise TypeError("mesh solver expects a Mesh or MeshGrid")
+        if scheme not in SCHEMES:
+            raise ValueError(f"scheme must be one of {SCHEMES}")
+        if acceleration not in self.ACCELERATIONS:
+            raise ValueError(f"acceleration must be one of {self.ACCELERATIONS}")
+        if outer_acceleration not in ("cmfd", "power"):
+            raise ValueError("outer_acceleration must be 'cmfd' or 'power'")
+        if grid.centroid.shape[1] != 2 or not grid.has_geometry:
+            raise ValueError("mesh S_N needs a 2-D mesh with face normals and centres")
+        unknown = sorted({str(s) for s in grid.boundary_conditions}
+                         - {"vacuum", "reflective"})
+        if unknown:
+            raise ValueError("mesh S_N boundary faces are 'vacuum' or 'reflective', not "
+                             + ", ".join(unknown))
+        if resolve_device(device, cpu_only=True) != "cpu":
+            refuse("MeshModel", "sn", "gpu")
+        self.grid, self.mesh, self.scheme = grid, grid.mesh, scheme
+        self.acceleration, self.outer_acceleration = acceleration, outer_acceleration
+        materials = [materials] if isinstance(materials, Material) else list(materials)
+        self.G, self.N = materials[0].n_groups, grid.n_cells
+        self.active = np.ones(grid.shape, dtype=bool)
+        cells = np.zeros(self.N, int) if material_map is None else np.asarray(material_map)
+        self._set_fields(materials, cells.reshape(grid.shape), mix_material, mix_weight)
+        if not np.any(self.nsf):
+            raise ValueError("no fissile material: k-eigenvalue is undefined")
+        self.adjoint = bool(adjoint)
+        if self.adjoint:
+            self._make_adjoint()
+        self.mu, self.eta, self.w = quadrature_2d(
+            DEFAULT_N_POLAR if n_polar is None else n_polar, n_azi)
+        self.M = self.mu.size
+        self._omega = np.stack([self.mu, self.eta], axis=1)
+        self._build_links()
+        # source points: where the scalar flux and the source live
+        self.tri_engine_scb = bool(tri_engine_scb)
+        corner = scheme == "scb" and not self.tri_engine_scb
+        self.point = np.arange(self.cell.size) if corner else self.cell
+        self.home = self.cell if corner else np.arange(self.N)       # their cells
+        self.point_volume = self.volume if corner else grid.cell_volume
+        self._build_reflection()
+        self._order = self._sweep_orders()
+        self._lu = [None] * self.G
+        self._dsa = [None] * self.G
+        self._incoming = [np.zeros(self._ref_link.size) for _ in range(self.G)]
+        self._sweep_count = 0
+
+    # ---- geometry ------------------------------------------------------------
+    def _build_links(self):
+        """Unknowns (their cell and volume) and links: ``up_*`` on interior
+        faces, ``in_*`` between a cell's corners, ``bd_*`` on boundary faces;
+        ``*_v`` the area vectors, out of the first unknown."""
+        mesh, grid, N = self.mesh, self.grid, self.N
+        ni, nb = len(mesh.faces), len(mesh.bfaces)
+        normal = np.concatenate([grid.face_normal, np.reshape(mesh.bface_normal, (nb, 2))])
+        length = np.concatenate([grid.face_measure, grid.boundary_measure])
+        vector = normal * length[:, None]
+        if self.scheme == "step":
+            self.cell = np.arange(N)
+            self.volume = grid.cell_volume.copy()
+            self.up_a, self.up_b = grid.face_owner, grid.face_neighbor
+            self.up_v, self.up_face = vector[:ni], np.arange(ni)
+            self.bd_a, self.bd_v, self.bd_face = grid.boundary_owner, vector[ni:], np.arange(nb)
+            self.in_a = self.in_b = np.zeros(0, np.int64)
+            self.in_v = np.zeros((0, 2))
+            return
+        cell, face, sign, start = polygon_faces(mesh)
+        E = cell.size
+        # corner e is the vertex where face entry e starts (counter-clockwise);
+        # it lies between entry before[e] and entry e
+        after = np.arange(E) + 1
+        after[start[1:] - 1] = start[:-1]
+        before = np.empty(E, np.int64)
+        before[after] = np.arange(E)
+        center = np.concatenate([grid.face_center, np.reshape(mesh.bface_center, (nb, 2))])
+        out = normal[face] * sign[:, None]
+        along = np.stack([-out[:, 1], out[:, 0]], axis=1)       # counter-clockwise
+        middle = center[face]
+        vertex = middle - 0.5 * length[face][:, None] * along
+        middle = middle - mesh.centroid[cell]
+        vertex = vertex - mesh.centroid[cell]
+
+        def cross(a, b):
+            return a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
+        self.cell = cell
+        volume = 0.5 * (cross(middle[before], vertex) + cross(vertex, middle))
+        total = np.bincount(cell, weights=volume, minlength=N)
+        if np.any(volume <= 0.0) or np.any(np.abs(total / grid.cell_volume - 1.0) > 1e-2):
+            raise ValueError("SCB needs convex cells whose faces close around them")
+        self.volume = volume * (grid.cell_volume / total)[cell]
+        # inside a cell: corners e and after[e] meet between the middle of face
+        # e and the centroid
+        self.in_a, self.in_b = np.arange(E), after
+        v = np.stack([middle[:, 1], -middle[:, 0]], axis=1)
+        self.in_v = v * np.where(np.einsum("ed,ed->e", v, along) < 0.0, -1.0, 1.0)[:, None]
+        # face f seen from its owner (entry p) and its neighbour (entry q): the
+        # owner's first half meets the neighbour's second one
+        entry = np.full((ni + nb, 2), -1)
+        entry[face, np.where(sign > 0, 0, 1)] = np.arange(E)
+        p, q = entry[:ni, 0], entry[:ni, 1]
+        self.up_a = np.concatenate([p, after[p]])
+        self.up_b = np.concatenate([after[q], q])
+        self.up_v = np.concatenate([0.5 * vector[:ni]] * 2)
+        self.up_face = np.concatenate([np.arange(ni)] * 2)
+        p = entry[ni:, 0]
+        self.bd_a = np.concatenate([p, after[p]])
+        self.bd_v = np.concatenate([0.5 * vector[ni:]] * 2)
+        self.bd_face = np.concatenate([np.arange(nb)] * 2)
+
+    def _build_reflection(self):
+        """The incoming (ordinate, boundary link) pairs of reflective faces and
+        the ordinate whose outgoing flux each one takes."""
+        reflective = np.array([s == "reflective" for s in self.grid.boundary_conditions],
+                              dtype=bool)
+        links = np.flatnonzero(reflective[self.bd_face]) if reflective.size else np.zeros(0, int)
+        v = self.bd_v[links]
+        n = v / np.linalg.norm(v, axis=1)[:, None]
+        flow = self._omega @ n.T                                # (M, links)
+        m, l = np.nonzero(flow < 0.0)
+        image = self._omega[m] - 2.0 * flow[m, l][:, None] * n[l]
+        source = np.empty(m.size, np.int64)
+        for s in range(0, m.size, 65536):
+            part = slice(s, s + 65536)
+            gap = np.abs(image[part, None, :] - self._omega[None]).max(axis=2)
+            source[part] = gap.argmin(axis=1)
+            if gap.min(axis=1).max() > 1e-6:
+                raise ValueError("a reflective face does not map the ordinates onto "
+                                 "themselves; choose n_azi so that its normal lies at a "
+                                 "multiple of 180/n_azi degrees")
+        self._ref_m, self._ref_link, self._ref_source = m, links[l], source
+        self._ref_gain = -self.w[m] * flow[m, l] * np.linalg.norm(v, axis=1)[l]
+        self._ref_by_m = [np.flatnonzero(m == k) for k in range(self.M)]
+        self._ref_from = [np.flatnonzero(source == k) for k in range(self.M)]
+
+    def _sweep_orders(self):
+        """Per ordinate, the unknowns in an upwind-to-downwind cell order."""
+        a, b, v = self.grid.face_owner, self.grid.face_neighbor, self.grid.face_normal
+        flow = self._omega @ v.T
+        ahead = flow > 0.0
+        level = _topological_sweep_levels(
+            [[np.where(s, a, b)] for s in ahead], [[np.where(s, b, a)] for s in ahead],
+            self.active.reshape(-1), keys=[s.tobytes() for s in ahead])
+        return [np.lexsort([self.cell, lv[self.cell]]) for lv in level]
+
+    # ---- the sweep -----------------------------------------------------------
+    def _streaming(self, m):
+        """Omega . grad of ordinate m (CSR), without the incoming boundary flux."""
+        f = self.up_v @ self._omega[m]
+        out, inc = np.maximum(f, 0.0), np.minimum(f, 0.0)
+        c = self.in_v @ self._omega[m]
+        a, b, i, j, n = self.up_a, self.up_b, self.in_a, self.in_b, self.cell.size
+        rows = [a, b, b, a, self.bd_a]
+        cols = [a, a, b, b, self.bd_a]
+        vals = [out, -out, -inc, inc, np.maximum(self.bd_v @ self._omega[m], 0.0)]
+        corners = np.bincount(self.cell)[self.cell]
+        mean = (corners[i] == 3) & (not self.tri_engine_scb)
+        half, i2, j2 = 0.5 * c[~mean], i[~mean], j[~mean]
+        rows += [i2, i2, j2, j2]
+        cols += [i2, j2, j2, i2]
+        vals += [half, half, -half, -half]
+        net = np.bincount(i[mean], weights=c[mean], minlength=n)
+        net = net - np.bincount(j[mean], weights=c[mean], minlength=n)
+        k = np.flatnonzero(corners == 3)               # the mean of a triangle's corners
+        if mean.any():
+            first = np.searchsorted(self.cell, self.cell[k])
+            for step in range(3):
+                rows.append(k)
+                cols.append(first + step)
+                vals.append(net[k] / 3.0)
+        return sp.csr_matrix((np.concatenate(vals),
+                              (np.concatenate(rows), np.concatenate(cols))), shape=(n, n))
+
+    def _factors(self, g):
+        if self._lu[g] is None:
+            collision = sp.diags(self.st[g].reshape(-1)[self.cell] * self.volume)
+            self._lu[g] = []
+            for m, order in enumerate(self._order):
+                A = (self._streaming(m) + collision).tocsc()[order][:, order]
+                self._lu[g].append(splu(A.tocsc(), permc_spec="NATURAL", diag_pivot_thresh=0.01))
+        return self._lu[g]
+
+    def _sweep(self, g, q, incoming, currents=False):
+        """One sweep of all ordinates with the source ``q`` per point (and volume) and
+        the reflective faces' ``incoming`` flux: (phi, new incoming), and with
+        ``currents`` the net currents of the interior (owner to neighbour) and
+        boundary (outward) faces."""
+        self._sweep_count += 1
+        lus = self._factors(g)
+        base = q[self.point] * self.volume
+        phi = np.zeros(self.home.size)
+        back = np.empty_like(incoming)
+        J, Jb = np.zeros(len(self.mesh.faces)), np.zeros(len(self.mesh.bfaces))
+        for m, order in enumerate(self._order):
+            rhs = base
+            own = self._ref_by_m[m]
+            if own.size:
+                link = self._ref_link[own]
+                gain = -(self.bd_v[link] @ self._omega[m]) * incoming[own]
+                rhs = base + np.bincount(self.bd_a[link], weights=gain, minlength=base.size)
+                if currents:
+                    Jb -= self.w[m] * np.bincount(self.bd_face[link], weights=gain,
+                                                  minlength=Jb.size)
+            psi = np.empty_like(base)
+            psi[order] = lus[m].solve(rhs[order])
+            phi += self.w[m] * np.bincount(self.point, weights=psi * self.volume,
+                                           minlength=phi.size)
+            to = self._ref_from[m]
+            back[to] = psi[self.bd_a[self._ref_link[to]]]
+            if currents:
+                f = self.up_v @ self._omega[m]
+                J += self.w[m] * np.bincount(
+                    self.up_face, weights=f * np.where(f > 0.0, psi[self.up_a], psi[self.up_b]),
+                    minlength=J.size)
+                f = np.maximum(self.bd_v @ self._omega[m], 0.0)
+                Jb += self.w[m] * np.bincount(self.bd_face, weights=f * psi[self.bd_a],
+                                              minlength=Jb.size)
+        phi /= self.point_volume
+        return (phi, back, J, Jb) if currents else (phi, back)
+
+    # ---- diffusion operators: DSA and CMFD ------------------------------------
+    def _diffusion_weight(self, g, thick=False):
+        """Two-point weight of every interior face; ``thick`` adds the CMFD's
+        damping of optically thick cells."""
+        grid, st = self.grid, np.maximum(self.st[g].reshape(-1), 1e-6)
+        a, b = grid.face_owner, grid.face_neighbor
+        weight = grid.face_measure / (3.0 * (grid.dist_owner * st[a] + grid.dist_neighbor * st[b]))
+        if thick:
+            tau = np.maximum(st[a], st[b]) * (grid.dist_owner + grid.dist_neighbor)
+            weight = weight + 0.25 * grid.face_measure * np.maximum(
+                0.0, 1.0 - 1.0 / np.maximum(tau, 1e-30))
+        return weight
+
+    def _cell_solver(self, g, weight, drift, boundary):
+        """S -> phi of removal phi + leakage = S (per cell, not per volume), the face current from owner to
+        neighbour being weight (phi_o - phi_n) + drift (phi_o + phi_n) and the
+        boundary leakage ``boundary`` phi."""
+        grid, N = self.grid, self.N
+        a, b, c = grid.face_owner, grid.face_neighbor, np.arange(N)
+        removal = (self.st[g] - self.ss_self[g]).reshape(-1) * grid.cell_volume
+        diagonal = removal + np.bincount(grid.boundary_owner, weights=boundary, minlength=N)
+        out, inc = weight + drift, -weight + drift
+        A = sp.csc_matrix((np.concatenate([diagonal, out, inc, -out, -inc]),
+                           (np.concatenate([c, a, a, b, b]), np.concatenate([c, a, b, a, b]))),
+                          shape=(N, N))
+        return splu(A).solve
+
+    def _dsa_solver(self, g):
+        if self._dsa[g] is None:
+            grid = self.grid
+            st = np.maximum(self.st[g].reshape(-1), 1e-6)[grid.boundary_owner]
+            vacuum = np.array([s == "vacuum" for s in grid.boundary_conditions], dtype=float)
+            # Marshak: J = phi_s / 2 behind the half cell's resistance
+            boundary = vacuum * grid.boundary_measure / (2.0 + 3.0 * st * grid.boundary_distance)
+            weight = self._diffusion_weight(g)
+            self._dsa[g] = self._cell_solver(g, weight, np.zeros_like(weight), boundary)
+        return self._dsa[g]
+
+    def _cmfd_solver(self, g, phi, J, Jb):
+        a, b = self.grid.face_owner, self.grid.face_neighbor
+        weight = self._diffusion_weight(g, thick=True)
+        drift = (J - weight * (phi[a] - phi[b])) / np.maximum(phi[a] + phi[b], 1e-30)
+        solve = self._cell_solver(g, weight, drift,
+                                  Jb / np.maximum(phi[self.grid.boundary_owner], 1e-30))
+        return lambda q: solve(np.asarray(q, float) * self.grid.cell_volume)
+
+    # ---- iterations ------------------------------------------------------------
+    def _error_estimate(self, g, r):
+        """The within-group error of an iterate whose residual is ``r`` (flux,
+        then the reflective faces' incoming flux): r itself plus the diffusion
+        flux of the scattering source and of the inflow it stands for."""
+        P, wall = self.home.size, self.cell[self.bd_a[self._ref_link]]
+        gain = self.ss_self[g].reshape(-1) * np.bincount(
+            self.home, weights=r[:P] * self.point_volume, minlength=self.N)
+        gain = gain + np.bincount(wall, weights=self._ref_gain * r[P:], minlength=self.N)
+        phi = self._dsa_solver(g)(gain)
+        out = np.array(r, float)
+        out[:P] += phi[self.home]
+        out[P:] += phi[wall]
+        return out
+
+    def _solve_group(self, g, q, phi0, tol):
+        """Scalar flux of group g for the external source ``q``: GMRES on
+        the flux and the reflective faces' incoming flux together."""
+        P, ss = self.home.size, self.ss_self[g].reshape(-1)[self.home]
+        size = P + self._ref_link.size
+
+        def response(x, source=0.0):
+            return np.concatenate(self._sweep(g, ss * x[:P] + source, x[P:]))
+        x0 = np.concatenate([phi0, self._incoming[g]])
+        residual = response(x0, q) - x0
+        # tol bounds the error, not the residual: with little absorption and
+        # leakage (small reflected cells) the error is far larger
+        norm = np.linalg.norm(residual)
+        error = np.linalg.norm(self._error_estimate(g, residual))
+        target = (min(tol, 1e-4) * np.linalg.norm(x0 + residual)
+                  / max(1.0, error / max(norm, 1e-300)))
+        if norm <= target:
+            x = x0 + residual
+        else:
+            M = None
+            if self.acceleration == "dsa-gmres":
+                M = LinearOperator((size, size), dtype=float,
+                                   matvec=lambda r: self._error_estimate(g, r))
+            A = LinearOperator((size, size), matvec=lambda x: x - response(x), dtype=float)
+            dx, info = gmres(A, residual, M=M, rtol=0.0, atol=target, restart=40, maxiter=20)
+            self._stalled = self._stalled or info != 0
+            x = x0 + dx
+        self._incoming[g] = x[P:]
+        return x[:P]
+
+    def _cell_average(self, phi):
+        return np.bincount(self.home, weights=phi * self.point_volume,
+                           minlength=self.N) / self.grid.cell_volume
+
+    def solve(self, tol_k: float = 1e-7, tol_source: float = 1e-6, max_outer: int = 500,
+              verbose: bool = False, phi0=None) -> SNResult:
+        """k-eigenvalue solve; ``phi0`` (G, n_cells) is a starting flux.
+        ``converged`` is False when a within-group solve of the last outer
+        missed its tolerance."""
+        t0 = time.perf_counter()
+        G, sweeps0 = self.G, self._sweep_count
+        home, volume = self.home, self.point_volume
+        phi = ([np.ones(home.size) for _ in range(G)] if phi0 is None
+               else [np.array(p, float).reshape(-1)[home] for p in phi0])
+        cell_nsf, cell_chi = (list(np.asarray(x).reshape(G, -1)) for x in (self.nsf, self.chi))
+        nsf, chi = [x[home] for x in cell_nsf], [x[home] for x in cell_chi]
+        ss = [x.reshape(-1)[home] for x in self.ss_self]
+        scat = [[None if s is None else s.reshape(-1)[home] for s in row]
+                for row in self.scatter]
+        order = list(range(G))[::-1] if self.adjoint else list(range(G))
+
+        def external(g, fission, fluxes):
+            q = chi[g] * fission
+            for gf in range(G):
+                if gf != g and scat[gf][g] is not None:
+                    q = q + scat[gf][g] * fluxes[gf]
+            return q
+        source = sum(nsf[g] * phi[g] for g in range(G))
+        source *= volume.sum() / (source @ volume)
+        k, history, mixed = 1.0, [], []
+        converged, outer, previous, last_change = False, 0, 1.0, np.inf
+        for outer in range(1, max_outer + 1):
+            tol = min(1e-3, max(0.05 * previous, 0.01 * tol_k, 1e-10))
+            self._stalled = False
+            new = list(phi)
+            for g in order:
+                new[g] = self._solve_group(g, external(g, source / k, new), phi[g], tol)
+            ok = False
+            if self.outer_acceleration == "cmfd":
+                # one more sweep per group gives a flux and currents in balance
+                swept, solvers = [], []
+                for g in range(G):
+                    q = external(g, source / k, new) + ss[g] * new[g]
+                    p, _, J, Jb = self._sweep(g, q, self._incoming[g], currents=True)
+                    swept.append(p)
+                    solvers.append(self._cmfd_solver(g, self._cell_average(p), J, Jb))
+                average = [self._cell_average(p) for p in swept]
+                coarse, k_new, ok = _cmfd_power(solvers, cell_nsf, cell_chi, self.scatter,
+                                                average, k, group_order=order)
+                ok = ok and min(p.min() for p in average) > 0.0
+                if ok:                     # corners keep their shape within a cell
+                    new = [p * (c / a)[home] for p, c, a in zip(swept, coarse, average)]
+            raw = sum(nsf[g] * new[g] for g in range(G))
+            if not ok:
+                k_new = k * (raw @ volume) / (source @ volume)
+            raw = raw * (volume.sum() / (raw @ volume))
+            dk = abs(k_new - k)
+            change = max(np.max(np.abs(new[g] - phi[g])) / max(np.max(np.abs(new[g])), 1e-30)
+                         for g in range(G))
+            phi, k = new, float(k_new)
+            history.append(k)
+            if verbose:
+                print(f"  outer {outer:3d}  k = {k:.7f}  dk = {dk:.2e}  rel = {change:.2e}")
+            if dk < tol_k and change < tol_source and tol < max(1e-8, tol_k):
+                converged = not self._stalled
+                break
+            if ok:
+                mixed, source = [], raw
+            else:
+                if change > 1.1 * last_change:
+                    mixed = []
+                mixed = (mixed + [(source, raw)])[-6:]
+                source = _anderson(mixed)
+                source *= volume.sum() / (source @ volume)
+            previous, last_change = max(change, dk), change
+        self.point_flux = np.stack(phi)
+        flux = np.stack([self._cell_average(p) for p in phi])
+        return SNResult(k_eff=k, flux=flux, converged=converged, outer_iterations=outer,
+                        solve_seconds=time.perf_counter() - t0, n_ordinates=self.M,
+                        k_history=history, n_sweeps=self._sweep_count - sweeps0)

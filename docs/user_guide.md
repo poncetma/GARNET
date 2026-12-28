@@ -25,7 +25,7 @@ marching for every method.
 | Hexagonal/prismatic full-core models | `HexLattice.build()` → `TriReactor` | 2-D triangular and extruded 3-D triangular-prism grids |
 | Cartesian models | `Model` | 1-D, 2-D, or 3-D structured grids |
 | Cylindrical r-z models | `CylindricalModel` | Full body of revolution with annular cell volumes |
-| General meshes | `MeshModel` | Gmsh or assembled 2-D/3-D finite-volume meshes; diffusion only |
+| General meshes | `MeshModel` | Gmsh or assembled 2-D/3-D finite-volume meshes; diffusion, SP_N/SDP_N; steady S_N in 2-D |
 | Criticality | `steady(method=...)` | Diffusion; SP1/3/5/7 and SDP1/2/3 on every structured model (Cartesian, r-z, tri-grid); S_N (`"sn"`) on a `TriReactor` or a 2-D `Model`; 2D/1D transport (`"sn-2d1d"`) on an extruded `TriReactor` or a 3-D `Model`; hybrid S_N/diffusion (`"hybrid-sn"`) in 2-D; diffusion on unstructured meshes |
 | Importance | `steady(adjoint=True)` | Diffusion, SP_N/SDP_N, triangular S_N |
 | Neutron kinetics | `transient(method=...)` | Diffusion, SP_N/SDP_N, S_N and 2D/1D with delayed-neutron families; every scheme, width lists, events and adaptive BDF; FTM schemes for diffusion |
@@ -62,7 +62,7 @@ intended for SPH-corrected coupled transients.
 | Hexagonal assembly lattice or microreactor | `HexLattice` | The design maps naturally to hex sites and triangular cells |
 | Rectangular benchmark or Cartesian core | `Model` | Regions can be painted as axis-aligned boxes |
 | Cylindrical reactor | `CylindricalModel` | Regions are specified by radius and axial height |
-| Existing CAD-derived/Gmsh mesh | `MeshModel` | An unstructured diffusion calculation (steady, adjoint or neutron transient) is required |
+| Existing CAD-derived/Gmsh mesh | `MeshModel` | An unstructured diffusion or SP_N/SDP_N calculation (steady, adjoint or neutron transient), or 2-D steady S_N, is required |
 | Custom discretization or research method | Solver classes | You need direct access to operators, arrays, or an experimental method |
 
 GARNET is mainly a homogenized diffusion-family solver, with S_N and 2D/1D
@@ -1029,7 +1029,7 @@ coordinate on reading. A non-orthogonal correction is applied on skewed or
 locally refined meshes. Both are described in the
 [model reference](model_api.md#meshmodel--unstructured).
 
-`MeshModel` runs diffusion only: `steady()` (forward and adjoint) and
+`MeshModel` runs diffusion and SP_N/SDP_N, and in 2-D steady S_N: `steady()` (forward and adjoint) and
 `transient()` with every time control of the structured models (schemes,
 width lists, graded start, `event_times`, adaptive BDF and FTM) through
 `materials_at(t)` or the raw `at(t)`. It takes one boundary law for every

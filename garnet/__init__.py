@@ -52,6 +52,7 @@ from .solver import (MeshDiffusionEigenSolver, MeshSPNEigenSolver,
 from .hybrid_sn import HybridSNDiffusionSolver, HybridSNResult
 from .hybrid_tri_sn import HybridTriSNDiffusionSolver
 from .ldfe import ldfe_quadrature_2d, ldfe_sphere, mirror_maps
+from .mesh_sn import MeshSNTransportSolver
 from .sn import SNResult, SNTransportSolver, quadrature_2d
 from .options import (FTM, SN, SN2D1D, AdaptiveBDF, AdaptiveFTM, Detector, QuasiStatic,
                       TimeControl)
@@ -265,6 +266,7 @@ __all__ = [
     "MeshSPNEigenSolver",
     "MeshSDPNEigenSolver",
     "MeshSP1EigenSolver",
+    "MeshSNTransportSolver",
     "MeshSP3EigenSolver",
     "MeshSDP1EigenSolver",
     "SphDfTable",
