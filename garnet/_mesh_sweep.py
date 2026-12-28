@@ -29,15 +29,33 @@ class LevelSweep:
         self.S = S = int(count.max())
         local = np.arange(cell.size) - (np.cumsum(count) - count)[cell]
         self.pad = cell * S + local                     # unknown -> padded place
-        blocks = np.zeros((M, N, S, S))
-        blocks[:] = np.eye(S) * (np.arange(S) >= count[:, None])[:, :, None]
-        links = []
+        volume = np.zeros(N * S)
+        volume[self.pad] = s.volume
+        volume = volume.reshape(N, S)
+        # Corner blocks by kind: cells of the same shape have the same one, so
+        # they (and the inverses of every group) are stored once per kind. The
+        # kinds are found by a hash of the entries rounded to 1e-11 of the largest.
+        links, kinds, kind, seen = [], [], np.empty((M, N), np.int64), {}
+        mix = np.random.default_rng(1).integers(1, 2**62, S * S + S) * 2 + 1
+        padding = np.eye(S) * (np.arange(S) >= count[:, None])[:, :, None]
         for m in range(M):
             A = s._streaming(m).tocsr()
             A.sum_duplicates()
             A = A.tocoo()
             own = cell[A.row] == cell[A.col]
-            blocks[m, cell[A.row[own]], local[A.row[own]], local[A.col[own]]] += A.data[own]
+            blocks = padding.copy()
+            blocks[cell[A.row[own]], local[A.row[own]], local[A.col[own]]] += A.data[own]
+            rows = np.concatenate([blocks.reshape(N, -1) / np.abs(blocks).max(),
+                                   volume / volume.max()], axis=1)
+            code = (np.rint(rows * 1e11).astype(np.int64) * mix).sum(axis=1)     # wraps
+            code, first, back = np.unique(code, return_index=True, return_inverse=True)
+            number = np.empty(code.size, np.int64)
+            for i, (c, f) in enumerate(zip(code.tolist(), first)):
+                if (m, c) not in seen:
+                    seen[m, c] = len(kinds)
+                    kinds.append((blocks[f], volume[f]))
+                number[i] = seen[m, c]
+            kind[m] = number[back]
             row, col, val = A.row[~own], A.col[~own], -A.data[~own]     # rows ascending
             keep = val != 0.0
             row, col, val = row[keep], col[keep], val[keep]
@@ -55,11 +73,10 @@ class LevelSweep:
         index = np.int32 if M * N * S < 2**31 else np.int64
         upwind = upwind.reshape(M * N, S, width)[order]
         weight = weight.reshape(M * N, S, width)[order]
-        self.blocks = xp.asarray(blocks.reshape(M * N, S, S)[order])
-        self.cells = xp.asarray(order % N)
-        volume = np.zeros(N * S)
-        volume[self.pad] = s.volume
-        self.volume = xp.asarray(volume.reshape(N, S))
+        self.kind = kind.reshape(-1)[order]
+        self.cells = order % N
+        self.kinds = [np.stack(x) for x in zip(*kinds)]         # blocks, corner volumes
+        self.volume = xp.asarray(volume)
         self.w = xp.asarray(s.w)
         self.omega = xp.asarray(s._omega)
         place = order[:, None] * S + np.arange(S)
@@ -70,7 +87,8 @@ class LevelSweep:
                                 xp.asarray(order[a:b].astype(index)),
                                 xp.asarray(place[a:b].ravel().astype(index))))
             self.work.append((xp.zeros((b - a, S, width)), xp.zeros((b - a, S)),
-                              xp.zeros((b - a, S)), xp.zeros((b - a, S))))
+                              xp.zeros((b - a, S)), xp.zeros((b - a, S)),
+                              xp.zeros((b - a, S, S))))
         self.psi, self.source = xp.zeros(M * N * S), xp.zeros((N, S))
         # reflective faces: their inflow enters (ordinate, unknown) sources;
         # a corner between two of them takes both
@@ -99,25 +117,34 @@ class LevelSweep:
         return out
 
     def _table(self, g):
-        """The inverse corner blocks of group g, in level order."""
+        """The inverse corner blocks of group g, one per (kind, Sigma_t), and
+        each level's indices into them."""
         if self.tables[g] is None:
             xp, S = self.xp, self.S
-            sigma = xp.asarray(self.s.st[g].reshape(-1))[:, None] * self.volume
-            table, eye = xp.empty_like(self.blocks), xp.arange(S)
+            values, which = np.unique(self.s.st[g].reshape(-1), return_inverse=True)
+            pairs, index = np.unique(self.kind * values.size + which[self.cells],
+                                     return_inverse=True)
+            kind, sigma = pairs // values.size, values[pairs % values.size]
+            table, eye = xp.empty((pairs.size, S, S)), xp.arange(S)
             chunk = max(1, int(2.5e7) // S**2)
-            for a in range(0, table.shape[0], chunk):
-                B = self.blocks[a:a + chunk].copy()
-                B[:, eye, eye] += sigma[self.cells[a:a + chunk]]
+            for a in range(0, pairs.size, chunk):
+                k = kind[a:a + chunk]
+                B = xp.asarray(self.kinds[0][k])
+                B[:, eye, eye] += xp.asarray(sigma[a:a + chunk, None] * self.kinds[1][k])
                 table[a:a + chunk] = xp.linalg.inv(B)
-            self.tables[g] = table
+            index = index.astype(np.int32)
+            self.tables[g] = (table, [xp.asarray(index[a:b]) for a, b in
+                                      zip(self.bounds[:-1], self.bounds[1:])])
         return self.tables[g]
 
     def _run(self, table):
         xp, psi, fused = self.xp, self.psi, kernels.use_fused(self.xp, "block")
         psi.fill(0.0)
-        for a, b, level, work in zip(self.bounds[:-1], self.bounds[1:], self.levels, self.work):
+        inverse, indices = table
+        for index, level, work in zip(indices, self.levels, self.work):
             upwind, weight, cells, pairs, place = level
-            inflow, rhs, extra, flux = work
+            inflow, rhs, extra, flux, block = work
+            xp.take(inverse, index, axis=0, out=block)
             xp.take(psi, upwind, out=inflow)
             xp.multiply(inflow, weight, out=inflow)
             xp.sum(inflow, axis=2, out=rhs)
@@ -127,9 +154,10 @@ class LevelSweep:
                 xp.take(self.walls, pairs, axis=0, out=extra)
                 xp.add(rhs, extra, out=rhs)
             if fused:
-                kernels.batched_matvec(xp, flux, table[a:b], rhs)
+                kernels.batched_matvec(xp, flux, block, rhs)
             else:
-                xp.sum(table[a:b] * rhs[:, None, :], axis=2, out=flux)
+                xp.multiply(block, rhs[:, None, :], out=block)
+                xp.sum(block, axis=2, out=flux)
             xp.put(psi, place, flux)
 
     def _execute(self, g):

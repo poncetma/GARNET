@@ -348,3 +348,18 @@ def test_settings_and_refusals():
         else:
             with pytest.raises(ValueError, match="n_azi"):
                 MeshSNTransportSolver(mesh, [FUEL], bc="reflective")
+
+
+@pytest.mark.parametrize("scheme,limit", [("step", 13), ("scb", 19)])
+def test_outers_do_not_follow_the_upscatter_or_the_corner_shape(scheme, limit):
+    """10 and 13 outers. Before 2026-12-28 17 and 26: the flux was not scaled with
+    its fission source, so the upscatter lagged, and the shape inside a cell, which
+    the CMFD leaves alone, was not mixed."""
+    from test_mesh_moment_correction import _model
+    from test_model_refine import FUEL, WATER
+    up = lambda m: m.replace(sigma_s=[[0.0, m.sigma_s[0][1]], [10.0 * m.sigma_a[1], 0.0]])
+    model = _model(4).refine(lambda c: c[0] > 6 and c[1] > 6, levels=1).with_materials(
+        {FUEL.name: up(FUEL), WATER.name: up(WATER)})
+    r = model.steady("sn", device="cpu", transport=SN(scheme=scheme, n_polar=1, n_azi=12),
+                     tol_k=1e-9, tol_source=1e-8)
+    assert r.converged and r.outer_iterations <= limit, r.outer_iterations

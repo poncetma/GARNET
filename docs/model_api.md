@@ -19,7 +19,7 @@ Four geometry front ends share one steady report type (`ReactorResult`):
 |---|---|---|
 | [`Model`](#model--structured-cartesian) | structured Cartesian, 1-D / 2-D / 3-D | diffusion, SP_N/SDP_N; S_N and hybrid S_N in 2-D, 2D/1D in 3-D |
 | [`CylindricalModel`](#cylindricalmodel--r-z) | full cylindrical body, radial/axial cells | diffusion, SP_N/SDP_N |
-| [`MeshModel`](#meshmodel--unstructured) | arbitrary unstructured mesh (Gmsh or assembled), 2-D / 3-D | diffusion, SP_N, SDP_N; S_N in 2-D |
+| [`MeshModel`](#meshmodel--unstructured) | arbitrary unstructured mesh (Gmsh or assembled), 2-D / 3-D | diffusion, SP_N, SDP_N; S_N in 2-D and on whole layers in 3-D, there also 2D/1D |
 | [`HexLattice` → `TriReactor`](#hexlattice--trireactor) | hexagonal/prismatic cores on the triangular solver | diffusion, SP_N/SDP_N, S_N; hybrid S_N in 2-D, 2D/1D on prisms |
 
 What each builder runs with each method (adjoint, transients, time control,
@@ -573,11 +573,11 @@ and the result power/material edits follow the Cartesian API.
 entry points of the other models, so `hasattr(mm, "stepper")` is true, but
 these raise `garnet.Unsupported` with the registry's reason: `stepper`,
 `configure_thermal`, `coupled_steady`, `coupled_transient`,
-`reactivity_worth`, `sph` and `noise`; 2D/1D and hybrid S_N and a per-face
-`set_boundary` likewise. On a 2-D mesh
-`steady(method="sn", transport=SN(scheme="scb"))` runs S_N on the CPU
-(`adjoint=True` too; no transient yet), see
-[mesh S_N](mesh_solvers.md#mesh-s_n). Ask the
+`reactivity_worth`, `sph` and `noise`; hybrid S_N and a per-face
+`set_boundary` likewise. On a 2-D mesh, or a 3-D one of whole layers,
+`steady(method="sn", transport=SN(scheme="scb"))` runs S_N on the CPU or the GPU
+(`adjoint=True` and `transient` too), see
+[mesh S_N](mesh_solvers.md#mesh-s_n); in 3-D also `"sn-2d1d"`. Ask the
 registry instead of `hasattr`: `garnet.capability(mm, "diffusion",
 "stepper").supported` is `False`. The full list is the
 [MeshModel table](_generated/capabilities.md#meshmodel). Face discontinuity
@@ -1381,7 +1381,8 @@ zero-flux or albedo x/y face, raise `Unsupported`; `radial_bc` is the
 model's, not a `solver_kwargs` entry. So do an adjoint, a periodic lattice
 and, on a Cartesian model, a non-diamond scheme or anisotropic scattering.
 Anisotropic scattering (`scattering_order`) runs in the steady triangular
-2D/1D solve, not in its transient.
+2D/1D solve, not in its transient. A 3-D mesh with refined planes takes the method
+too ([2D/1D on refined planes](mesh_solvers.md#2d1d-on-refined-planes)).
 
 ## Analysis on results and models
 

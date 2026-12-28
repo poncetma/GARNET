@@ -54,6 +54,19 @@ The work plan and its rationale are in
   ([docs](docs/mesh_solvers.md#mesh-s_n),
   tests/verification/test_tri_sn_corner_form.py).
 
+- **2D/1D on refined planes:** `MeshModel.steady` and `.transient` take
+  `method="sn-2d1d"` on 3-D meshes of whole layers, hanging nodes included
+  (`MeshSN2D1DSolver`): step or SCB planes, every axial closure of the
+  triangular solver; the transient with finite-difference axial diffusion only
+  ([docs](docs/mesh_solvers.md#2d1d-on-refined-planes),
+  tests/verification/test_mesh_2d1d.py).
+
+- **Mesh S_N, cost:** large 3-D meshes use a multigrid preconditioner
+  (`dsa_solver`, needs `pyamg`), the level sweep stores its corner blocks once per cell
+  shape, and the outers no longer converge at the rate of the upscatter or of the
+  flux shape inside SCB cells: 8 outers for 18 on a coarse 11-group HP-MR (step), 21 for
+  65 on a small two-group box (SCB). k is unchanged. Results now carry `sweeps`.
+
 - **S_N on 2-D unstructured meshes:** `MeshModel.steady(method="sn",
   transport=SN(scheme="step" | "scb"))`, forward and adjoint, on the CPU
   (`MeshSNTransportSolver`), so refined and skewed meshes solve S_N too;

@@ -288,7 +288,9 @@ STEADY_FIRST = ("steady", "adjoint", "volume_mix", "anisotropic_scattering", "in
 #: comes first); STEADY_FIRST features excepted
 TRANSIENT_GATED = tuple(f for f in MARCH if f not in STEADY_FIRST)
 
-_MESH_NO_SN = "2D/1D and hybrid S_N are not available on unstructured meshes (method='sn' is)"
+_MESH_NO_HYBRID = "hybrid S_N is not available on unstructured meshes (method='sn' is)"
+_MESH_2D1D = ("2D/1D on unstructured meshes needs a 3-D mesh of whole layers, has isotropic "
+              "scattering, and its transient takes finite-difference axial diffusion only")
 _MESH_SN = ("S_N on unstructured meshes (2-D, or 3-D in whole layers) has isotropic scattering: "
             "steady (forward and adjoint) and transient, no effective kinetics")
 _HYBRID_STEADY = ("hybrid-sn is steady only: no transient, stepper or quasi-static march "
@@ -320,7 +322,9 @@ RULES = [
     # (its steady() refuses another method first; stepper, thermal coupling,
     # worth, SPH and noise refuse whatever the method; set_boundary and
     # PrecursorFlow refuse while the case is built, before any solve)
-    _no("MeshModel", ("sn-2d1d", "hybrid-sn"), STEADY_FIRST, _MESH_NO_SN, _MESH),
+    _no("MeshModel", "hybrid-sn", STEADY_FIRST, _MESH_NO_HYBRID, _MESH),
+    _no("MeshModel", "sn-2d1d", "anisotropic_scattering", _MESH_2D1D, _MESH),
+    _no("MeshModel", "sn-2d1d", "reactivity_worth", "the 2D/1D solvers have no adjoint", _2D1D),
     _no("MeshModel", "sn", tuple(f for f in STEADY_FIRST
                                  if f not in ("steady", "adjoint", "volume_mix",
                                               "reactivity_worth", "gpu", "initial_steady",
@@ -343,7 +347,8 @@ RULES = [
     _no("MeshModel", "*", "precursor_flow",
         "precursor drift needs a Grid or a TriGrid (unstructured meshes: not yet)", _DRIFT),
     # MeshModel.transient(): the method first, then its other refusals
-    _no("MeshModel", ("sn-2d1d", "hybrid-sn"), "*", _MESH_NO_SN, _MESH),
+    _no("MeshModel", "hybrid-sn", "*", _MESH_NO_HYBRID, _MESH),
+    _no("MeshModel", "sn-2d1d", "anisotropic_transient", _MESH_2D1D, _MESH),
     _no("MeshModel", "sn", "anisotropic_transient", _MESH_SN, _MESH),
     _no("MeshModel", "*", _features("quasistatic"),
         "quasi-static marching is not available on MeshModel", _MESH),
@@ -440,6 +445,8 @@ RULES = [
     _no("*", NOT_DIFFUSION, "reactivity_worth",
         "first-order perturbation theory (reactivity_worth) is implemented for diffusion",
         _AN),
+    # what is left of 2D/1D on a mesh: 3-D ones only
+    _partial("MeshModel", "sn-2d1d", "*", _MESH_2D1D, _MESH),
     # ---- GPU -------------------------------------------------------------------------
     # (prism S_N transients run on the GPU's 'levels' engine since 2026-12-26)
 ]

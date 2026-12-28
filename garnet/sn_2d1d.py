@@ -78,6 +78,47 @@ class TriSN2D1DResult:
     timings: dict
 
 
+AXIAL_ORDER = {"diffusion": 0, "sp3": 1, "sdp1": 1, "sp5": 2, "sdp2": 2}
+
+
+def axial_cross_sections(mats, st, rule, order, grid, material_map, mix_material,
+                         mix_weight, cells):
+    """(rule, D, sigma_l) of the axial equations. ``st``: Sigma_t of the cells
+    ``cells`` (an index into fields of ``grid.shape``), (G, ...). ``rule``:
+    ``axial_diffusion``, resolved when "auto"; ``order`` N gives sigma_l for
+    l = 2 .. 2N + 1: Sigma_l = Sigma_t - sum_g' Sigma_s,l[g -> g'], the
+    out-scatter rule of D1 carried to the higher moments when the data have them
+    (and the D rule is "outscatter"), else Sigma_t."""
+    G = len(st)
+    if rule == "auto":
+        rule = ("outscatter" if any(m.sigma_s_moments is not None and m.scattering_order >= 1
+                                    for m in mats) else "total")
+
+    def corrected(l):
+        corr = np.zeros((len(mats), G))
+        if rule == "outscatter":
+            for i, m in enumerate(mats):
+                if m.sigma_s_moments is not None and m.scattering_order >= l:
+                    corr[i] = m.sigma_s_moments[l].sum(axis=1)
+        if not np.any(corr):
+            return st
+        from .blend import MaterialBlend
+        blend = MaterialBlend(np, grid.shape, material_map, len(mats),
+                              mix_material=mix_material, mix_weight=mix_weight)
+        return st - np.stack([np.asarray(blend.linear(corr[:, g]))[cells] for g in range(G)])
+    if rule == "material":
+        fields = Fields(np, grid, mats, material_map, np.float64,
+                        mix_material=mix_material, mix_weight=mix_weight)
+        D = np.stack([np.asarray(fields.diffusion[g])[cells] for g in range(G)])
+    else:
+        sigma_tr = corrected(1)
+        if np.any(sigma_tr <= 0):
+            raise ValueError(f"{rule!r} axial transport cross section "
+                             "is not positive in some cell")
+        D = 1.0 / (3.0 * sigma_tr)
+    return rule, D, {l: corrected(l) for l in range(2, 2 * order + 2)}
+
+
 class TriSN2D1DSolver:
     """2D/1D transport: planar S_N radially, diffusion axially, 3D CMFD outside.
 
@@ -325,57 +366,16 @@ class TriSN2D1DSolver:
                         mix_material=mix_material, mix_weight=mix_weight)
         self.G = G = fields.n_groups
         st = np.stack([np.asarray(fields.sigma_t[g])[footprint] for g in range(G)])
-        if axial_diffusion == "auto":
-            axial_diffusion = ("outscatter" if any(
-                m.sigma_s_moments is not None and m.scattering_order >= 1 for m in mats)
-                else "total")
+        order = AXIAL_ORDER[axial_solver]
+        axial_diffusion, D, sigma_l = axial_cross_sections(
+            mats, st, axial_diffusion, order, grid, mmap, mix_material, mix_weight, footprint)
         self.axial_diffusion = axial_diffusion
-        if axial_diffusion == "material":
-            D = np.stack([np.asarray(fields.diffusion[g])[footprint] for g in range(G)])
-        else:
-            sigma_tr = st
-            if axial_diffusion == "outscatter":
-                from .blend import MaterialBlend
-                blend = MaterialBlend(np, grid.shape, mmap, len(mats),
-                                      mix_material=mix_material, mix_weight=mix_weight)
-                corr = np.zeros((len(mats), G))
-                for i, m in enumerate(mats):
-                    if m.sigma_s_moments is not None and m.scattering_order >= 1:
-                        corr[i] = m.sigma_s_moments[1].sum(axis=1)
-                sigma_tr = st - np.stack([np.asarray(blend.linear(corr[:, g]))[footprint]
-                                          for g in range(G)])
-            if np.any(sigma_tr <= 0):
-                raise ValueError(f"{axial_diffusion!r} axial transport cross section "
-                                 "is not positive in some cell")
-            D = 1.0 / (3.0 * sigma_tr)
         removal = np.stack([np.asarray(fields.removal[g])[footprint] for g in range(G)])
         self.axial = AxialDiffusionOperator(D, np.maximum(removal, 0.0), self.dz, axial_bc)
         self.axial_sp3 = None
-        order = {"diffusion": 0, "sp3": 1, "sdp1": 1, "sp5": 2, "sdp2": 2}[axial_solver]
-        sigma_l = {}
-        if order:
-            # Sigma_l = Sigma_t - sum_g' Sigma_s,l[g -> g'] for l = 2 .. 2N + 1:
-            # the out-scatter rule of D1 carried to the higher moments when
-            # the data have them (and the D rule is "outscatter"), else Sigma_t.
-            sig = []
-            for l in range(2, 2 * order + 2):
-                corr = np.zeros((len(mats), G))
-                if axial_diffusion == "outscatter":
-                    for i, m in enumerate(mats):
-                        if m.sigma_s_moments is not None and m.scattering_order >= l:
-                            corr[i] = m.sigma_s_moments[l].sum(axis=1)
-                if np.any(corr):
-                    from .blend import MaterialBlend
-                    blend = MaterialBlend(np, grid.shape, mmap, len(mats),
-                                          mix_material=mix_material, mix_weight=mix_weight)
-                    sig.append(st - np.stack([np.asarray(blend.linear(corr[:, g]))[footprint]
-                                              for g in range(G)]))
-                else:
-                    sig.append(st)
-                sigma_l[l] = sig[-1]
+        if order and axial_discretization == "fd":
             from .axial_sp3 import AxialSP3Operator
-            if axial_discretization == "fd":
-                self.axial_sp3 = AxialSP3Operator(D, sig[0], sig[1], self.dz, axial_bc)
+            self.axial_sp3 = AxialSP3Operator(D, sigma_l[2], sigma_l[3], self.dz, axial_bc)
 
         # ---- stacked planar problem -------------------------------------
         self.planar = self._make_planar(

@@ -1484,3 +1484,31 @@ def seeded_sa_solver(A, seed=AMG_SEED, **kwargs):
         return pyamg.smoothed_aggregation_solver(A, **kwargs)
     finally:
         np.random.set_state(state)
+
+
+def amg_cycles(A, cycles=2, damping=0.7):
+    """b -> x, ``cycles`` V-cycles for the symmetric positive definite CSR matrix
+    ``A`` (host): smoothed aggregation, damped Jacobi, the coarsest level by its
+    inverse. A fixed linear operator, so a preconditioner for plain GMRES."""
+    hierarchy = seeded_sa_solver(A, max_coarse=300).levels
+    levels = [(L.A.tocsr(), damping / L.A.diagonal(), L.P.tocsr(), L.P.T.tocsr())
+              for L in hierarchy[:-1]]
+    coarse = np.linalg.inv(hierarchy[-1].A.toarray())
+
+    def cycle(b, i=0):
+        if i == len(levels):
+            return coarse @ b
+        M, D, P, R = levels[i]
+        x = D * b
+        x += D * (b - M @ x)
+        x += P @ cycle(R @ (b - M @ x), i + 1)
+        for _ in range(2):
+            x += D * (b - M @ x)
+        return x
+
+    def solve(b):
+        x = cycle(b)
+        for _ in range(cycles - 1):
+            x += cycle(b - A @ x)
+        return x
+    return solve

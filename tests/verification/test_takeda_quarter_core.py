@@ -36,6 +36,7 @@ import warnings
 import numpy as np
 import pytest
 
+from garnet.backend import asnumpy
 from garnet.benchmarks.takeda import build_takeda1_cartesian
 from garnet.cart_2d1d import CartesianPlanes, CartSN2D1DSolver
 
@@ -94,7 +95,7 @@ def test_reflective_sweep_equals_the_mirrored_full_sweep(sides, engine):
         np.testing.assert_allclose(pq.reshape(nz, nx, ny), pf, rtol=1e-12, atol=0)
         # family k of the full domain on the quarter's cells: +x, -x, +y, -y
         for fam, (a, b) in enumerate(zip(Jq, Jf)):
-            a, b = np.asarray(a), np.asarray(b)[:, sx, sy]
+            a, b = asnumpy(a), asnumpy(b)[:, sx, sy]
             side = ("x1", "x0", "y1", "y0")[fam]
             refl = dict(zip(("x0", "x1", "y0", "y1"), sides[0] + sides[1]))[side]
             if refl == "reflective":

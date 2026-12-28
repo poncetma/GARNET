@@ -318,12 +318,15 @@ def _mesh_method(model, method, feature):
     if not isinstance(method, str):
         raise TypeError(f"method must be a string, got {type(method).__name__}")
     name = method.lower()
-    if name in ("diffusion", "sn") or name in _transport.SPN_TRANSIENTS:
+    if name == _transport.SN2D1D_METHOD and model._dim != 3:
+        raise Unsupported("method='sn-2d1d' needs a 3-D mesh of whole layers; on a 2-D one "
+                          "method='sn' is the same planar S_N")
+    if name in ("diffusion", "sn", _transport.SN2D1D_METHOD) or name in _transport.SPN_TRANSIENTS:
         return name
     if name in _REGISTRY_METHODS:
         refuse(model, name, feature)
     raise ValueError(f"MeshModel method must be one of "
-                     f"{['diffusion', *_transport.SPN_TRANSIENTS, 'sn']}, got {method!r}")
+                     f"{['diffusion', *_transport.SPN_TRANSIENTS, 'sn', 'sn-2d1d']}, got {method!r}")
 
 
 def _hybrid_mask_options(model, transport_region, solver_kwargs, materials, material_map):
@@ -705,12 +708,14 @@ class TransientModelResult:
                          if isinstance(flux, (list, tuple)) else np.asarray(asnumpy(flux)))
         self.method = method
         steady = tres.steady
-        if method == "sn" and not hasattr(steady, "sn"):
+        mesh = isinstance(model, MeshModel)
+        if (method == "sn" or mesh and method == _transport.SN2D1D_METHOD
+                ) and not hasattr(steady, "sn"):
             # an SNResult: adapt its fields (a quasi-static S_N steady state,
             # garnet._qs_shapes, comes adapted, its engine result as .sn)
-            steady = _transport.sn_result(steady, np.shape(steady.flux)[1:] if isinstance(
-                model, MeshModel) else model.grid.shape, tres.device, "sn")
-        elif method == _transport.SN2D1D_METHOD:   # the 2D/1D solver's own result
+            steady = _transport.sn_result(steady, np.shape(steady.flux)[1:] if mesh
+                                          else model.grid.shape, tres.device, method)
+        elif method == _transport.SN2D1D_METHOD and not mesh:   # the 2D/1D solver's own result
             steady = _transport.sn_result(steady.raw, model.grid.shape, tres.device, method)
         self.steady = model._wrap_result(steady, method, problem=steady_problem)
         if method in ("sn", _transport.SN2D1D_METHOD):
@@ -2396,7 +2401,9 @@ class MeshModel:
         coupled Marshak vacuum by default, as on the other models), or, on a
         2-D mesh or a 3-D one of whole layers, ``"sn"`` with the settings ``transport=SN(...)``
         (:class:`~garnet.mesh_sn.MeshSNTransportSolver`: step or SCB, vacuum
-        and reflective faces, isotropic scattering).
+        and reflective faces, isotropic scattering). On a 3-D mesh of whole
+        layers also ``"sn-2d1d"`` with ``transport=SN2D1D(...)``, forward only
+        (:class:`~garnet.mesh_2d1d.MeshSN2D1DSolver`).
         Diffusion and SP_N/SDP_N carry the non-orthogonal correction, off with
         ``solver_kwargs=dict(nonorthogonal_correction=False)``.
         For diffusion, ``adjoint=True`` solves the exact transpose (non-orthogonal correction
@@ -2414,17 +2421,19 @@ class MeshModel:
             raise TypeError("MeshModel.steady takes the method first: "
                             "steady(method, device=...)")
         method = _mesh_method(self, method, "steady")
-        if method == "sn":
+        if method in ("sn", _transport.SN2D1D_METHOD):
             if not self._materials:
                 raise ValueError("empty model: call fill() first")
             from .mesh_sn import MeshSNTransportSolver
             _check_keywords(solve_kw, MeshSNTransportSolver.solve, "steady()")
-            solver = _transport.mesh_solver(self, device, adjoint, transport, solver_kwargs)
+            solver = _transport.mesh_solver(self, device, adjoint, transport, solver_kwargs,
+                                            method)
             raw = solver.solve(tol_k=tol_k, tol_source=tol_source, **solve_kw)
             res = _transport.sn_result(raw, (self.mesh.n_cells,),
-                                       device_name(solver.xp), "sn")
-            return _keep(self._wrap_result(res, "sn", adjoint=adjoint), solver, keep_solver,
-                         solver_kwargs)
+                                       device_name(solver.xp), method)
+            out = self._wrap_result(res, method, adjoint=adjoint)
+            out.sweeps, out.raw = res.sweeps, raw
+            return _keep(out, solver, keep_solver, solver_kwargs)
         if transport is not None:
             refuse(self, method, "anisotropic_scattering")
         if not self._materials:
@@ -2536,7 +2545,8 @@ class MeshModel:
 
         ``method`` is ``"diffusion"``, an SP_N/SDP_N name or, on a 2-D
         mesh or a 3-D one of whole layers, ``"sn"`` with ``transport=SN(...)``, as for
-        :meth:`steady`; ``linear_solver`` defaults to GMRES for diffusion and to
+        :meth:`steady`, or ``"sn-2d1d"`` on the latter (finite-difference axial
+        diffusion only); ``linear_solver`` defaults to GMRES for diffusion and to
         the solver's own choice for SP_N/SDP_N. ``state_at`` (cached models),
         quasi-static marching (``TimeControl.quasistatic``) and, except with S_N,
         ``transport`` and ``initial_steady`` raise
@@ -2556,7 +2566,7 @@ class MeshModel:
         from . import transient as _tr
 
         method = _mesh_method(self, method, "transient")
-        sn = method == "sn"
+        sn = method in ("sn", _transport.SN2D1D_METHOD)
         moments = method != "diffusion"
         _Transient = (_tr.TransientSNSolver if sn else
                       getattr(_tr, _transport.SPN_TRANSIENTS[method][0]) if moments
@@ -2594,7 +2604,8 @@ class MeshModel:
         if sn:
             if linear_solver is not None:
                 raise ValueError("linear_solver is a diffusion and SP_N/SDP_N setting")
-            solver = _transport.mesh_transient_solver(self, at, device, transport, options)
+            solver = _transport.mesh_transient_solver(self, at, device, transport, options,
+                                                      method)
             initial = solver._problem(at(0.0))
         elif moments:
             from .spn_stepper import problem_arrays

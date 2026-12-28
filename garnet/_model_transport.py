@@ -252,37 +252,51 @@ def tri_solver(reactor, method, device, adjoint, transport, region, solver_kwarg
                                       **options)
 
 
-def mesh_solver(model, device, adjoint, transport, solver_kwargs):
-    """MeshSNTransportSolver for a MeshModel (steady)."""
+def mesh_solver(model, device, adjoint, transport, solver_kwargs, method="sn"):
+    """MeshSNTransportSolver, or for 2D/1D MeshSN2D1DSolver, for a MeshModel (steady)."""
+    from .mesh_2d1d import MeshSN2D1DSolver
     from .mesh_sn import MeshSNTransportSolver
     from ._model_support import solver_options
 
-    law, kw = _mesh_sn_kw(model, device, transport)
+    if adjoint and method == SN2D1D_METHOD:
+        refuse(model, method, "adjoint")
+    law, kw = _mesh_sn_kw(model, device, transport, method)
     _no_overlap(kw, solver_kwargs)
     options = solver_options(dict(kw, boundary_conditions=law, adjoint=bool(adjoint),
                                   mix_material=model._mix_material,
                                   mix_weight=model._mix_weight), solver_kwargs)
-    return MeshSNTransportSolver(model.mesh, model._materials, model._cellmat, **options)
+    cls = MeshSN2D1DSolver if method == SN2D1D_METHOD else MeshSNTransportSolver
+    return cls(model.mesh, model._materials, model._cellmat, **options)
 
 
-def mesh_transient_solver(model, at, device, transport, solver_kwargs):
-    """TransientMeshSNSolver for a MeshModel; materials, map and volume
+def mesh_transient_solver(model, at, device, transport, solver_kwargs, method="sn"):
+    """TransientMeshSNSolver, or TransientMeshSN2D1DSolver, for a MeshModel; materials, map and volume
     blend come from ``at`` at every step."""
     from .mesh import MeshGrid
+    from .mesh_2d1d import TransientMeshSN2D1DSolver
     from .mesh_sn_transient import TransientMeshSNSolver
     from ._model_support import solver_options
 
-    law, kw = _mesh_sn_kw(model, device, transport)
+    law, kw = _mesh_sn_kw(model, device, transport, method)
     _no_overlap(kw, solver_kwargs)
-    return TransientMeshSNSolver(MeshGrid(model.mesh, law), at, model._kinetics,
-                                 **solver_options(kw, solver_kwargs))
+    cls = TransientMeshSN2D1DSolver if method == SN2D1D_METHOD else TransientMeshSNSolver
+    return cls(MeshGrid(model.mesh, law), at, model._kinetics,
+               **solver_options(kw, solver_kwargs))
 
 
-def _mesh_sn_kw(model, device, transport):
-    """(boundary law, solver options) of S_N on a MeshModel."""
-    sn = checked_sn(transport)
+def _mesh_sn_kw(model, device, transport, method="sn"):
+    """(boundary law, solver options) of S_N or 2D/1D on a MeshModel."""
+    from .options import SN2D1D
+    planes = method == SN2D1D_METHOD
+    if planes:
+        sn = SN2D1D() if transport is None else transport
+        if not isinstance(sn, SN2D1D):
+            raise TypeError("method='sn-2d1d' takes transport=garnet.SN2D1D(...), "
+                            f"got {type(sn).__name__}")
+    else:
+        sn = checked_sn(transport)
     if sn.scattering_order:
-        refuse(model, "sn", "anisotropic_scattering")
+        refuse(model, method, "anisotropic_scattering")
     if sn.scheme == "diamond":
         raise ValueError("mesh S_N schemes are 'step' and 'scb', not 'diamond'")
     law = model._bc if model._face_bc is None else model._face_bc
@@ -291,6 +305,8 @@ def _mesh_sn_kw(model, device, transport):
     if unknown:
         raise Unsupported("S_N faces on a mesh must be 'vacuum' or 'reflective', not "
                           f"{', '.join(unknown)} (no zero-flux or albedo law in S_N)")
+    if planes:
+        return law, dict(sn.solver_options(), device=device)
     kw = dict(n_polar=_n_polar(sn, model._dim == 3), n_azi=sn.n_azi, device=device)
     for field, key in (("scheme", "scheme"), ("acceleration", "acceleration"),
                        ("outer", "outer_acceleration"), ("engine", "engine")):

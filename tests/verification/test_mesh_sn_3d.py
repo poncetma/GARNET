@@ -149,6 +149,37 @@ def test_engines_blocks_and_transient(prisms):
     np.testing.assert_allclose(a, b, rtol=2e-8)
 
 
+def test_multigrid_preconditioner_and_shared_blocks():
+    """The multigrid group preconditioner of large 3-D meshes against the LU one,
+    and the level sweep, whose tables hold each corner block once per cell shape."""
+    pytest.importorskip("pyamg")
+    model = _corner(_box(6, fuel=(0.0, 25.0), n=8))
+    kw = _sn("scb")
+    lu, amg = (model.steady("sn", keep_solver=True, **dict(kw, solver_kwargs=dict(dsa_solver=d)))
+               for d in ("lu", "amg"))
+    assert amg.converged and amg.k_eff == pytest.approx(lu.k_eff, rel=2e-9)
+    # The two V-cycles nearly solve the diffusion problem (to 1.3 %;
+    # 100 % if they do nothing).
+    # The sweep count does not tell: this box takes as many with no preconditioner.
+    n = lu.solver._dsa[0].__self__.shape[0]
+    for b in (np.ones(n), np.random.default_rng(1).random(n)):
+        for g in range(2):
+            x, y = (r.solver._dsa_solver(g)(b) for r in (lu, amg))
+            assert np.linalg.norm(y - x) < 0.03 * np.linalg.norm(x)
+    levels = model.steady("sn", keep_solver=True, **dict(
+        kw, transport=SN(scheme="scb", n_polar=1, n_azi=12, engine="levels")))
+    assert levels.k_eff == pytest.approx(lu.k_eff, rel=2e-9)
+    s = levels.solver
+    assert len(s._levels.kinds[0]) < 0.1 * s.M * s.N
+
+
+def test_thick_corners_converge():
+    """21 outers; 65 while the corner shapes were not mixed."""
+    r = _corner(_box(2, fuel=(0.0, 20.0))).steady("sn", device="cpu", tol_k=1e-9, tol_source=1e-8,
+                                                  transport=SN(scheme="scb", n_polar=1, n_azi=12))
+    assert r.converged and r.outer_iterations < 35
+
+
 def test_split_layers_are_refused():
     with pytest.raises(ValueError, match="whole layers"):
         _box(2).refine(lambda c: c[0] > 6, axial=True).steady("sn", **_sn("step"))

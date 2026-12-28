@@ -145,6 +145,10 @@ def build_geometry(key, toy):
         out = Model.from_grid(model.grid, materials, cells, bc=bc, mix_material=mix,
                               mix_weight=weight)
         return out.set_kinetics(kin), None, what + ", 30 % absorber blended in the fuel"
+    if key in ("mesh3d", "mesh3d_mix"):
+        # 2D/1D: one quarter of the plane refined, so with hanging nodes
+        base, _, what = build_geometry("cart3d" + key[len("mesh3d"):], toy)
+        return base.refine(lambda c: (c[0] < 20) & (c[1] < 20)), None, what + ", refined"
     if key in ("mesh", "mesh_faces"):
         from garnet.mesh import assemble_mesh
         n, h = 4, 10.0
@@ -185,7 +189,7 @@ class Ctx:
         self.model, self.lattice, self.what = build_geometry(geometry, toy)
         self.is_mesh = geometry.startswith("mesh")
         self.is_tri = geometry.startswith("tri")
-        self.is_3d = geometry.startswith(("cart3d", "tri3d"))
+        self.is_3d = geometry.startswith(("cart3d", "tri3d", "mesh3d"))
 
     def tkw(self, steady=False, **sn):
         """Transport settings for the S_N methods (tiny quadratures); with
@@ -301,7 +305,8 @@ def p_per_face_boundaries(ctx, partial=False):
     """Different laws on different faces of one model. Partial cells (2D/1D,
     prisms) probe the axial faces only."""
     face = {"cart2d": "cart2d_faces", "cart3d": "cart3d_faces", "rz": "rz_faces",
-            "tri2d": "tri2d_faces", "tri3d": "tri3d_faces", "mesh": "mesh_faces"}
+            "tri2d": "tri2d_faces", "tri3d": "tri3d_faces", "mesh": "mesh_faces",
+            "mesh3d": "mesh_faces"}
     key = face[ctx.geometry]
     if partial and ctx.geometry == "cart3d":
         key = "cart3d_axial"
@@ -315,7 +320,7 @@ def p_per_face_boundaries(ctx, partial=False):
 
 def p_volume_mix(ctx):
     """Steady solve of a volume-mixed model of this kind."""
-    mixed = _rebuilt(ctx, KIND_MIX_GEOMETRY[_kind_of_geometry(ctx.geometry)])
+    mixed = _rebuilt(ctx, _mix_geometry(ctx.geometry))
     model = mixed.model
     mix = getattr(model, "mix_material", None)
     mix = getattr(model, "_mix_material", None) if mix is None else mix
@@ -328,7 +333,7 @@ def p_volume_mix(ctx):
 def p_volume_mix_transient(ctx):
     """A transient on the volume-mixed model: a drum rotation on the drum
     lattices, a material step on the other kinds."""
-    mixed = _rebuilt(ctx, KIND_MIX_GEOMETRY[_kind_of_geometry(ctx.geometry)])
+    mixed = _rebuilt(ctx, _mix_geometry(ctx.geometry))
     if mixed.lattice is not None and not mixed.is_mesh:
         lattice, states = mixed.lattice, {}
 
@@ -861,6 +866,12 @@ PROBES = {name[2:]: fn for name, fn in dict(globals()).items()
 PARTIAL_PROBES = ("per_face_boundaries", "gpu")
 
 
+def _mix_geometry(geometry):
+    if geometry == "mesh3d":
+        return "mesh3d_mix"
+    return KIND_MIX_GEOMETRY[_kind_of_geometry(geometry)]
+
+
 def _kind_of_geometry(geometry):
     for kind, key in KIND_GEOMETRY.items():
         if geometry == key or geometry.startswith(key + "_"):
@@ -881,7 +892,10 @@ def toy():
 def run_cell(kind, method, feature, *, partial=False, dev=None):
     """Run one probe on a fresh tiny model of ``kind``; its info string."""
     dev = ("cpu" if feature != "gpu" else device()) if dev is None else dev
-    ctx = Ctx(toy(), KIND_GEOMETRY[kind], method, dev)
+    geometry = KIND_GEOMETRY[kind]
+    if (kind, method) == ("MeshModel", "sn-2d1d"):
+        geometry = "mesh3d"
+    ctx = Ctx(toy(), geometry, method, dev)
     probe = PROBES[feature]
     if feature in PARTIAL_PROBES:
         return probe(ctx, partial=partial)

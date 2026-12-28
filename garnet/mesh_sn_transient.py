@@ -64,8 +64,7 @@ class MeshSNEngine:
 
     def with_materials(self, materials, cells, mix_material=None, mix_weight=None):
         """A new engine on the same mesh, ordinates and sweep order."""
-        return MeshSNEngine(self.steady.with_materials(materials, cells, mix_material,
-                                                       mix_weight))
+        return type(self)(self.steady.with_materials(materials, cells, mix_material, mix_weight))
 
     def density(self, content):
         return asnumpy(content).reshape(-1) / self.part
@@ -157,7 +156,7 @@ class MeshSNEngine:
         fixed = [np.asarray(d, float) * np.ones(S.size) for d in ctx["dsrc_h"]]     # content
         swept, currents = [], []
         for g in range(G):
-            q = weight[g] * S + fixed[g] / self.part + self.ss_self[g] * phi[g]
+            q = weight[g] * S + fixed[g] / self.part + s._within(g, phi[g])
             for gf in range(G):
                 if gf != g and self.scatter[gf][g] is not None:
                     q = q + self.scatter[gf][g] * phi[gf]
@@ -169,6 +168,7 @@ class MeshSNEngine:
         self.t_cmfd_reject = "undefined"
         if min(p.min() for p in average) <= 0.0:
             return None
+        s._finish_currents(average, currents, k0)
         c = s._cmfd_system(average, currents)
         n, volume = c.phi[0].size, c.volume
         block = c.block[self.home]
@@ -248,18 +248,19 @@ class TransientMeshSNSolver(TransientSNSolver):
     sweep order are built once for all materials."""
 
     _stepper_cls = MeshSNStepper
+    _steady_cls, _mesh_engine_cls = MeshSNTransportSolver, MeshSNEngine
 
     def __init__(self, grid, problem_at, kinetics, *, device="auto", **kwargs):
         if kwargs.get("precursor_flow") is not None:
             raise ValueError("precursor drift is not available on unstructured meshes")
-        super().__init__(grid, problem_at, kinetics, engine_cls=MeshSNEngine, bc=None,
+        super().__init__(grid, problem_at, kinetics, engine_cls=self._mesh_engine_cls, bc=None,
                          device=device, **kwargs)
         self._first = None
 
     def _engine(self, prob):
         if self._first is None:
             materials, cells, mix_material, mix_weight = prob
-            self._first = MeshSNEngine(MeshSNTransportSolver(
+            self._first = self._mesh_engine_cls(self._steady_cls(
                 self.grid, materials, cells, mix_material=mix_material, mix_weight=mix_weight,
                 device=self.device_arg, **self.engine_kwargs))
             return self._first

@@ -223,16 +223,40 @@ solved by GMRES, preconditioned by two-point diffusion, which also estimates
 the error: with little leakage and absorption the residual alone is far below
 it. A CMFD eigenproblem follows every outer, on the mesh cells up to 5000 of
 them, else on square blocks of cells (`solver_kwargs={"cmfd_cells": n}`: at most
-n blocks); the outers are then Anderson-mixed. The block size changes the
+n blocks). What a CMFD cell leaves alone, the shape inside a block or between
+the corners of an SCB cell, is Anderson-mixed. The block size changes the
 cost, not the answer. DSA and CMFD run on the host.
 
 **3-D.** Each prism has the corners of its polygon, twice along the axis
 (`axial_corners=2`, default) or once. The quadrature then covers both
 hemispheres. A refined triangle-prism core has the k of `TriSNTransportSolver` with
 `scb_form="corner"` when no cell is split. Meshes with split layers and general
-tetrahedral or hexahedral meshes raise `ValueError`. The sweep tables hold, per
-group, (corners per cell)^2 numbers for every cell and ordinate: 36 for a triangular
-prism, 64 for a box, more with hanging nodes.
+tetrahedral or hexahedral meshes raise `ValueError`. The level sweep keeps one
+corner block per cell shape, ordinate and total cross section. The LU factors
+of the within-group diffusion preconditioner fill in on large 3-D meshes, so above 3000
+cells it is two algebraic multigrid V-cycles (`solver_kwargs={"dsa_solver": "lu" |
+"amg"}`; needs `pyamg`, else LU). On 24,768 boxes in two groups this took the
+solve from 13.6 s to 4.8 s, with the same k.
+
+### 2D/1D on refined planes
+
+`steady("sn-2d1d", transport=SN2D1D(...))` on the same 3-D meshes
+(`MeshSN2D1DSolver`) runs planar S_N in every layer, hanging nodes included, and one
+of the axial closures of `TriSN2D1DSolver`:
+
+```python
+core = lattice.extrude(200.0, 20, boundary="vacuum")
+mesh = core.refine_mesh("drums", levels=1)
+r = mesh.steady("sn-2d1d", transport=SN2D1D(n_polar=2, n_azi=12, scheme="scb", axial="sp3",
+                                            axial_discretization="nodal"))
+```
+
+On a mesh without split cells k agrees with the triangular 2D/1D solver to
+1e-6 pcm for every closure (SCB with `tri_engine_scb`). Its own SCB takes the source and
+the axial leakage corner by corner. Side faces may be mirrors, two facing ones
+included; the axial ends take one law each, vacuum or reflective. Scattering is
+isotropic and there is no adjoint. `transient(method="sn-2d1d")` takes the
+finite-difference diffusion closure only.
 
 **Transients.** `MeshModel.transient(method="sn", transport=SN(...))` marches with
 every S_N time scheme (not FTM), event and step control. Fission source and
