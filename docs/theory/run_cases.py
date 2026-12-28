@@ -33,8 +33,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 
 from garnet import (PWR_TWO_GROUP, CylindricalModel, DiffusionEigenSolver,  # noqa: E402
-                    Grid, HexDiffusionEigenSolver, HexGrid, Kinetics, Material,
-                    SP3EigenSolver, TransientSolver, TriDiffusionEigenSolver,
+                    Grid, Kinetics, Material,
+                    SP3UEigenSolver, TransientSolver, TriDiffusionEigenSolver,
                     TriGrid, k_bare_box, k_bare_box_sp3, k_from_buckling,
                     k_infinite)
 
@@ -74,7 +74,7 @@ def study_box():
     out = {}
     for label, cls, kref, ns in (("diffusion", DiffusionEigenSolver,
                                   k_bare_box(PWR_TWO_GROUP, size), (8, 16, 32, 64)),
-                                 ("sp3", SP3EigenSolver,
+                                 ("sp3", SP3UEigenSolver,
                                   k_bare_box_sp3(PWR_TWO_GROUP, size), (8, 16, 32, 64))):
         rows = []
         for n in ns:
@@ -162,9 +162,6 @@ def study_reflective():
         "triangular prisms": lambda: TriDiffusionEigenSolver(
             TriGrid(shape=(4, 4, 2, 3), side=5.0, height=30.0), mat, bc="reflective",
             mask_bc="reflective", device="cpu"),
-        "hexagonal prisms": lambda: HexDiffusionEigenSolver(
-            HexGrid(shape=(5, 5, 3), pitch=10.0, height=30.0), [mat],
-            np.zeros((5, 5, 3), int), bc="reflective", mask_bc="reflective", device="cpu"),
     }
     for name, make in cases.items():
         r = make().solve(**TOL)

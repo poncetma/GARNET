@@ -786,7 +786,8 @@ class TransientSolver:
         self.mix_weight = mix_weight
         self._bcf_now = None      # boundary coefficients of the current problem_at state
         # Geometry is pluggable: the Cartesian (GroupOperator/DiffusionEigenSolver)
-        # or hex (HexGroupOperator/HexDiffusionEigenSolver) pair share signatures.
+        # and triangular (TriGroupOperator/TriDiffusionEigenSolver) pairs share
+        # signatures.
         self.group_operator = group_operator
         self.eig_solver = eig_solver
         self.precond_degree = int(precond_degree)

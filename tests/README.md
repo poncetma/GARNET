@@ -98,8 +98,8 @@ data. No external data is needed except where marked `ext`.
 | `test_boundary_conditions.py` | bc spec forms; symmetry-plane invariant | |
 | `test_neutron_balance.py` | production/k = absorption + leakage for the converged eigenpair, leakage read from the operator | |
 | `test_mixing.py` | two-material volume mixing: linear cross-section blend, harmonic diffusion-coefficient blend, degenerate weights | |
-| `test_hex_lattice.py` | hex topology, k = k∞ invariant, BC ordering | |
-| `test_tri_boundaries.py` | unmasked tri/hex outer edges take `bc`; axial active/inactive faces are mask boundaries; discontinuity-factor adjoint = dense left eigenvector | |
+| `test_hex_lattice.py` | `offset_to_axial`: a 7-hex cluster keeps its six neighbours | |
+| `test_tri_boundaries.py` | unmasked triangular outer edges take `bc`; axial active/inactive faces are mask boundaries; discontinuity-factor adjoint = dense left eigenvector | |
 | `test_tri_periodic.py` | periodic triangular lattices (diffusion, SP_N, SDP_N): the wrap faces are interior faces; GPU fused stencil | device |
 | `test_tri_prisms.py` | tri-z extrusion: slab limit, order, extruded-2D = 3D | |
 | `test_axial_diffusion.py` | independent column matrices, diffusion-operator equivalence, Robin slab convergence, mixed boundaries, conservative axial currents | |
@@ -142,8 +142,7 @@ data. No external data is needed except where marked `ext`.
 | `test_tri_sn_prism_scb.py` | six-corner prism SCB (`axial_corners=2`): second order in z | |
 | `test_tri_sn_adjoint.py` | triangular S_N adjoint: k equal to the forward, transposed transfers, perturbation estimates | slow (part) |
 | `test_fused_sweep.py` | the fused level sweep reproduces the levels engine; Wielandt CMFD option | gpu |
-| `test_sn_2d1d.py` | planar S_N / axial diffusion: independent fixed-source/angular eigenproblems, dimensional limits, upscatter, signed sources, step/SCB currents, thin layers, blended fission spectra, normalized currents and convergence reporting | |
-| `test_tri_sn_2d1d.py` | CMFD 2D/1D on stacked planes: dense isotropic and P2 angular eigenproblems, 2D limit, prototype fixed point, axial-D rules, thin-layer outer counts, GPU = CPU | gpu, ext (pyamg, one test) |
+| `test_tri_sn_2d1d.py` | CMFD 2D/1D on stacked planes: dense isotropic and P2 angular eigenproblems, 2D limit, dense plane-response reference (step, SCB), blended cells, conservative plane currents, axial-D rules, thin-layer outer counts, GPU = CPU | gpu, ext (pyamg, one test) |
 | `test_cart_2d1d.py` | 2D/1D on Cartesian planes against the single-plane S_N and the z-invariant limit | gpu |
 | `test_takeda_quarter_core.py` | Cartesian 2D/1D with reflective radial sides: the staged reflective sweep against the unfolded vacuum sweep (batched and fused), and Takeda's quarter-core domain against the full core (cases 1 and 2, nodal diffusion / SP3, coarse CMFD): k and octant flux to round-off; refusals; a vacuum symmetry face moves k | gpu (one test) |
 | `test_takeda_tri_2d1d_case1.py` | Takeda model 1 case 1 (void channel), triangular 2D/1D with nodal SP3: a coarse CPU record (k, outers, drift-relaxation switch; LU engine and fused sweep agree), void error > rodded error, and the documented n = 10 value (−1823.3 pcm, ≤ 13 outers) on the GPU | slow (part), device (the slow test runs only with `gpu`) |

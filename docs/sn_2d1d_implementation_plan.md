@@ -5,10 +5,9 @@ GPU execution implemented, its cost study pending; M5 and M7 open**.
 Update 27 November 2026: the CMFD solver `TriSN2D1DSolver`
 ([solver document](sn_2d1d_solver.md)) closes M4 and the batching part of M6
 on the current triangular S_N solver, and adds anisotropic (P_L) scattering
-and the transport-corrected axial D. The prototype below remains the
-independent reference.
-The [prototype guide](sn_2d1d_prototype.md) gives usage,
-test evidence, and reproducible full-3D comparison results.
+and the transport-corrected axial D. Update 28 December 2026: the prototype
+below (`SN2D1DSolver`, its guide, example and tests) has been removed; a dense
+plane-response eigenproblem replaces it as the independent reference.
 This develops the S_N-first recommendation in the
 [feasibility study](moc_2d1d_feasibility_2026-10-26.md). The
 [benchmark shortlist](sn_2d1d_benchmarks.md) records the available cross sections,

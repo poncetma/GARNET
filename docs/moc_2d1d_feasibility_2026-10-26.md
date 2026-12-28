@@ -9,7 +9,7 @@ Follow-on work: the
 [planar S_N / axial diffusion milestones](sn_2d1d_implementation_plan.md) turned
 the S_N-first recommendation into implementation steps, and the
 [benchmark shortlist](sn_2d1d_benchmarks.md) lists supplied multigroup data.
-The [CPU prototype](sn_2d1d_prototype.md) (October 2026) was followed by the
+The CPU prototype (October 2026, since removed) was followed by the
 CMFD-accelerated, GPU-capable [2D/1D solver](sn_2d1d_solver.md) (November
 2026), and by a measured [MOC assessment](sn_2d1d_moc_assessment.md) for the
 planar engine.

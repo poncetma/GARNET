@@ -16,7 +16,7 @@ from .griffin_xs import (read_library as read_griffin_library,
                         read_material as read_griffin_material,
                         volume_homogenize)
 from .grid import Grid
-from .hex import HexDiffusionEigenSolver, HexGrid, offset_to_axial
+from .hex import HexGrid, offset_to_axial
 from .materials import (Kinetics, Material, ONE_GROUP_DEMO, PWR_TWO_GROUP,
                         net_absorption, transport_corrected)
 from .mesh import (Mesh, MeshGrid, MeshGroupOperator, MeshResult,
@@ -135,7 +135,6 @@ __all__ = [
     "TriSDP2EigenSolver",
     "TriSDP3EigenSolver",
     "TriGrid",
-    "HexDiffusionEigenSolver",
     "TransientSolver",
     "TransientSDPNSolver",
     "TransientSDP3Solver",

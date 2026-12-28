@@ -1,9 +1,9 @@
 """CMFD-accelerated 2D/1D (planar S_N, axial diffusion) on stacked planes.
 
 The references are assembled independently of the production operators:
-dense angular step equations with an explicit Legendre scattering kernel, the
-prototype ``SN2D1DSolver`` (a different iteration over per-plane solvers), and
-the original 2D triangular S_N solver in the z-invariant limit.
+dense angular step equations with an explicit Legendre scattering kernel, a
+dense eigenproblem over the plane responses of the original 2D triangular S_N
+solver (step and SCB), and that 2D solver itself in the z-invariant limit.
 
 Negative controls (scratch script, 2026-11-27); the k tolerance is 1e-9,
 i.e. 1e-4 pcm, and the correct solver meets the dense references to ~1e-7 pcm:
@@ -15,6 +15,11 @@ i.e. 1e-4 pcm, and the correct solver meets the dense references to ~1e-7 pcm:
 * axial operator left out of the within-group Krylov solve (implicit
   coupling), or the axial leakage left out of the planes (lagged coupling):
   off 5.3 pcm, and the outer iteration does not converge.
+
+2026-12-28, k tolerance 1e-9: axial D 0.1 % too large: dense plane responses
+off 3e-6; SCB solved as step: 3e-3; mix weights 0.1 % too small: blended cells
+off 1.2e-6; fission spectra blended by weight instead of production: 7e-5; one
+face current scaled by 1.0001: the conservation test and the k tests fail.
 """
 
 import warnings
@@ -24,10 +29,8 @@ import pytest
 from scipy.special import eval_legendre
 
 from garnet import Material, TriGrid
-from garnet.sn_2d1d import SN2D1DSolver, TriSN2D1DSolver, stacked_plane_layout
+from garnet.sn_2d1d import TriSN2D1DSolver, stacked_plane_layout
 from garnet.tri_sn import TriSNTransportSolver
-
-from test_sn_2d1d import dense_step_reference
 
 
 def p2_materials():
@@ -47,6 +50,99 @@ def p2_materials():
 
 def isotropic_materials():
     return [m.replace(sigma_s_moments=None) for m in p2_materials()]
+
+
+def dense_step_reference(grid, mats, material_map, active, source, mu, eta, weights,
+                         axial_bc=("vacuum", "vacuum"), *, eigenvalue=False):
+    """Assemble angular equations directly, without production spatial operators.
+
+    Every angular equation includes the isotropic axial diffusion of its scalar
+    moment. Independently spelling out the triangular normals, face streaming,
+    scattering transfer, and axial boundary resistances checks their coupling.
+    ``eigenvalue=True`` solves the independently assembled fission eigenproblem
+    and returns ``(k, flux, currents)`` with unit integrated production.
+    """
+    cells = list(zip(*np.where(active)))
+    cell_id = {cell: i for i, cell in enumerate(cells)}
+    groups, angles, radial_cells, layers = len(mats[0].diffusion), len(weights), len(cells), grid.nz
+    scalar_cells = radial_cells * layers
+    size = groups * angles * scalar_cells
+    matrix = np.zeros((size, size))
+    fission = np.zeros_like(matrix) if eigenvalue else None
+    rhs = np.zeros(size)
+    edge_normals = (((0, 0, 1, np.sqrt(3)/2, .5), (-1, 0, 1, 0., -1.),
+                     (0, -1, 1, -np.sqrt(3)/2, .5)),
+                    ((0, 0, 0, -np.sqrt(3)/2, -.5), (1, 0, 0, 0., 1.),
+                     (0, 1, 0, np.sqrt(3)/2, -.5)))
+    edge_to_area = 4 / (np.sqrt(3) * grid.side)
+
+    def index(group, angle, radial, layer):
+        return (group * angles + angle) * scalar_cells + radial * layers + layer
+
+    for group in range(groups):
+        for radial, (row, col, kind) in enumerate(cells):
+            for layer in range(layers):
+                material = mats[material_map[row, col, kind, layer]]
+                diffusion = 1 / (3 * material.total[group])
+                for angle in range(angles):
+                    equation = index(group, angle, radial, layer)
+                    matrix[equation, equation] += material.total[group]
+                    rhs[equation] = source[group, row, col, kind, layer]
+                    for dr, dc, neighbor_kind, nx, ny in edge_normals[kind]:
+                        streaming = (mu[angle] * nx + eta[angle] * ny) * edge_to_area
+                        neighbor = cell_id.get((row + dr, col + dc, neighbor_kind))
+                        if streaming > 0:
+                            matrix[equation, equation] += streaming
+                        elif neighbor is not None:
+                            matrix[equation, index(group, angle, neighbor, layer)] += streaming
+                    for from_group in range(groups):
+                        for moment_angle, weight in enumerate(weights):
+                            matrix[equation, index(from_group, moment_angle, radial, layer)] -= (
+                                material.sigma_s[from_group, group] * weight)
+                            if eigenvalue:
+                                fission[equation, index(from_group, moment_angle, radial, layer)] = (
+                                    material.chi[group] * material.nu_sigma_f[from_group] * weight)
+                    for neighbor_layer in (layer - 1, layer + 1):
+                        if 0 <= neighbor_layer < layers:
+                            neighbor_material = mats[material_map[row, col, kind, neighbor_layer]]
+                            neighbor_diffusion = 1 / (3 * neighbor_material.total[group])
+                            coupling = 2 / (grid.dz**2 * (1/diffusion + 1/neighbor_diffusion))
+                            for moment_angle, weight in enumerate(weights):
+                                matrix[equation, index(group, moment_angle, radial, layer)] += coupling * weight
+                                matrix[equation, index(group, moment_angle, radial, neighbor_layer)] -= coupling * weight
+                        else:
+                            spec = axial_bc[0 if neighbor_layer < 0 else 1]
+                            boundary = 0.0 if spec == "reflective" else 1 / (grid.dz * (2 + grid.dz/(2*diffusion)))
+                            for moment_angle, weight in enumerate(weights):
+                                matrix[equation, index(group, moment_angle, radial, layer)] += boundary * weight
+    if eigenvalue:
+        values, vectors = np.linalg.eig(np.linalg.solve(matrix, fission))
+        fundamental = np.argmax(values.real)
+        assert abs(values[fundamental].imag) < 1e-12
+        k_eff = values[fundamental].real
+        angular = vectors[:, fundamental].real.reshape(groups, angles, radial_cells, layers)
+        scalar = np.einsum("m,gmrk->grk", weights, angular)
+        production = sum(
+            mats[material_map[row, col, kind, layer]].nu_sigma_f @ scalar[:, radial, layer]
+            for radial, (row, col, kind) in enumerate(cells) for layer in range(layers))
+        angular /= production * grid.cell_volume
+    else:
+        angular = np.linalg.solve(matrix, rhs).reshape(groups, angles, radial_cells, layers)
+    scalar = np.einsum("m,gmrk->grk", weights, angular)
+    flux = np.zeros((groups,) + grid.shape)
+    currents = np.zeros((groups, 3) + grid.shape)
+    for radial, (row, col, kind) in enumerate(cells):
+        flux[:, row, col, kind, :] = scalar[:, radial, :]
+        for face, (dr, dc, neighbor_kind, nx, ny) in enumerate(edge_normals[kind]):
+            neighbor = cell_id.get((row+dr, col+dc, neighbor_kind))
+            for angle, weight in enumerate(weights):
+                cosine = mu[angle] * nx + eta[angle] * ny
+                if cosine > 0:
+                    face_flux = angular[:, angle, radial, :]
+                else:
+                    face_flux = 0.0 if neighbor is None else angular[:, angle, neighbor, :]
+                currents[:, face, row, col, kind, :] += weight * cosine * face_flux
+    return (k_eff, flux, currents) if eigenvalue else (flux, currents)
 
 
 def dense_legendre_reference(grid, mats, material_map, active, mu, eta, weights,
@@ -261,19 +357,141 @@ def test_implicit_coupling_outer_iterations_do_not_grow_with_thin_layers():
     assert abs(ks[2] - ks[1]) < abs(ks[1] - ks[0])          # axial refinement converges
 
 
-def test_matches_the_prototype_fixed_point_with_scb_and_upscatter():
+def dense_plane_response_reference(grid, mats, material_map, active, scheme, axial_bc,
+                                   n_polar=1, n_azi=4):
+    """k and scalar flux of the 2D/1D equations from dense plane responses.
+
+    ``T_g`` (scalar flux of a plane per unit isotropic source) is built column
+    by column with the original one-plane 2D solver, unit source by unit
+    source; the scattering, the axial diffusion and the fission are dense
+    matrices written out here. The eigenproblem
+
+        [I - T (S - Lz)] phi = (1/k) T F phi
+
+    is then solved directly: no stacked planes, no CMFD, no DSA, no iteration.
+    Takes any planar scheme, SCB in particular (``dense_step_reference`` is
+    the step scheme only)."""
+    cells = np.flatnonzero(active.ravel())
+    G, R, Z = mats[0].n_groups, len(cells), grid.nz
+    layer_maps = material_map.reshape(-1, Z)
+    n = G * R * Z
+    T, S, L, F = (np.zeros((n, n)) for _ in range(4))
+    ix = np.arange(n).reshape(G, R, Z)
+    for k in range(Z):
+        plane = TriSNTransportSolver(
+            TriGrid(grid.shape[:3], grid.side), mats, layer_maps[:, k].reshape(grid.shape[:3]),
+            active=active, scheme=scheme, engine="lu", n_polar=n_polar, n_azi=n_azi,
+            require_fissile=False)
+        for g in range(G):
+            for r, cell in enumerate(cells):
+                unit = np.zeros(active.size)
+                unit[cell] = 1.0
+                T[ix[g, :, k], ix[g, r, k]] = np.asarray(plane._sweep(g, unit)).ravel()[cells]
+    for r, cell in enumerate(cells):
+        for k in range(Z):
+            m = mats[layer_maps[cell, k]]
+            S[np.ix_(ix[:, r, k], ix[:, r, k])] = np.asarray(m.sigma_s).T
+            F[np.ix_(ix[:, r, k], ix[:, r, k])] = np.outer(m.chi, m.nu_sigma_f)
+            for g in range(G):
+                d = 1 / (3 * m.total[g])
+                for kn in (k - 1, k + 1):
+                    if 0 <= kn < Z:
+                        dn = 1 / (3 * mats[layer_maps[cell, kn]].total[g])
+                        c = 2 / (grid.dz**2 * (1 / d + 1 / dn))
+                        L[ix[g, r, k], ix[g, r, kn]] -= c
+                        L[ix[g, r, k], ix[g, r, k]] += c
+                    elif axial_bc[0 if kn < 0 else 1] == "vacuum":
+                        L[ix[g, r, k], ix[g, r, k]] += 1 / (grid.dz * (2 + grid.dz / (2 * d)))
+    vals, vecs = np.linalg.eig(np.linalg.solve(np.eye(n) - T @ (S - L), T @ F))
+    f = np.argmax(vals.real)
+    flux = np.zeros((G, active.size, Z))
+    flux[:, cells] = vecs[:, f].real.reshape(G, R, Z)
+    return vals[f].real, flux.reshape((G,) + grid.shape)
+
+
+@pytest.mark.parametrize("scheme", ["step", "scb"])
+@pytest.mark.parametrize("axial_bc", [("vacuum", "vacuum"), ("reflective", "vacuum")])
+def test_matches_dense_plane_responses_with_upscatter(scheme, axial_bc):
+    """The fixed point of both planar schemes, SCB included. (Until 2026-12-28
+    the SCB reference was the CPU prototype ``SN2D1DSolver``, since removed;
+    this reference gave its k within 1e-10.)"""
     mats = isotropic_materials()
     grid, material_map, active = small_problem(nz=4)
-    kw = dict(active=active, n_polar=1, n_azi=4, scheme="scb", axial_bc="vacuum")
-    proto = SN2D1DSolver(grid, mats, material_map, **kw).solve_eigenvalue(
-        tol_k=1e-10, tol_source=1e-9)
-    result = TriSN2D1DSolver(grid, mats, material_map, **kw).solve(tol_k=1e-11,
-                                                                    tol_source=1e-9)
-    assert proto.converged and result.converged
-    assert result.k_eff == pytest.approx(proto.k_eff, abs=1e-9)
+    k_ref, flux_ref = dense_plane_response_reference(grid, mats, material_map, active,
+                                                     scheme, axial_bc)
+    result = TriSN2D1DSolver(grid, mats, material_map, active=active, n_polar=1, n_azi=4,
+                             scheme=scheme, axial_bc=axial_bc).solve(tol_k=1e-11,
+                                                                     tol_source=1e-9)
+    assert result.converged
+    assert result.k_eff == pytest.approx(k_ref, abs=1e-9)
     np.testing.assert_allclose(unit_production(result.flux, mats, material_map, active),
-                               unit_production(proto.flux, mats, material_map, active),
+                               unit_production(flux_ref, mats, material_map, active),
                                rtol=1e-7, atol=1e-12)
+
+
+@pytest.mark.parametrize("scheme", ["step", "scb"])
+def test_blended_cells_equal_the_explicitly_mixed_material(scheme):
+    """Mixed cells (``mix_material`` / ``mix_weight``) give the solution of
+    the same problem with the blended constants as an ordinary material: the
+    cross sections blend linearly, the fission spectrum by production."""
+    mats = isotropic_materials()
+    w = 0.4
+    total, sigma_a, sigma_s, nsf = ((1 - w) * np.asarray(getattr(mats[0], name))
+                                    + w * np.asarray(getattr(mats[1], name))
+                                    for name in ("total", "sigma_a", "sigma_s", "nu_sigma_f"))
+    chi = ((1 - w) * mats[0].nu_sigma_f.sum() * mats[0].chi
+           + w * mats[1].nu_sigma_f.sum() * mats[1].chi) / nsf.sum()
+    blended = Material(diffusion=1 / (3 * total), total=total, sigma_a=sigma_a,
+                       sigma_s=sigma_s, nu_sigma_f=nsf, chi=chi)
+    grid, material_map, active = small_problem(nz=3)
+    kw = dict(active=active, n_polar=1, n_azi=4, scheme=scheme, axial_bc="vacuum")
+    solve = dict(tol_k=1e-11, tol_source=1e-9)
+    # the cells of material 1 become a blend of 0 and 1
+    weight = np.where(material_map == 1, w, 0.0)
+    mixed = TriSN2D1DSolver(grid, mats, np.zeros_like(material_map),
+                            mix_material=np.ones_like(material_map), mix_weight=weight,
+                            **kw).solve(**solve)
+    explicit = TriSN2D1DSolver(grid, [mats[0], blended], material_map, **kw).solve(**solve)
+    pure = TriSN2D1DSolver(grid, mats, np.zeros_like(material_map), **kw).solve(**solve)
+    assert mixed.converged and explicit.converged
+    assert mixed.k_eff == pytest.approx(explicit.k_eff, abs=1e-9)
+    assert abs(mixed.k_eff - pure.k_eff) > 1e-3             # the blend matters
+    np.testing.assert_allclose(
+        unit_production(mixed.flux, [mats[0], blended], material_map, active),
+        unit_production(explicit.flux, [mats[0], blended], material_map, active),
+        rtol=1e-7, atol=1e-12)
+
+
+@pytest.mark.parametrize("scheme", ["step", "scb"])
+@pytest.mark.parametrize("engine", ["lu", "levels"])
+def test_plane_currents_are_conservative_for_signed_sources(scheme, engine):
+    """What the 2D/1D CMFD drifts are fitted to: the face currents of a plane
+    sweep are equal and opposite across every interior face and close the cell
+    balance, for a source of either sign."""
+    grid = TriGrid((3, 3, 2), 1.7)
+    active = np.ones(grid.shape, bool)
+    active[0, 0] = False
+    material_map = np.zeros(grid.shape, int)
+    material_map[1, 1] = 1
+    plane = TriSNTransportSolver(grid, isotropic_materials(), material_map, active=active,
+                                 scheme=scheme, engine=engine, n_polar=1, n_azi=4)
+    source = np.where(active, np.arange(grid.n_cells).reshape(grid.shape) / 5 - 1, 0.0)
+    assert source.min() < 0 < source.max()
+    flux, directed = plane._sweep_currents(0, source.ravel())
+    flux = np.asarray(flux).reshape(grid.shape).copy()
+    J = np.asarray(directed).reshape(2, 3, 3, 3).transpose(1, 2, 3, 0).copy()   # (face, i, j, t)
+    neighbours = (((0, 0, 1), (-1, 0, 1), (0, -1, 1)), ((0, 0, 0), (1, 0, 0), (0, 1, 0)))
+    checked = 0
+    for i, j, t in zip(*np.where(active)):
+        for face, (di, dj, tn) in enumerate(neighbours[t]):
+            a, b = i + di, j + dj
+            if 0 <= a < 3 and 0 <= b < 3 and active[a, b, tn]:
+                assert J[face, i, j, t] == pytest.approx(-J[face, a, b, tn], abs=2e-14)
+                checked += 1
+    assert checked >= 20 and np.abs(J).max() > 0.1
+    leakage = J.sum(axis=0) * plane.h / plane.area
+    np.testing.assert_allclose(
+        leakage + np.asarray(plane.st[0]).reshape(grid.shape) * flux, source, atol=1e-13)
 
 
 def test_rejects_unsupported_configurations():

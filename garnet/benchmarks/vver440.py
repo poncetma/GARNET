@@ -8,8 +8,7 @@ near-copies of fuel 2/1, 5 the high-absorption control-assembly positions
 (centre + six), and 8 a copy of 5 on two of those six, the ones perturbed by
 the "ramp_hex" transient (so the static map is 60-degree symmetric only up to
 8 -> 5). This is the hexagonal-geometry case: it runs on the
-structured *hex* solver (one finite-volume cell per assembly, axial
-coordinates), not the Cartesian one.
+body-fitted triangular lattice (:class:`~garnet.TriGrid`).
 
 Geometry and cross sections transcribed from the FEMFFUSION repository
 (examples/2D_VVER440); the FEMFFUSION row-staggered map is converted to axial

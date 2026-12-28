@@ -10,8 +10,8 @@ extrapolated); SP3 axial option; Takeda model 1 compared with MPACT on
 equal terms, mesh-converged; nodal (NEM) axial solver converged at MPACT's
 5 cm planes; transients on the same planes ([Transients](#transients))**.
 
-This updates the [CPU prototype](sn_2d1d_prototype.md) (October 2026) to the
-current triangular S_N solver. The equations are unchanged: the *simplified*
+This replaced a CPU prototype (`SN2D1DSolver`, October 2026; removed on
+28 December 2026). The equations are unchanged: the *simplified*
 2D/1D formulation of the [implementation plan](sn_2d1d_implementation_plan.md),
 i.e. radial transport in every axial layer, an isotropic (P0) axial leakage
 source, and axial diffusion columns:
@@ -23,7 +23,7 @@ L_z phi = (J_z,top - J_z,bottom) / dz,   J_z from the two-point diffusion law
 
 What is new is how they are solved, and what the planar solver now carries:
 
-| | Prototype (`SN2D1DSolver`) | Solver (`TriSN2D1DSolver`) |
+| | Prototype (removed) | Solver (`TriSN2D1DSolver`) |
 |---|---|---|
 | Planes | one Python solver per distinct layer, one group at a time | all layers in **one** planar `TriSNTransportSolver` on a stacked grid |
 | Outer iteration | power iteration around a GMRES fixed-source solve | **3D CMFD**: radial faces drift-corrected to the S_N currents, axial faces the diffusion operator itself |
@@ -33,8 +33,9 @@ What is new is how they are solved, and what the planar solver now carries:
 | Engines | CPU LU / CPU levels | LU, levels, **GPU levels** (CUDA graphs) |
 | Radial boundary | vacuum, or periodic with LU | vacuum |
 
-The prototype stays in the code as the independent reference for the fixed
-point.
+The prototype was the independent reference for the SCB fixed point until its
+removal; a dense eigenproblem over plane responses, which gave the prototype's k
+within 1e-13, now is.
 
 ## Stacked planes
 
@@ -152,10 +153,10 @@ no 3D preconditioner.
 
 | Check | Reference | Result |
 |---|---|---|
-| Isotropic k and flux, both couplings, LU and levels | dense angular step equations assembled independently (prototype test module) | k within 1e-7 pcm |
+| Isotropic k and flux, both couplings, LU and levels | dense angular step equations assembled independently | k within 1e-7 pcm |
 | P2 scattering, 2 groups with upscatter, out-scatter axial D, LU and levels | **new** dense angular equations with the Legendre kernel `sum_l (2l+1) Sigma_s,l [P_l(O.O') + P_l(O.Obar')]/2` | k within 1e-7 pcm (isotropic dense solve differs by > 100 pcm) |
 | z-invariant layers, reflective ends, step/SCB, P0/P2 | original 2D `TriSNTransportSolver` | k within 2e-9, planes identical to 1e-8 |
-| SCB fixed point | prototype `SN2D1DSolver` (power iteration around GMRES) | k within 1e-9 |
+| Step and SCB fixed points | dense eigenproblem over the plane responses of the original 2D solver | k within 1e-9 |
 | Axial D rules | `transport_corrected(m).diffusion`, `1/(3 total)`, `m.diffusion` | 1e-14 |
 | Thin layers 2 / 8 / 32 | outer counts within 3; k converges in dz | pass |
 | GPU levels vs CPU, P0 and P2 | same solver on CPU | pass on GH200 (k within 2e-8) |

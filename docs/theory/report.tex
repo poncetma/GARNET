@@ -165,8 +165,8 @@ $w = \Dt A/(dV)$, and the cell balance becomes a stencil:
 (A\phi)_i = \Bigl(\Sigma_{r,i} + \sum_{f}w_f\Bigr)\phi_i - \sum_f w_f\,\phi_{\mathrm{nbr}(f)}.
 \end{equation}
 
-Table~\ref{tab:lattices} lists the geometry factors. The hexagonal and
-triangular coefficients follow from the face length, the centroid spacing and
+Table~\ref{tab:lattices} lists the geometry factors. The triangular
+coefficients follow from the face length, the centroid spacing and
 the cell area; they were checked against the code by direct derivation.
 
 \begin{table}[htbp]
@@ -180,16 +180,14 @@ Cartesian & box, spacing $\Delta$ & $\Delta^2$ & $\Delta$ & $\Dt/\Delta^2$ &
   $2D\alpha/(\Delta(\Delta\alpha + 2D))$\\
 triangular & equilateral, side $h$ & $h$ & $h/\sqrt3$ & $4\Dt/h^2$ &
   $8D\alpha/(h(h\alpha + 2\sqrt3D))$\\
-hexagonal & flat-to-flat pitch $p$ & $p/\sqrt3$ & $p$ & $2\Dt/(3p^2)$ &
-  $4D\alpha/(3p(p\alpha + 2D))$\\
 axial (prisms) & layer $\Delta z$ & cell base & $\Delta z$ & $\Dt/\Delta z^2$ &
   $2D\alpha/(\Delta z(\Delta z\alpha + 2D))$\\
 \hline
 \end{tabular}
 \end{center}
 \caption{Coupling coefficients and boundary terms on the structured lattices.
-Triangular and hexagonal faces are lengths per unit height; both lattices are
-extruded into prisms by the axial row.}
+Triangular faces are lengths per unit height; the lattice is extruded into
+prisms by the axial row.}
 \label{tab:lattices}
 \end{table}
 
@@ -262,8 +260,7 @@ out[:-1, :, :] -= wx * phi[1:, :, :]      # east
 The coupling arrays and the diagonal are built once per group with materials,
 masks and boundary terms folded in, so the loop has no branches and no index
 lists. The triangular lattice couples its two sublattices (``up'' and ``down''
-triangles) at three fixed offsets, the hexagonal lattice uses six
-axial-coordinate offsets, and extrusion adds the two axial terms. On a GPU the
+triangles) at three fixed offsets, and extrusion adds the two axial terms. On a GPU the
 Cartesian and triangular stencils run as one fused CuPy element-wise kernel each.
 Unstructured meshes use a padded neighbour table (ELLPACK) and a gather.
 
@@ -449,7 +446,7 @@ second order.
 
 With reflective boundaries there is no leakage and the flux is flat, so $k$ must
 equal $k_\infty = \kinfval$ exactly; Table~\ref{tab:reflective} shows the
-Cartesian, triangular-prism and hexagonal-prism operators within
+Cartesian and triangular-prism operators within
 $\reflMax$~pcm, the solver tolerance.
 
 \begin{table}[htbp]

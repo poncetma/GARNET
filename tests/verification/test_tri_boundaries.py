@@ -1,4 +1,4 @@
-"""Triangular / hex lattice boundaries and the discontinuity-factor adjoint.
+"""Triangular lattice boundaries and the discontinuity-factor adjoint.
 
 * With no active mask the lattice's outer in-plane edges must take the bc spec's
   in-plane axes (they used to be silently reflective: k = k_inf whatever bc
@@ -15,7 +15,6 @@ import numpy as np
 import pytest
 
 from garnet import k_infinite
-from garnet.hex import HexDiffusionEigenSolver, HexGrid
 from garnet.materials import Material
 from garnet.tri import TriDiffusionEigenSolver, TriGrid
 
@@ -66,32 +65,6 @@ def test_tri_axial_mask_face_is_robin():
                       bc=("reflective", "reflective", "vacuum"))
     k5 = k(5, 5)
     assert k(8, 5) == pytest.approx(k5, abs=1e-8)       # was 0.699 vs 0.580
-
-
-def _hex_k(shape, active=None, **kw):
-    g = HexGrid(shape=shape, pitch=1.0, height=float(shape[2]))
-    return HexDiffusionEigenSolver(g, [FUEL], np.zeros(shape, int), active=active,
-                                   device="cpu", **kw).solve(**TOL).k_eff
-
-
-def test_hex_unmasked_outer_faces_take_bc():
-    k_nomask = _hex_k((7, 7, 1), bc=("vacuum", "vacuum", "reflective"))
-    act = np.zeros((9, 9, 1), bool)
-    act[1:-1, 1:-1] = True
-    k_mask = _hex_k((9, 9, 1), active=act, mask_bc="vacuum",
-                    bc=("vacuum", "vacuum", "reflective"))
-    assert k_nomask < k_infinite(FUEL) - 0.1
-    assert k_nomask == pytest.approx(k_mask, abs=1e-8)
-    assert _hex_k((4, 4, 1), bc="reflective") == pytest.approx(k_infinite(FUEL), abs=1e-9)
-
-
-def test_hex_axial_mask_face_is_robin():
-    def k(nz, nact):
-        a = np.zeros((7, 7, nz), bool)
-        a[1:-1, 1:-1, :nact] = True
-        return _hex_k(a.shape, active=a, mask_bc="vacuum",
-                      bc=("reflective", "reflective", "vacuum"))
-    assert k(8, 5) == pytest.approx(k(5, 5), abs=1e-8)
 
 
 TWO_GROUP = [
