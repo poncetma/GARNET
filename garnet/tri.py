@@ -170,7 +170,7 @@ class TriGroupOperator:
         # down column 0's left edge meets up column nc-1 -- the v and h
         # families' missing faces, with the same pair weights.
         nr_, nc_ = grid.shape[0], grid.shape[1]
-        dfc = None if df is None else xp.asarray(df)
+        dfc = None if df is None or isinstance(df, tuple) else xp.asarray(df)
         a_vw = b_vw = a_hw = b_hw = None
         if self.periodic[0]:
             a_vw, b_vw = pair(Dd[0, :], Du[nr_ - 1, :],

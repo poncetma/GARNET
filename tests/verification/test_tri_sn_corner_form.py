@@ -152,6 +152,50 @@ def test_isotropic_moments_change_nothing_and_p2_does(core):
     assert abs(k(mats, 2) / p0 - 1) > 1e-3
 
 
+@pytest.mark.parametrize("engine", ["levels"])
+def test_partial_currents_equal_the_mesh_solvers_and_close_the_balance(core, engine):
+    """Both tallies on the same cells, computed from unrelated sweeps; the net
+    currents of every region balance its production and absorption. With sources
+    flat in each cell instead of the corner shape the balance misses by > 1e-3."""
+    reactor, mesh, b = core
+    order = _order(mesh, reactor)
+    solver = _solver(reactor, engine=engine)
+    a = solver.solve(**TIGHT)
+    regions = np.zeros(reactor.active.shape, int)
+    centers = np.empty(regions.shape + (2,))
+    centers[reactor.active] = mesh.mesh.centroid[order]
+    middle = mesh.mesh.centroid.mean(axis=0)
+    regions[reactor.active] = (1 + (centers[reactor.active][:, 0] > middle[0])
+                               + 2 * (centers[reactor.active][:, 1] > middle[1]))
+    on_mesh = np.empty(mesh.mesh.n_cells, int)
+    on_mesh[order] = regions[reactor.active]
+    twin = MeshSNTransportSolver(mesh.mesh, mesh.materials, mesh.material_map, scheme="scb",
+                                 mix_material=mesh._mix_material, mix_weight=mesh._mix_weight,
+                                 device="cpu")
+    b = twin.solve(**TIGHT)
+    ia, ba = solver.region_partial_currents(a, regions)
+    ib, bb = twin.region_partial_currents(b, on_mesh)
+    scale = a.flux[:, reactor.active].sum() / b.flux.sum()
+    assert set(ia) == set(ib) and set(ba) == set(bb) and len(ia) >= 8
+    top = max(np.abs(v).max() for v in ia.values())
+    for x, y in ((ia, ib), (ba, bb)):
+        for key in x:
+            np.testing.assert_allclose(x[key], scale * y[key], atol=1e-6 * top)
+    G, area = a.flux.shape[0], reactor.grid.cell_volume
+    phi = a.flux.reshape(G, -1)
+    fission = sum(solver.nsf[g].reshape(-1) * phi[g] for g in range(G)) / a.k_eff
+    for r in range(1, 5):
+        own = regions.reshape(-1) == r
+        gain = area * (fission[own].sum() - sum(
+            (solver.st[g].reshape(-1) * phi[g])[own].sum()
+            - sum((solver.scatter[g][h].reshape(-1) * phi[g])[own].sum()
+                  for h in range(G) if h != g and solver.scatter[g][h] is not None)
+            - (solver.ss_self[g].reshape(-1) * phi[g])[own].sum() for g in range(G)))
+        net = sum(v[:, 0].sum() - v[:, 1].sum() for (p, _), v in ia.items() if p == r)
+        net += (ba[r][:, 0] - ba[r][:, 1]).sum() if r in ba else 0.0
+        assert net == pytest.approx(gain, abs=1e-6 * top)
+
+
 def test_refusals(core):
     reactor, _, _ = core
     with pytest.raises(ValueError, match="scb_form"):
@@ -162,8 +206,7 @@ def test_refusals(core):
         _solver(reactor, engine="levels", sweep="fused")
     solver = _solver(reactor, engine="levels")
     result = solver.solve()
-    for call in (solver._t_check, lambda: solver.steady_psi(0, result.flux[0]),
-                 lambda: solver.region_partial_currents(result, reactor.material_map)):
+    for call in (solver._t_check, lambda: solver.steady_psi(0, result.flux[0])):
         with pytest.raises(Unsupported, match="scb_form"):
             call()
     k = reactor.steady("sn", device="cpu", transport=SN(scheme="scb"),

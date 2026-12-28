@@ -477,8 +477,9 @@ class SphDfNode:
     (``UnstructuredDiffusionSolver``, e.g. a drum-band refined mesh).
     """
 
-    def __init__(self, kind, zones, boundary, device="cpu", tol=None, **geo):
+    def __init__(self, kind, zones, boundary, device="cpu", tol=None, interfaces=None, **geo):
         self.kind, self.zones, self.boundary = kind, zones, list(boundary)
+        self.interfaces = None if interfaces is None else [tuple(p) for p in interfaces]
         self.device = device
         self.tol = dict(tol_k=1e-11, tol_source=1e-10) if tol is None else dict(tol)
         self.geo = geo
@@ -486,8 +487,12 @@ class SphDfNode:
 
     @classmethod
     def raster(cls, zones, boundary, grid, active, mix_weight=None, mask_bc="vacuum",
-               device="cpu", wielandt_shift=None, tol=None):
-        return cls("raster", zones, boundary, device, tol, grid=grid, active=active,
+               device="cpu", wielandt_shift=None, tol=None, interfaces=None):
+        """``interfaces``: zone pairs (a, b) that carry discontinuity factors
+        (:func:`zone_interfaces`). The node then takes their log ratios
+        ln(f_a / f_b) (I, G) as a third argument and also returns the net
+        current from a to b and the exchange current phi_s / 4, both (I, G)."""
+        return cls("raster", zones, boundary, device, tol, interfaces, grid=grid, active=active,
                    mix_weight=mix_weight, mask_bc=mask_bc, wielandt_shift=wielandt_shift)
 
     @classmethod
@@ -507,8 +512,41 @@ class SphDfNode:
         w = self.geo["mix_weight"] if self.kind == "raster" else self.geo["problem"].mix_weight
         return dict(mix_material=z.mix_region_map, mix_weight=w)
 
-    def solve_full(self, materials, gamma=None):
-        """(cell flux (G, *shape), k, boundary leakage (B, G))."""
+    def face_df(self, log_ratio):
+        """The operator's per-face factors of one group: exp(+-ln(f_a/f_b)/2) on
+        the two sides of every face of an interface, 1 elsewhere."""
+        table = np.ones((self.zones.n_zones,) * 2)
+        a, b = np.array(self.interfaces, dtype=int).reshape(-1, 2).T
+        table[a, b], table[b, a] = np.exp(0.5 * log_ratio), np.exp(-0.5 * log_ratio)
+        out = ()
+        for left, right in _raster_faces(np.asarray(self.zones.region_map)):
+            out += (table[left, right], table[right, left])
+        return out
+
+    def _interface_currents(self, op, flux, active):
+        """(net current a to b, exchange current phi_s / 4), one group, (I,)."""
+        Z = self.zones.n_zones
+        a, b = np.array(self.interfaces, dtype=int).reshape(-1, 2).T
+        index = np.full((Z, Z), -1)
+        index[a, b], index[b, a] = np.arange(a.size), np.arange(a.size)
+        sign = np.zeros((Z, Z))
+        sign[a, b], sign[b, a] = 1.0, -1.0
+        net, exchange = np.zeros(a.size), np.zeros(a.size)
+        pairs = zip(_raster_faces(np.asarray(self.zones.region_map)), _raster_faces(flux),
+                    _raster_faces(np.asarray(active, bool)),
+                    ((op.a_hyp, op.b_hyp), (op.a_v, op.b_v), (op.a_h, op.b_h)))
+        for (rl, rr), (pl, pr), (al, ar), (wa, wb) in pairs:
+            use = (index[rl, rr] >= 0) & al & ar
+            i, s = index[rl, rr][use], sign[rl, rr][use]
+            J = (asnumpy(wa) * pl - asnumpy(wb) * pr)[use] * op.face_area * op.j_scale
+            net += np.bincount(i, weights=s * J, minlength=a.size)
+            exchange += np.bincount(i, weights=0.125 * op.face_area * (pl + pr)[use],
+                                    minlength=a.size)
+        return net, exchange
+
+    def solve_full(self, materials, gamma=None, log_df=None):
+        """(cell flux (G, *shape), k, boundary leakage (B, G)), and with
+        interfaces the net and exchange currents (I, G)."""
         z = self.zones
         G = materials[0].n_groups
         region = np.asarray(z.region_map)
@@ -523,15 +561,26 @@ class SphDfNode:
             geo = self.geo
             shift = ({} if not geo["wielandt_shift"]
                      else dict(wielandt_shift=geo["wielandt_shift"]))
+            linked = self.interfaces is not None
+            extra = self._mix()
+            if linked:
+                log_df = (np.zeros((len(self.interfaces), G)) if log_df is None
+                          else np.asarray(log_df, dtype=float))
+                extra.update(df=[self.face_df(log_df[:, g]) for g in range(G)],
+                             linear_solver="bicgstab")
             s = TriDiffusionEigenSolver(geo["grid"], materials, region, active=geo["active"],
                                         mask_bc=geo["mask_bc"], device=self.device,
-                                        bcf=bcf, **self._mix())
+                                        bcf=bcf, **extra)
             r = s.solve(state0=last["state"], k_guess=last["k"], **shift, **self.tol)
             last["state"], last["k"] = [r.flux[g] for g in range(G)], r.k_eff
             flux = r.flux_numpy
             leak = np.array([tri_boundary_leakage(s.ops[g], flux[g], region, z.n_zones,
                                                   geo["active"])[self.boundary]
                              for g in range(G)]).T
+            if linked:
+                found = [self._interface_currents(s.ops[g], flux[g], geo["active"])
+                         for g in range(G)]
+                return (flux, r.k_eff, leak) + tuple(np.array(x).T for x in zip(*found))
             return flux, r.k_eff, leak
         from .mesh import UnstructuredDiffusionSolver
         q = self.geo["problem"]
@@ -545,15 +594,52 @@ class SphDfNode:
                          for g in range(G)]).T
         return flux, r.k_eff, leak
 
-    def __call__(self, materials, gamma=None):
+    def __call__(self, materials, gamma=None, log_df=None):
         from .sph import region_average
-        flux, k, leak = self.solve_full(materials, gamma)
+        flux, k, leak, *currents = self.solve_full(materials, gamma, log_df)
         avg = region_average(flux, self.zones.region_map, cell_volume=self._cell_volume(),
                              **self._mix())
         R = self.zones.n_zones
         if avg.shape[0] < R:
             avg = np.vstack([avg, np.zeros((R - avg.shape[0], avg.shape[1]))])
-        return avg, k, leak
+        return (avg, k, leak, *currents)
+
+
+def _raster_faces(field):
+    """The two sides of every interior face family of a triangular raster, in
+    the operator's order: hypotenuse, rows, columns (down side, up side)."""
+    down, up = field[:, :, 0], field[:, :, 1]
+    return ((down, up), (down[1:, :], up[:-1, :]), (down[:, 1:], up[:, :-1]))
+
+
+def zone_interfaces(zones: EquivalenceZones, active, touching=None) -> list:
+    """Sorted pairs (a < b) of raster zones that share a face; ``touching``
+    keeps the pairs with at least one of these zones."""
+    found = set()
+    for (rl, rr), (al, ar) in zip(_raster_faces(np.asarray(zones.region_map)),
+                                  _raster_faces(np.asarray(active, bool))):
+        use = al & ar & (rl != rr)
+        pairs = np.sort(np.stack([rl[use], rr[use]], axis=1), axis=1)
+        found |= set(map(tuple, np.unique(pairs, axis=0).tolist()))
+    if touching is not None:
+        keep = set(int(z) for z in touching)
+        found = {p for p in found if keep & set(p)}
+    return sorted(found)
+
+
+def reference_interface_currents(sn_solver, sn_result, fine_zones: EquivalenceZones,
+                                 interfaces, boundary):
+    """Reference currents of an S_N solve on zone surfaces: (net current a to b
+    of each pair in ``interfaces`` (I, G), outgoing current through the vacuum
+    boundary of each zone in ``boundary`` (B, G)). ``sn_solver``: a
+    :class:`garnet.TriSNTransportSolver` or a mesh S_N solver
+    (``region_partial_currents``), with the zones on its cells."""
+    inner, outer = sn_solver.region_partial_currents(sn_result, np.asarray(fine_zones.region_map))
+    G = np.shape(sn_result.flux)[0]
+    zero = np.zeros((G, 2))
+    net = [inner.get((a, b), zero) @ [1.0, -1.0] for a, b in interfaces]
+    return (np.array(net).reshape(-1, G),
+            np.array([outer.get(b, zero)[:, 0] for b in boundary]).reshape(-1, G))
 
 
 def reference_boundary_currents(sn_solver, sn_result, fine_zones: EquivalenceZones,

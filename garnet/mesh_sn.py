@@ -46,7 +46,7 @@ from scipy.sparse.linalg import LinearOperator, gmres, splu
 from ._coarse_cmfd import HOST_MAX_CELLS, CoarseOuterMixer
 from ._mesh_layers import LayeredMesh
 from ._mesh_sweep import LevelSweep
-from .backend import get_backend, resolve_device
+from .backend import asnumpy, get_backend, resolve_device
 from .linalg import amg_cycles
 from .materials import Material
 from .mesh import Mesh, MeshGrid
@@ -487,6 +487,55 @@ class MeshSNTransportSolver:
                           minlength=nb)
         J = np.bincount(self.up_face, weights=J, minlength=len(self.mesh.faces))
         return (phi, back, J, Jb) + kept
+
+    def region_partial_currents(self, result, region_map):
+        """Partial currents between regions and through the boundary, per group,
+        in the form and normalization of
+        :meth:`garnet.TriSNTransportSolver.region_partial_currents`:
+        ({(from, to): (G, 2)}, {region: (G, 2)}) of [J_out, J_in] for ``result``,
+        the last solve of this solver, by one more sweep per group."""
+        if self.adjoint:
+            raise ValueError("region_partial_currents is a forward tally; the adjoint "
+                             "solve carries the reversed angular flux")
+        regions = np.asarray(region_map).reshape(-1)
+        if regions.size != self.N:
+            raise ValueError(f"region_map needs one region per cell ({self.N})")
+        phi = getattr(self, "point_flux", None)
+        if phi is None or not np.allclose([self._cell_average(p) for p in phi], result.flux,
+                                          rtol=1e-12, atol=0.0):
+            raise ValueError("result is not the last solve of this solver")
+        home, G = self.home, self.G
+        nsf, chi = ([x.reshape(-1)[home] for x in field] for field in (self.nsf, self.chi))
+        fission = sum(nsf[g] * phi[g] for g in range(G)) / float(result.k_eff)
+        ends = np.array([f[:2] for f in self.mesh.faces], dtype=np.int64).reshape(-1, 2)
+        pair, across = regions[ends], regions[ends[:, 0]] != regions[ends[:, 1]]
+        owner = regions[np.array([f[0] for f in self.mesh.bfaces], dtype=np.int64)]
+        flow = self.up_v @ self._omega.T                               # (links, M)
+        exit_ = np.maximum(self.bd_v @ self._omega.T, 0.0)
+        interfaces, boundaries = {}, {}
+        for g in range(G):
+            q = chi[g] * fission + self._within(g, phi[g])
+            for gf in range(G):
+                if gf != g and self.scatter[gf][g] is not None:
+                    q = q + self.scatter[gf][g].reshape(-1)[home] * phi[gf]
+            _, _, _, net, psi = self._sweep(g, q, self._incoming[g], currents=True, keep_psi=True)
+            psi = asnumpy(psi).reshape(self.M, -1)
+            if self.engine == "levels":
+                psi = psi[:, self._levels.pad]
+            along = np.einsum("lm,ml,m->l", np.maximum(flow, 0.0), psi[:, self.up_a], self.w)
+            back = np.einsum("lm,ml,m->l", np.maximum(-flow, 0.0), psi[:, self.up_b], self.w)
+            along, back = (np.bincount(self.up_face, weights=x, minlength=len(ends))
+                           for x in (along, back))
+            out = np.bincount(self.bd_face, minlength=net.size, weights=np.einsum(
+                "lm,ml,m->l", exit_, psi[:, self.bd_a], self.w))
+            for (a, b), x, y in zip(pair[across].tolist(), along[across], back[across]):
+                interfaces.setdefault((a, b), np.zeros((G, 2)))[g] += (x, y)
+                interfaces.setdefault((b, a), np.zeros((G, 2)))[g] += (y, x)
+            for r in np.unique(owner):
+                own = owner == r
+                boundaries.setdefault(int(r), np.zeros((G, 2)))[g] = (
+                    out[own].sum(), (out - net)[own].sum())
+        return interfaces, boundaries
 
     # ---- diffusion operators: DSA and CMFD ------------------------------------
     def _diffusion_weight(self, g, thick=False):

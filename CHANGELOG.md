@@ -8,6 +8,16 @@ The work plan and its rationale are in
 
 ### Added
 
+- **SPH-DF with factors between zones:** `sph_bcf_correct(...,
+  reference_interface_current=)` adds discontinuity factors on surfaces
+  between zones to the boundary ones, and `SphDfNode.raster(...,
+  interfaces=)`, `zone_interfaces` and `reference_interface_currents`
+  (`garnet.equivalence`) supply the node solve and the reference
+  ([docs](docs/model_api.md), tests/verification/test_sph_df_interfaces.py).
+- **Reference currents from corner SCB and mesh S_N:**
+  `region_partial_currents` works with `scb_form="corner"` and on
+  `MeshSNTransportSolver`.
+
 - **`extrude_mesh(mesh, z, tags=)`:** a 2-D mesh made into whole 3-D layers
   between the heights `z`, with polygons of any number of sides and hanging
   nodes, so drums meshed along their arc can be solved in 3-D
@@ -787,6 +797,9 @@ The work plan and its rationale are in
   each legacy module had a same-named module in the main suite.
 
 ### Fixed
+
+- **Per-face discontinuity factors on triangles:** `TriDiffusionEigenSolver(df=)`
+  with the output of `face_df_from_pairs` stopped with a shape error.
 
 - **S_N steps with the step CMFD could stop early:** up to 13 `tol_step` off
   in power on a small prism core. A step now also waits for its coarse

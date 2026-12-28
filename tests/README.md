@@ -201,6 +201,7 @@ data. No external data is needed except where marked `ext`.
 | `test_kappa_consistency.py` | κΣf in the power edit, SPH homogenization and mixed cells; fissile materials with and without κΣf rejected | |
 | `test_sph.py` | SPH pipeline: reaction-rate preserving homogenization, fixed-`k` and flux-volume formulations on reflective and vacuum colorsets, `v / mu` kinetics, r-z volumes | |
 | `test_sph_df.py` | SPH with boundary discontinuity factors (SPH-DF) reproduces k where flux-volume SPH cannot | |
+| `test_sph_df_interfaces.py` | SPH-DF with discontinuity factors between zones: k, every zone rate and every current of an S_N reference; a drum smeared over its hexagon has no solution |
 | `test_equivalence.py` | drum-band meshes, equivalence zones and SPH-DF node models on a six-drum `HexLattice` | |
 | `test_sphdf_table.py` | tabulated SPH-DF in drum angle (`SphDfTable`) | |
 | `test_hpmr_zones.py` | HP-MR assembly zones: same numbering and volumes on every raster | |

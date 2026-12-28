@@ -987,6 +987,15 @@ out = sph_bcf_correct(hm, ref_flux, J_ref, node, region_volume=ref_vol)
 # out.corrected_materials, out.factors (SPH), out.bcf (boundary factors per zone, group)
 ```
 
+- **Factors between zones.** `SphDfNode.raster(..., interfaces=pairs)` and
+  `sph_bcf_correct(..., reference_interface_current=J)` add a discontinuity
+  factor on the surface of each zone pair, so that the reference current
+  crosses it; `zone_interfaces` lists the pairs and
+  `reference_interface_currents` tallies them. Choose the pairs with care: a
+  zone whose whole surface is matched gains nothing from an SPH factor, and
+  the current through a surface is limited by the zone's own flux shape.
+  Factors that run to their bounds mean that no solution exists, for
+  example for a drum smeared over its whole hexagon.
 - **Containment transfer.** `inherit_zones` gives every reference cell the zone
   of the node cell that contains it. It is exact when the reference refines
   the node mesh by an integer factor (a multiple of `2**levels` for a

@@ -2158,7 +2158,6 @@ class TriSNTransportSolver:
         height and unit source normalization of ``result.flux``. Levels engine
         only (the LU engine keeps no angular-flux buffer).
         """
-        self._cell_form_only("region_partial_currents")
         if self.adjoint:
             raise Unsupported("region_partial_currents is a forward tally; the "
                               "adjoint solve carries the reversed angular flux")
@@ -2168,6 +2167,10 @@ class TriSNTransportSolver:
         phi = [np.asarray(asnumpy(result.flux[g]), float).reshape(-1) for g in range(G)]
         fs = sum(self.nsf[g].reshape(-1) * phi[g] for g in range(G)) / float(result.k_eff)
         interfaces, boundaries = {}, {}
+        if self._corner:
+            # sources with the corner shape of the solution, not the cell averages
+            self._corner_follow(phi)
+            fission = self._corner_fission(fs, self.nsf)
         # Both schemes return current densities per unit edge length, so the
         # edge length h converts them to currents (checked against the global
         # balance: boundary tally = production/k - absorption in every group,
@@ -2178,7 +2181,12 @@ class TriSNTransportSolver:
             for gf in range(G):
                 if gf != g and self.scatter[gf][g] is not None:
                     q = q + self.scatter[gf][g].reshape(-1) * phi[gf]
-            if self._aniso:
+            if self._corner:
+                qc = (self._corner_external(g, fission, self.chi, self.scatter)
+                      + self._cfield(self.ss_self[g]) * self._cphi[g])
+                S = self._corner_moment_source(g, exclude_self=False) if self._aniso else None
+                self._corner_sweep(g, qc, S)
+            elif self._aniso:
                 if self._last_moments is None:
                     raise ValueError("no anisotropic moments: solve() first")
                 ang = self._expand(self._moment_source(g, self._last_moments,
@@ -2221,31 +2229,28 @@ class TriSNTransportSolver:
         Jout = np.asarray(Jout)
         Jin = np.asarray(Jin)
         L = self.h if edge_length is None else float(edge_length)
-        act = self.active
+        act = (np.ones((self.nr, self.nc, 2), bool) if self.active is None
+               else np.asarray(self.active, bool).reshape(self.nr, self.nc, 2))
+        I, J = np.meshgrid(np.arange(self.nr), np.arange(self.nc), indexing="ij")
         interfaces, boundaries = {}, {}
         for k, (t, di, dj, tn, _n) in enumerate(_EDGES):
-            for i in range(self.nr):
-                ii = i + di
-                for j in range(self.nc):
-                    jj = j + dj
-                    o = float(Jout[k, i, j]) * L
-                    n = float(Jin[k, i, j]) * L
-                    if o == 0.0 and n == 0.0:
-                        continue
-                    rs = int(reg[i, j, t])
-                    inside = (0 <= ii < self.nr) and (0 <= jj < self.nc)
-                    nbr_ok = inside and (act is None or bool(act[ii, jj, tn]))
-                    if not nbr_ok:                      # outer / masked boundary
-                        b = boundaries.setdefault(rs, [0.0, 0.0])
-                        b[0] += o
-                        b[1] += n
-                        continue
-                    rn = int(reg[ii, jj, tn])
-                    if rn == rs:                        # interior to a region
-                        continue
-                    e = interfaces.setdefault((rs, rn), [0.0, 0.0])
-                    e[0] += o
-                    e[1] += n
+            ii, jj = I + di, J + dj
+            inside = (ii >= 0) & (ii < self.nr) & (jj >= 0) & (jj < self.nc)
+            to = np.full((self.nr, self.nc), -1, dtype=np.int64)     # -1: outer or masked
+            to[inside] = np.where(act[ii[inside], jj[inside], tn],
+                                  reg[ii[inside], jj[inside], tn], -1)
+            use = ((Jout[k] != 0.0) | (Jin[k] != 0.0)) & (to != reg[:, :, t])
+            if not use.any():
+                continue
+            pairs, where = np.unique(np.stack([reg[:, :, t][use], to[use]], axis=1),
+                                     axis=0, return_inverse=True)
+            sums = [np.bincount(where.reshape(-1), weights=v[k][use] * L, minlength=len(pairs))
+                    for v in (Jout, Jin)]
+            for (rs, rn), o, n in zip(pairs.tolist(), *sums):
+                e = (boundaries.setdefault(rs, [0.0, 0.0]) if rn < 0
+                     else interfaces.setdefault((rs, rn), [0.0, 0.0]))
+                e[0] += float(o)
+                e[1] += float(n)
         return interfaces, boundaries
 
     def _currents_from_psi_dev(self, psi):

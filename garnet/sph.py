@@ -538,6 +538,9 @@ class SphResult:
     converged: bool                  # residual <= tol (sph_correct); see each solver
     # Set only by sph_bcf_correct: the per-region boundary coefficients.
     bcf: np.ndarray = None
+    # ... and with interfaces, the (I, G) log ratios ln(f_a / f_b) of their
+    # discontinuity factors.
+    log_df: np.ndarray = None
     # Set by sph_correct. residual is the largest |log| mismatch of the SPH
     # conditions at the returned factors (and |log(k / k_ref)| for
     # normalization="none"): a measured quantity, not a solver flag. For
@@ -1057,8 +1060,8 @@ def _fixed_k_anderson(prob, x0, phi0, k0, ln_ref, k_ref, tol, max_iter, depth,
 
 def sph_bcf_correct(homogenized_materials, reference_region_flux,
                     reference_boundary_current, solve, *, region_volume,
-                    sph_regions=None, tol=1e-7, max_iter=300, depth=5, relax=1.0,
-                    verbose=False) -> SphResult:
+                    sph_regions=None, reference_interface_current=None, tol=1e-7,
+                    max_iter=300, depth=5, relax=1.0, verbose=False) -> SphResult:
     """SPH factors plus boundary discontinuity factors, flux-volume normalized.
 
     The hybrid SPH-DF method of Laboure et al. (Ann. Nucl. Energy 128 (2019)
@@ -1096,6 +1099,22 @@ def sph_bcf_correct(homogenized_materials, reference_region_flux,
     gamma within exp(-30) .. exp(8): a gamma at its upper bound with the
     leakage still short marks an infeasible condition, while gamma of 1e-6
     and below is legitimate for a boundary zone shadowed by an absorber.
+
+    Interface discontinuity factors: ``reference_interface_current`` (I, G),
+    the reference net current through I surfaces between regions, adds one
+    unknown per surface and group, the ratio f_a / f_b of the factors on its
+    two sides (only the ratio enters the face law), and the condition
+    c J(mu, gamma, f) = J_ref. ``solve`` then takes the log ratios as a third
+    argument (I, G) and returns two more arrays (I, G): the coarse net current
+    and a positive exchange current (the one-way flow phi_s / 4 through the
+    surface) that scales the mismatch. ``sph_regions`` masks the regions that
+    keep SPH factors (all False for none). ``tol`` bounds the mismatch
+    relative to that one-way flow, which exceeds a zone's absorption: rates of
+    zones without SPH factors were about 40 times ``tol`` off. A region whose whole surface carries
+    matched currents has its rates fixed by its own balance, so an SPH factor
+    there is redundant: use SPH regions (say the fuel) and put factors on every
+    surface of the others. The normalization is then one constant for all
+    groups, since regions without SPH factors tie the groups together.
     """
     ref = np.asarray(reference_region_flux, dtype=float)
     R, G = ref.shape
@@ -1106,7 +1125,15 @@ def sph_bcf_correct(homogenized_materials, reference_region_flux,
     if Jref.ndim != 2 or Jref.shape[1] != G:
         raise ValueError(f"reference_boundary_current must be (B, {G}), got {Jref.shape}")
     B = Jref.shape[0]
-    live = _sph_live_set(ref, sph_regions)
+    Iref = (np.zeros((0, G)) if reference_interface_current is None
+            else np.asarray(reference_interface_current, dtype=float))
+    if Iref.ndim != 2 or Iref.shape[1] != G:
+        raise ValueError(f"reference_interface_current must be (I, {G}), got {Iref.shape}")
+    linked = reference_interface_current is not None
+    if linked and sph_regions is not None and not np.any(sph_regions):
+        live = np.zeros(R * G, bool)
+    else:
+        live = _sph_live_set(ref, sph_regions)
     live2 = live.reshape(R, G)
     blive = (Jref > np.abs(Jref).max() * 1e-12).reshape(-1)
     nl, nb = int(live.sum()), int(blive.sum())
@@ -1114,8 +1141,10 @@ def sph_bcf_correct(homogenized_materials, reference_region_flux,
     ln_J = np.log(Jref.reshape(-1)[blive])
     ref_norm = (V[:, None] * ref * live2).sum(axis=0)              # (G,)
     state = {"n": 0, "best": None}
-    lo = np.concatenate([np.full(nl, -_MAX_ABS_LOG_FACTOR), np.full(nb, _MIN_LOG_BCF)])
-    hi = np.full(nl + nb, _MAX_ABS_LOG_FACTOR)
+    ni = Iref.size
+    lo = np.concatenate([np.full(nl, -_MAX_ABS_LOG_FACTOR), np.full(nb, _MIN_LOG_BCF),
+                         np.full(ni, -_MAX_ABS_LOG_FACTOR)])
+    hi = np.full(nl + nb + ni, _MAX_ABS_LOG_FACTOR)
 
     def evaluate(x):
         x = np.clip(x, lo, hi)
@@ -1123,25 +1152,39 @@ def sph_bcf_correct(homogenized_materials, reference_region_flux,
         mu[live] = np.exp(x[:nl])
         mu = mu.reshape(R, G)
         gam = np.ones(B * G)
-        gam[blive] = np.exp(x[nl:])
+        gam[blive] = np.exp(x[nl:nl + nb])
         gam = gam.reshape(B, G)
+        ratio = x[nl + nb:].reshape(Iref.shape)
         mats = [_scale_material(homogenized_materials[i], mu[i]) for i in range(R)]
-        phi, k, leak = solve(mats, gam)
+        if linked:
+            phi, k, leak, current, exchange = solve(mats, gam, ratio)
+        else:
+            phi, k, leak = solve(mats, gam)
         phi = np.asarray(phi, dtype=float).reshape(R, G)
         leak = np.asarray(leak, dtype=float).reshape(B, G)
         state["n"] += 1
-        c = ref_norm / np.maximum((V[:, None] * phi * live2).sum(axis=0), 1e-300)
+        if linked:
+            c = np.full(G, (V @ ref).sum() / (V @ phi).sum())
+        else:
+            c = ref_norm / np.maximum((V[:, None] * phi * live2).sum(axis=0), 1e-300)
         cphi = (c[None, :] * phi).reshape(-1)[live]
         cl = (c[None, :] * leak).reshape(-1)[blive]
         if np.any(cphi <= 0) or np.any(cl <= 0):
             return None
         f = np.concatenate([ln_ref - np.log(cphi) - x[:nl], ln_J - np.log(cl)])
+        if linked:
+            current, exchange = (np.asarray(v, dtype=float).reshape(Iref.shape)
+                                 for v in (current, exchange))
+            f = np.concatenate([f, ((Iref - c * current) / (c * exchange)).reshape(-1)])
         res = float(np.abs(f).max()) if f.size else 0.0
         if state["best"] is None or res < state["best"][0]:
-            state["best"] = (res, x.copy(), mats, mu, gam, k)
+            state["best"] = (res, x.copy(), mats, mu, gam, k, ratio.copy())
         if verbose:
             i = int(np.argmax(np.abs(f))) if f.size else 0
-            if i < nl:
+            if i >= nl + nb:
+                s, g = divmod(i - nl - nb, G)
+                worst = f"ln(fa/fb)[{s},{g}]={ratio[s, g]:.3g}"
+            elif i < nl:
                 r, g = divmod(int(np.flatnonzero(live)[i]), G)
                 worst = f"mu[{r},{g}]={mu[r, g]:.3g}"
             else:
@@ -1152,7 +1195,7 @@ def sph_bcf_correct(homogenized_materials, reference_region_flux,
                   f"  worst {worst}  gamma {gam.min():.3g}..{gam.max():.3g}", flush=True)
         return f, res
 
-    x = np.zeros(nl + nb)
+    x = np.zeros(nl + nb + ni)
     X, F = [], []
     for _ in range(max_iter):
         out = evaluate(x)
@@ -1167,9 +1210,12 @@ def sph_bcf_correct(homogenized_materials, reference_region_flux,
             X.pop(0)
             F.pop(0)
         x = np.clip(_anderson_step(X, F, relax), lo, hi)
-    res, x, mats, mu, gam, k = state["best"]
+    if state["best"] is None:
+        raise RuntimeError("the coarse solve gave a flux or leakage that is not positive")
+    res, x, mats, mu, gam, k, ratio = state["best"]
     return SphResult(corrected_materials=mats, factors=mu, k_eff=k,
                      iterations=state["n"], converged=bool(res <= tol), bcf=gam,
+                     log_df=ratio if linked else None,
                      residual=res, normalization="flux-volume")
 
 
