@@ -438,7 +438,7 @@ Registry: 3234 cells (1426 yes, 1798 no, 10 partial) over 6 model kinds, 11 meth
 | GPU (device='gpu'): steady and a null transient (`gpu`) | yes* | no [1]* | no [1]* | no [1]* | no [1]* | no [1]* | no [1]* |
 
 1. MeshModel is diffusion only (steady, adjoint, transient): no SP_N/SDP_N or S_N on unstructured meshes
-2. MeshModel takes one boundary law on every boundary face
+2. MeshModel.set_boundary takes one law for every boundary face (a mesh made by Model.refine keeps its model's laws, side by side)
 3. transport= applies to the S_N methods (its SN settings, scattering_order among them); diffusion and SP_N/SDP_N take transport-corrected isotropic data
 4. MeshModel.transient solves its own initial state (initial_steady is not reused on meshes)
 5. precursor drift needs a Grid or a TriGrid (unstructured meshes: not yet)

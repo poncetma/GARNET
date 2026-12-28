@@ -308,6 +308,8 @@ data. No external data is needed except where marked `ext`.
 | `test_model_transport_api.py` | `steady(method="sn")` and `"hybrid-sn"` equal the hand-built engines; boundary mapping | device |
 | `test_model_coupling_api.py` | `stepper()` = `transient()`; `precice_participant`, `moose_app`; `steady(method="sn-2d1d")` | device |
 | `test_model_cart2d1d_radial_bc.py` | `Model.set_boundary` reflective x/y faces through `steady`/`transient(method="sn-2d1d")`: symmetry halves and quarters (low and high faces) against the full model, k and flux to round-off (FD diffusion and nodal SP3 axial), the transient's reflective sweeps (batched and fused, per-ordinate source) against the unfolded vacuum sweep, the quarter's transient against the full one; the model route = the direct `CartSN2D1DSolver(radial_bc=)` call; refusals | gpu (one test) |
+| `test_model_refine.py` | `Model.refine`: structured solves under no and uniform splitting, order and balance across hanging nodes, what carries over | |
+| `test_lattice_refine_mesh.py` | `TriReactor.refine`, `HexLattice.refine_mesh`: the finer lattice under uniform splitting, convergence of a refined drum band | |
 | `test_model_mesh_kinetics.py` | `MeshModel` adjoint and transient through the model | |
 | `test_model_analysis_api.py` | analysis wrappers (worth, effective kinetics, homogenization, SPH) equal the low-level calls | device |
 | `test_model_analysis_extras.py` | noise detectors, SPH-DF, coupled `critical_angle`, SP_N `transport_region` | |

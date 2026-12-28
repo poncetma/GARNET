@@ -331,7 +331,8 @@ RULES = [
     _no("MeshModel", "diffusion", "effective_kinetics",
         "MeshModel has no effective kinetics", _AN),
     _no("MeshModel", "*", "per_face_boundaries",
-        "MeshModel takes one boundary law on every boundary face", _MESH),
+        "MeshModel.set_boundary takes one law for every boundary face (a mesh made by "
+        "Model.refine keeps its model's laws, side by side)", _MESH),
     _no("MeshModel", "*", "precursor_flow",
         "precursor drift needs a Grid or a TriGrid (unstructured meshes: not yet)", _DRIFT),
     # MeshModel.transient(): the method first, then its other refusals

@@ -851,6 +851,47 @@ absorber. This reproduces `garnet.benchmarks.build_hpmr2d`'s polar drum model
 exactly; see `examples/hpmr_hexlattice.py`, which builds the full HP-MR
 microreactor — 55 assemblies and 12 drums — and sweeps the worth curve.
 
+### Refining part of a Cartesian model (`Model.refine`)
+
+```python
+mesh = core.refine("absorber", levels=2)                  # by material name
+mesh = core.refine(lambda c: c[0] < 20 and c[1] < 20)     # by cell centre (cm)
+mesh = core.refine(mask, levels=1, axial=True)            # by mask, layers split too
+mesh.steady()
+```
+
+Each selected cell is split into `2**levels` x `2**levels`; neighbours are
+split as needed so that cells sharing a face differ by one level at most. The
+result is a `MeshModel` with the model's materials, volume mix, kinetics and
+the boundary law of each side, so it solves diffusion (steady, adjoint,
+transient), not SP_N or S_N yet. `levels=0` gives the structured k, and
+splitting every cell gives the finer grid's. Hanging nodes keep the scheme at
+second order as long as the mesh solver's non-orthogonal correction stays on
+(the default). A split cell has the composition of the whole one: for a
+geometry finer than the coarse cells, paint the result (`mesh.add_box`,
+`mesh.assign`). `mesh.parent` and `mesh.level` map its cells to the model's.
+
+Triangular models do the same: `reactor.refine(where, levels)` on a
+`TriReactor` (4 triangles per level, prism layers whole unless `axial=True`),
+and on the lattice itself
+
+```python
+mesh = lattice.refine_mesh("drums", levels=2)      # the band the drum arcs sweep
+mesh = lattice.refine_mesh("fuel", levels=1)       # or any `where` of refine()
+```
+
+where the parts take their composition from the lattice built at
+`refine * 2**level`: exact drum area fractions and hexagon edges, and axial
+regions at the finer layers. (`refine` is the lattice's resolution, hence the
+other name.)
+
+**Refining one region alone can move k away from the answer.** The errors of
+two regions may cancel on the coarse mesh. On a 7-hexagon core with one drum,
+refine 3, the drum band contributes about -600 pcm and the rest +350; with the
+band split twice the +350 remains. Refine the base as well: with the band
+split, k is 343, 88 and 20 pcm from the refine 24 lattice at base refine 3, 6
+and 12.
+
 ### Refining the drum band (`build_mesh`)
 
 A 1 cm absorber arc needs drum cells of about 2 cm or less before the model is

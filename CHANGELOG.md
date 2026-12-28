@@ -8,6 +8,19 @@ The work plan and its rationale are in
 
 ### Added
 
+- **`Model.refine(where=, levels=, axial=)`:** a 2-D or 3-D Cartesian model
+  with the selected cells (a mask, a callable on the cell centre, material
+  names) split 2**levels times per edge, as a `MeshModel` with hanging nodes;
+  neighbours differ by one level at most. Materials, volume mix, kinetics and
+  each side's boundary law carry over. Diffusion only, as every `MeshModel`
+  ([docs](docs/model_api.md#refining-part-of-a-cartesian-model-modelrefine),
+  tests/verification/test_model_refine.py).
+  `UnstructuredDiffusionSolver(alpha_boundary=)` also takes one law per
+  boundary face. `TriReactor.refine(...)` does the same on triangles and
+  prisms, and `HexLattice.refine_mesh(where="drums", levels=, axial=)` with
+  the drums and axial regions resolved at the finer cells
+  (tests/verification/test_lattice_refine_mesh.py).
+
 - **2D/1D step CMFD:** `TransientSN2D1DSolver(step_acceleration=)`, "auto"
   (default: on, except on steps with moving fuel), "cmfd" or "none", on
   triangles (`lu` and `levels`, step and SCB) and Cartesian planes, with every

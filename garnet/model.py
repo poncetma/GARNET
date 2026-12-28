@@ -1905,6 +1905,35 @@ class Model(_CoupledModel):
         self._bc = boundary
         return self
 
+    def refine(self, where=None, levels: int = 1, *, axial: bool = False) -> "MeshModel":
+        """This model with some cells split, as a :class:`MeshModel`.
+
+        Every selected cell becomes 2**levels x 2**levels cells; on a 3-D model
+        the layers stay whole unless ``axial=True`` splits them as often. Cells
+        around the selection are split too where needed for face neighbours to
+        differ by at most one level, the hanging nodes of the interfaces being
+        coupled conservatively.
+
+        where  : the cells, as a boolean mask (shape ``cells``; on a 3-D model
+                 also (nx, ny), every layer), a callable ``centre -> bool``
+                 (centre an (x, y[, z]) array in cm), or a material name or list
+                 of names (their cells, volume-mixed ones included). ``None``:
+                 all.
+        levels : 0 (the structured mesh as it is, same k) or more.
+
+        Materials, volume mixes, kinetics and the boundary law of every side
+        carry over: a split cell's parts have its composition. Paint after
+        refining (:meth:`MeshModel.add_box`, :meth:`MeshModel.assign`) for a
+        geometry the coarse cells do not resolve. ``.parent`` of the result is
+        the flat (C-order) index of the cell each mesh cell lies in, ``.level``
+        its split level. Later changes of this model do not reach the result,
+        and a thermal configuration is not carried over (a MeshModel has
+        none). It solves what a MeshModel solves: diffusion, steady, adjoint
+        and transient.
+        """
+        from .local_refinement import refine_model
+        return refine_model(self, where, levels, axial)
+
     @property
     def material_map(self) -> np.ndarray:
         """Per-cell material index, squeezed to the model's dimension."""
@@ -2151,6 +2180,11 @@ class CylindricalModel(Model):
 
     add_region = add_box
 
+    def refine(self, *args, **kwargs):
+        """Not available on r-z models (annular cells): raises."""
+        raise NotImplementedError("refine is not available on a CylindricalModel; "
+                                  "give it more cells")
+
     def set_boundary(self, spec=None, *, r=None, z=None) -> "CylindricalModel":
         """Set the outer radial and axial boundaries; the axis is natural.
 
@@ -2213,6 +2247,8 @@ class MeshModel:
         self._mix_material = self._mix_weight = None
         self._kinetics = None
         self._bc = "vacuum"
+        # one law per boundary face and its report line (Model.refine), or None
+        self._face_bc = self._bc_text = None
         self._dim = self.mesh.coords.shape[1]
 
     def _index(self, material):
@@ -2305,7 +2341,15 @@ class MeshModel:
             refuse(self, "diffusion", "per_face_boundaries")
         _albedo(spec)
         self._bc = spec
+        self._face_bc = self._bc_text = None
         return self
+
+    def _boundary_law(self):
+        """What the mesh solvers take: one Robin coefficient, or a law per face."""
+        return _albedo(self._bc) if self._face_bc is None else self._face_bc
+
+    def _boundary_line(self):
+        return self._bc_text or f"all faces: {self._bc}"
 
     @property
     def materials(self):
@@ -2388,7 +2432,7 @@ class MeshModel:
             solve_materials, solve_map = per_cell_blended_materials(
                 self._materials, self._cellmat, self._mix_material, self._mix_weight)
         solver = UnstructuredDiffusionSolver(self.mesh, solve_materials, solve_map,
-            **solver_options(dict(alpha_boundary=_albedo(self._bc), device=device),
+            **solver_options(dict(alpha_boundary=self._boundary_law(), device=device),
                              solver_kwargs))
         res = solver.solve(tol_k=tol_k, tol_source=tol_source, **solve_kw)
         out = ReactorResult(
@@ -2397,7 +2441,7 @@ class MeshModel:
             device=res.device, method="diffusion", flux=res.flux, materials=self._materials,
             cell_material=self._cellmat, cell_volume=self.mesh.area,
             mix_material=self._mix_material, mix_weight=self._mix_weight,
-            geometry_line=self._geometry_line(), boundary_line=f"all faces: {self._bc}")
+            geometry_line=self._geometry_line(), boundary_line=self._boundary_line())
         out.model = self
         out.raw = res
         return _keep(out, solver, keep_solver, solver_kwargs)
@@ -2425,7 +2469,7 @@ class MeshModel:
         from .mesh import MeshGrid
         options = dict(solver_kwargs or {})
         correction = options.pop("nonorthogonal_correction", True)
-        return MeshGrid(self.mesh, _albedo(self._bc), bool(correction)), options
+        return MeshGrid(self.mesh, self._boundary_law(), bool(correction)), options
 
     def _wrap_result(self, result, method="diffusion", adjoint=False, *, problem=None):
         materials, cells, mix, weight = (
@@ -2438,7 +2482,7 @@ class MeshModel:
             solve_seconds=result.solve_seconds, device=result.device, method=method,
             flux=flux, materials=materials, cell_material=cells, cell_volume=self.mesh.area,
             mix_material=mix, mix_weight=weight, adjoint=adjoint,
-            geometry_line=self._geometry_line(), boundary_line=f"all faces: {self._bc}")
+            geometry_line=self._geometry_line(), boundary_line=self._boundary_line())
         out.model = self
         out.raw = result
         return out
@@ -2459,7 +2503,7 @@ class MeshModel:
         material list (new Material objects whenever the cross sections
         change); ``at(t)`` is the raw ``(materials, cell_material[, mix,
         weight])`` escape hatch. Time controls go here as for
-        :meth:`Model.transient`. The boundary is the model's single Robin law.
+        :meth:`Model.transient`. The boundary is the model's own.
         ``solver_kwargs`` go to the transient solver, except
         ``nonorthogonal_correction`` (as for :meth:`steady`), which sets the
         mesh grid: k0 is then the forward steady k of the same setting.
@@ -2720,6 +2764,21 @@ class TriReactor(_CoupledModel):
                       and len(self.bc) == 3 else (self.bc, self.bc))
             self.bc = (*radial, z)
         return self
+
+    def refine(self, where=None, levels: int = 1, *, axial: bool = False) -> "MeshModel":
+        """This reactor with some triangles split, as a :class:`MeshModel`.
+
+        As :meth:`Model.refine`: every selected cell becomes 4**levels
+        triangles (prisms keep their layers unless ``axial=True``), with cells
+        around the selection split so that face neighbours differ by at most
+        one level. A mask has the grid's shape (or the plane's); a callable
+        gets the cell centre in cm. The parts have the whole cell's
+        composition: refine a :class:`HexLattice` itself
+        (:meth:`HexLattice.refine_mesh`) to resolve its drums. The core-edge
+        and z laws carry over; a periodic one raises.
+        """
+        from .local_refinement import refine_triangular
+        return refine_triangular(self, where, levels, axial)
 
     def _boundary_line(self):
         z_spec = (self.bc[2] if self.is_3d and isinstance(self.bc, (tuple, list))
@@ -3348,6 +3407,38 @@ class HexLattice:
                             arc_az=math.atan2(y, x) + math.radians(180.0 + dm["angle_deg"]),
                             absorber_id=id_of[id(dm["absorber"])]))
         return out
+
+    def refine_mesh(self, where="drums", levels: int = 1, *, axial: bool = False,
+                    band_margin: float = 1.5) -> "MeshModel":
+        """The lattice with some of its triangles split, as a :class:`MeshModel`.
+
+        Every selected triangle becomes 4**levels, graded as
+        :meth:`TriReactor.refine`, whose ``where``, ``axial`` and result apply;
+        ``where`` may also be ``"drums"`` (default): the band the drums'
+        absorber arcs sweep, for all angles, widened by ``band_margin`` cm.
+        Unlike there, the parts take their composition from the lattice built
+        at ``refine * 2**level`` (with ``axial=True`` also ``2**level`` times
+        the layers): exact drum area fractions, axial regions at the finer
+        layers. A lattice split everywhere is the lattice built that fine.
+        The mesh holds one set of drum angles; refine again after turning them.
+
+        (The name ``refine`` is this lattice's resolution. :meth:`build_mesh`
+        is the former 2-D, drum-band-only path, whose levels are not graded.)
+        """
+        from .local_refinement import checked_levels, drum_band, refine_triangular
+        levels = checked_levels(levels)
+        reactor = self.build()
+
+        def finer(level):
+            out = copy(self)
+            out._cache = {}
+            out.refine = self.refine * 2 ** level
+            if axial:
+                out._nz = self._nz * 2 ** level
+            return out.build()
+        if isinstance(where, str) and where == "drums":
+            where = drum_band(self, reactor, float(band_margin))
+        return refine_triangular(reactor, where, levels, axial, finer)
 
     def build_mesh(self, levels: int = 1, band_margin: float = 1.5,
                    absorber: str = "polar"):

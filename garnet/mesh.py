@@ -1444,7 +1444,9 @@ class UnstructuredDiffusionSolver:
     materials      : list of Material (all same group count, up- or down-scatter).
     cell_material  : (n_cells,) index into `materials` for each cell.
     alpha_boundary : Robin coefficient on every boundary face (0.5 = vacuum,
-                     0 = reflective, inf = zero flux, or a custom albedo).
+                     0 = reflective, inf = zero flux, or a custom albedo), or a
+                     sequence of one law per face of ``mesh.bfaces``
+                     (:class:`MeshGrid`'s ``boundary_conditions``).
     device         : "auto" (GPU if present) | "gpu" | "cpu".
     precond_degree : Neumann-polynomial preconditioner degree for the inner CG
                      (0 = plain Jacobi, the default), as on the structured
@@ -1503,9 +1505,14 @@ class UnstructuredDiffusionSolver:
         self.mesh = mesh
         self.mats = list(materials)
         self.cm = cm = np.asarray(cell_material)
-        self.alpha = float(alpha_boundary)
-        if not self.alpha >= 0.0:
-            raise ValueError(f"alpha_boundary must be >= 0 (inf = zero flux), got {alpha_boundary!r}")
+        if np.ndim(alpha_boundary) == 0:
+            self.alpha = float(alpha_boundary)
+            if not self.alpha >= 0.0:
+                raise ValueError("alpha_boundary must be >= 0 (inf = zero flux), "
+                                 f"got {alpha_boundary!r}")
+            boundary = "zero-flux" if np.isinf(self.alpha) else self.alpha
+        else:                                            # one law per boundary face
+            self.alpha, boundary = None, list(alpha_boundary)
         self.G = G = self.mats[0].n_groups
         n = mesh.n_cells
         self.face_df = _mesh_df(face_df, (G, len(mesh.faces), 2), "face_df")
@@ -1527,8 +1534,7 @@ class UnstructuredDiffusionSolver:
 
         # Geometry (faces, side distances, ELLPACK adjacency, the least-squares
         # gradient data) is shared with the transient operators: MeshGrid.
-        self.grid = grid = MeshGrid(mesh, "zero-flux" if np.isinf(self.alpha) else self.alpha,
-                                    nonorthogonal_correction)
+        self.grid = grid = MeshGrid(mesh, boundary, nonorthogonal_correction)
         if grid.nonorthogonal and np.any(self.face_df[..., 0] != self.face_df[..., 1]):
             raise ValueError("nonorthogonal correction with unequal face discontinuity factors "
                              "is unsupported; use nonorthogonal_correction=False for "
