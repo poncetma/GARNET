@@ -65,7 +65,7 @@ def _correct(c, variant, **options):
 @pytest.mark.parametrize("variant", ["hybrid", "df"])
 def test_reproduces_k_every_rate_and_every_current(case, variant):
     c = case
-    r, model, net, out = _correct(c, variant, tol=3e-6, max_iter=150, depth=20)
+    r, model, net, out = _correct(c, variant, tol=1e-6, max_iter=150, depth=40)
     assert r.converged, r.residual
     assert r.k_eff == pytest.approx(c["ref"].k_eff, abs=2e-6)
     flux, k, leak, current, _ = model(r.corrected_materials, r.bcf, r.log_df)

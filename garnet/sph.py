@@ -1110,9 +1110,10 @@ def sph_bcf_correct(homogenized_materials, reference_region_flux,
     surface) that scales the mismatch. ``sph_regions`` masks the regions that
     keep SPH factors (all False for none). ``tol`` bounds the mismatch
     relative to that one-way flow, which exceeds a zone's absorption: rates of
-    zones without SPH factors were about 40 times ``tol`` off. A region whose whole surface carries
-    matched currents has its rates fixed by its own balance, so an SPH factor
-    there is redundant: use SPH regions (say the fuel) and put factors on every
+    zones without SPH factors were about 40 times ``tol`` off. With interfaces
+    use ``depth=40``: 20 took three times the solves on a small core. A region
+    whose whole surface carries matched currents has its rates fixed by its own
+    balance, so an SPH factor there is redundant: use SPH regions (say the fuel) and put factors on every
     surface of the others. The normalization is then one constant for all
     groups, since regions without SPH factors tie the groups together.
     """
