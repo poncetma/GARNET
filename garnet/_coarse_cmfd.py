@@ -85,6 +85,66 @@ class CoarseGroupFactor:
         return self.solve(b)
 
 
+class CoarseOuterMixer:
+    """Anderson mixing of the steady S_N outers whose *coarse* CMFD was
+    accepted (``cmfd_coarsening`` > 1), shared by the Cartesian and the
+    triangular engines.
+
+    A coarse CMFD scales the flux block by block, so an error shape inside a
+    block is left to the transport outer alone, which hardly damps it when the
+    block is optically thick (10 x 10 cells of tau = 10, c = 0.9, b = 4: 0.97
+    per outer, not converged in 300; 2026-12-28). The CMFD-corrected outer is
+    still a fixed-point map with the transport solution as its fixed point, so
+    Anderson applies to it. The group fluxes are mixed, not the fission source
+    alone: with several groups the source is not the whole state of the map
+    (upscatter), and mixing it alone did not help on C5G7 (b = 8: 31 outers
+    with or without; 18 with the fluxes).
+
+    Call it with the outer's input and output fluxes, after the convergence
+    test (the converged answer is never a mixed iterate); returns the next
+    input (list of group fluxes) and its fission source. The history restarts
+    when the outer's flux change ``rel`` grows by more than ``GROWTH``; a mixed
+    flux with a negative fission source is refused (the plain iterate goes
+    on). :meth:`reset` after an outer whose CMFD was not accepted: that outer
+    is another map. Holds 2 ``DEPTH`` multigroup fluxes on their backend."""
+
+    DEPTH = 6
+    GROWTH = 1.1
+
+    def __init__(self, nsf, xp=np):
+        self.nsf, self.xp = nsf, xp
+        self.reset()
+
+    def reset(self):
+        self.hist, self.prev = [], np.inf
+
+    def _fission(self, phi):
+        return sum(self.nsf[g] * phi[g] for g in range(len(self.nsf)))
+
+    def __call__(self, phi, phi_new, rel):
+        from .linalg import mix_source_history
+        xp = self.xp
+        fiss = self._fission(phi_new)
+        total_in, total = float(self._fission(phi).sum()), float(fiss.sum())
+        if rel > self.GROWTH * self.prev:
+            self.hist = []
+        self.prev = rel
+        if self.DEPTH < 2 or not (total_in > 0.0 and total > 0.0):
+            self.hist = []
+            return phi_new, fiss
+        self.hist.append((xp.stack(list(phi)) / total_in, xp.stack(list(phi_new)) / total))
+        self.hist = self.hist[-self.DEPTH:]
+        if len(self.hist) < 2:
+            return phi_new, fiss
+        mixed = mix_source_history(self.hist, self.hist[-1][1], xp, copy_raw=True)
+        f = self._fission(mixed)
+        s = float(f.sum())
+        if not s > 0.0 or float(f.min()) < 0.0:       # (a NaN sum fails too)
+            return phi_new, fiss
+        mixed *= total / s                            # the outer's own scale
+        return [mixed[g] for g in range(len(self.nsf))], f * (total / s)
+
+
 class CoarseMeshCMFD:
     """Coarse-mesh CMFD of solver ``s`` (counters ``cmfd_retries``,
     ``cmfd_iterations``; settings ``cmfd_precond``, ``cmfd_options``,

@@ -271,6 +271,75 @@ def test_step_cmfd_reaches_the_same_steps_in_fewer_sweeps(scheme, ac):
     assert max(cmfd.step_iterations) <= 10 < min(plain.step_iterations)
 
 
+def _two_level(monkeypatch, b=2, transform=None):
+    """A levels transient with the two-grid step CMFD on an 8 x 8 x 2 x 3 lattice
+    (a fuel block in reflector); returns the result, the engine's aggregation
+    and the GMRES iterations of its coarse steps. ``transform`` edits the
+    aggregation (the broken case)."""
+    grid = TriGrid(shape=(8, 8, 2, 3), side=2.0, height=6.0)
+    mmap = np.zeros(grid.shape, int)
+    mmap[:2] = 1
+    mmap[..., 0] = 1
+    seen, its = {}, []
+    build = TriSNTransportSolver._cmfd_aggregation
+    step = TransientSNSolver._cmfd_step
+
+    def aggregation(self, b=None):
+        out = build(self, b)
+        seen["agg"], seen["shape"] = out, self.grid.shape
+        return out if transform is None else transform(out)
+
+    def logged(self, *args):
+        out = step(self, *args)
+        its.append(self._cmfd_events[-1])
+        return out
+
+    monkeypatch.setattr(TriSNTransportSolver, "_cmfd_aggregation", aggregation)
+    monkeypatch.setattr(TransientSNSolver, "_cmfd_step", logged)
+    kw = {} if b is None else dict(cmfd_two_level=b)
+    s = TransientSNSolver(grid, lambda t: (BASE if t <= 0 else PERT, mmap), KIN, bc="vacuum",
+                          engine_cls=TriSNTransportSolver, device=DEVICE, engine="levels",
+                          step_acceleration="cmfd", **SN, **kw)
+    r = s.solve(0.02, 0.01, tol_step=1e-10, steady_kwargs=STEADY)
+    return r, seen, its
+
+
+def test_two_grid_step_cmfd_on_prisms(monkeypatch):
+    """``cmfd_two_level`` on prisms (refused until 2026-12-28): b x b rhombus
+    blocks of one layer each. The same coarse system as the default (per-group
+    3-D LU as the preconditioner), so the same power and sweeps per step; every
+    coarse solve converges."""
+    with monkeypatch.context() as m:
+        ref, _, _ = _two_level(m, b=None)
+    with monkeypatch.context() as m:
+        r, seen, its = _two_level(m)
+    assert ref.power[-1] > 1.001
+    np.testing.assert_allclose(r.power, ref.power, rtol=0, atol=CMFD_TOL)
+    assert max(abs(np.subtract(r.step_iterations, ref.step_iterations))) <= 1
+    assert its and {e[0] for e in its} == {"ok"}, its
+    # 4 x 4 blocks in each of the 3 layers, 8 triangles each, none across layers
+    agg = seen["agg"]["agg"].reshape(seen["shape"])
+    assert seen["agg"]["NC"] == 48 and np.all(seen["agg"]["count"] == 8)
+    layer = [set(agg[..., k].ravel()) for k in range(3)]
+    assert not (layer[0] & layer[1] or layer[1] & layer[2] or layer[0] & layer[2])
+
+
+def test_broken_two_grid_with_scrambled_blocks_needs_more_iterations(monkeypatch):
+    """The blocks do the work: with the cells dealt to them at random the
+    coarse correction is useless and GMRES takes at least 1.5 times the
+    iterations (the answer, a Krylov solve of the same system, stays)."""
+    def scramble(a):
+        agg = np.random.default_rng(0).permutation(a["agg"])
+        return dict(a, agg=agg)
+
+    with monkeypatch.context() as m:
+        good = _two_level(m)[2]
+    with monkeypatch.context() as m:
+        bad = _two_level(m, transform=scramble)[2]
+    n = min(len(good), len(bad))
+    assert sum(e[1] for e in bad[:n]) >= 1.5 * sum(e[1] for e in good[:n]), (good, bad)
+
+
 def test_broken_cmfd_without_the_time_source_does_not_converge(monkeypatch):
     fit = TriSNTransportSolver.t_cmfd_factor
     write = TriSNTransportSolver._t_time_source

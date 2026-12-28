@@ -336,9 +336,8 @@ def test_tri_transient_levels_engine_runs_on_prisms():
     updates, step CMFD) runs on extruded prisms too since 2026-12-26
     (tests/verification/test_tri_sn_prism_levels_transient.py checks it
     against the LU engine): a held steady state stays at P = 1, with the
-    coarse step CMFD (cmfd_coarsening = 2, since 2026-12-27) too. Only the
-    two-grid preconditioner (cmfd_two_level) is 2-D only, and refuses on
-    prisms."""
+    coarse step CMFD (cmfd_coarsening = 2, since 2026-12-27) and the two-grid
+    preconditioner (cmfd_two_level = 2, since 2026-12-28) too."""
     from garnet.tri_sn import TriSNTransportSolver
 
     def solver(**kw):
@@ -350,8 +349,8 @@ def test_tri_transient_levels_engine_runs_on_prisms():
     assert np.allclose(res.power, 1.0, atol=1e-8), np.max(np.abs(res.power - 1))
     res = solver(cmfd_coarsening=2).solve(t_end=0.02, dt=0.02)
     assert np.allclose(res.power, 1.0, atol=1e-8), np.max(np.abs(res.power - 1))
-    with pytest.raises(NotImplementedError, match="2-D only"):
-        solver(cmfd_two_level=2).solve(t_end=0.02, dt=0.02)
+    res = solver(cmfd_two_level=2).solve(t_end=0.02, dt=0.02)
+    assert np.allclose(res.power, 1.0, atol=1e-8), np.max(np.abs(res.power - 1))
 
 
 def test_tri_sigma_t_shift_shifts_only_total_xs():

@@ -65,8 +65,9 @@ each method runs on:
   to the step tolerance
   (`tests/verification/test_tri_sn_prism_levels_transient.py`). The coarse
   step CMFD (`cmfd_coarsening`, see below) runs on prisms too since
-  2026-12-27; the two-grid preconditioner `cmfd_two_level` is 2-D only and
-  refuses on prisms.
+  2026-12-27, and so does the two-grid preconditioner `cmfd_two_level` since
+  2026-12-28 (b x b rhombus blocks of each layer; the plane is coarsened, the
+  layers are not).
 
 A combination the registry marks "no" raises `garnet.Unsupported` (a
 `NotImplementedError`) with the registry's reason; nothing is silently
@@ -123,8 +124,40 @@ corner are negative, every per-cell step CMFD is rejected and the 50 ms step
 does not converge in 400 sweeps; with b = 4 it takes 11 sweeps (b = 2 is not
 enough there: some 2 x 2 blocks are negative on average). The triangular
 `cmfd_aggregate` is deprecated: it keeps its old meaning, the transient
-step's blocks alone, while `cmfd_coarsening` also coarsens the steady CMFD
-(HP-MR 2-D assembly: 10 steady outers per cell, 28 at b = 2).
+step's blocks alone, while `cmfd_coarsening` also coarsens the steady CMFD.
+
+The steady outers accepted from the coarse CMFD are Anderson-mixed on the
+group fluxes (`garnet._coarse_cmfd.CoarseOuterMixer`, since 2026-12-28; the
+per-cell CMFD's outers are not). The coarse CMFD scales the flux block by
+block, so error shapes inside a block are left to the transport outers, which
+hardly damp them in optically thick blocks. Outers without / with the mixing,
+same k (CPU):
+
+| case | b | without | with | per-cell CMFD |
+|---|---|---|---|---|
+| 10 x 10 cells, tau 10, c 0.9, one group | 4 | > 300 | 74 | 100 |
+| HP-MR 2-D, refine 4, 11 groups | 2 | 19 | 13 | 11 |
+| HP-MR 2-D, refine 4, 11 groups | 4 | 29 | 16 | 11 |
+| HP-MR prisms, refine 2, 10 layers | 2 (and z) | 24 | 16 | 10 |
+| C5G7 2-D, one cell per pin, S2x4 | 8 | 26 | 16 | rejected |
+
+The 2D/1D solvers have their
+own outer iteration and are not mixed. Very thick cells stay slow at any b:
+on 6 x 6 cells of tau 20, c 0.3 (the first two modes 0.12 % apart in k) the
+CMFD stalls, is switched off, and the outers need 1709 (b = 1) to 2854
+(b = 4) to reach the same k.
+
+`cmfd_two_level = b` (triangular `levels` engine, off by default) solves the
+per-triangle step CMFD by GMRES with a two-grid cycle in place of the
+per-group sparse LU. Its coarse system couples all groups in one LU, so small
+blocks do not pay. HP-MR prisms, 10 layers, 11 groups, factorization + solve
+over the 3 coarse steps of one 10 ms step (one CPU core, single runs, several
+at a time):
+
+| prisms | LU (default) | b = 2 | b = 4 | b = 8 |
+|---|---|---|---|---|
+| 13,200 | 35 s | 63 s | 18 s | |
+| 29,700 | 100 s | | 55 s | 51 s |
 
 SP_N/SDP_N rebalance every step
 when `rebalance` is left at None, with or without a moving field, and never

@@ -1991,6 +1991,11 @@ class SNTransportSolver:
         cmfd = self.outer_acceleration == "cmfd"
         best_rel, stalled = np.inf, 0
         hist, prev_err = [], np.inf          # Anderson pairs (source in, source out)
+        # outers accepted from the coarse CMFD: Anderson on the group fluxes
+        mixer = None
+        if cmfd and self.cmfd_coarsening > 1:
+            from ._coarse_cmfd import CoarseOuterMixer
+            mixer = CoarseOuterMixer(nsf, xp)
         for outer in range(1, max_outer + 1):
             fs = fiss / k
             # Inner tolerance tracks the outer convergence: loose early, tight
@@ -2042,7 +2047,7 @@ class SNTransportSolver:
                     mixed = _anderson(hist, xp)
                     fiss_new = mixed * (total_new / float(mixed.sum()))
                 prev_err = rel
-            phi, fiss, k = phi_new, fiss_new, k_new
+            phi_in, phi, fiss, k = phi, phi_new, fiss_new, k_new
             prev_rel = max(rel, dk)
             k_hist.append(k)
             if verbose:
@@ -2054,6 +2059,11 @@ class SNTransportSolver:
             if dk < tol_k and rel < tol_source and rtol < max(1e-8, tol_k):
                 converged = True
                 break
+            if mixer is not None and outer < max_outer:   # never return a mixed flux
+                if cmfd_ok:
+                    phi, fiss = mixer(phi_in, phi, rel)
+                else:
+                    mixer.reset()
         flux = np.stack([asnumpy(p) for p in phi])
         return SNResult(k_eff=k, flux=flux, converged=converged,
                         outer_iterations=outer,

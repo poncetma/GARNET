@@ -297,6 +297,7 @@ class TriSNTransportSolver:
                     materials, the flux weighting keeps the fixed point).
     cmfd_two_level : transient: the per-triangle step CMFD solved by GMRES
                     preconditioned by a two-grid cycle on b x b rhombus blocks
+                    (on prisms, since 2026-12-28, those of each layer apart)
                     (0, default: the per-group LU block preconditioner).
     cmfd_coarse_backend : "auto" (host up to
                     :data:`garnet._coarse_cmfd.HOST_MAX_CELLS` coarse
@@ -2353,14 +2354,6 @@ class TriSNTransportSolver:
         if self.adjoint:
             raise Unsupported("adjoint transients are not implemented")
         if self.engine == "levels":
-            if self.is3d and self.cmfd_two_level > 1:
-                # its preconditioner coarsens the triangles into b x b rhombus
-                # blocks of one plane (_cmfd_aggregation). The coarse step
-                # (cmfd_coarsening > 1) runs on prisms since 2026-12-27
-                raise Unsupported("cmfd_two_level (the rhombus-aggregated two-grid "
-                                  "preconditioner of the transient CMFD) is 2-D only; a "
-                                  "prism transient takes the per-cell step CMFD or "
-                                  "cmfd_coarsening > 1 (leave cmfd_two_level at 0)")
             return "levels"
         self._t_require_lu()
         return "lu"
@@ -2723,6 +2716,21 @@ class TriSNTransportSolver:
         cache = getattr(self, "_agg_by_b", {})
         self._agg_by_b = cache
         if b in cache:
+            return cache[b]
+        if self.is3d:
+            # prisms (the two-grid preconditioner only; the coarse step takes
+            # _coarse_fmap): the blocks of every layer apart. Lateral coupling
+            # is the strong one (triangles are small against the layers), so
+            # only the plane is coarsened and Jacobi smooths the axial part.
+            i, j, _, k = np.indices(self.grid.shape)
+            nb = -(-self.grid.shape[1] // b)
+            key = (((i // b) * nb + j // b) * self.grid.shape[3] + k).ravel()
+            act = np.asarray(self._act_flat)
+            agg = np.full(self.N, -1)
+            agg[act] = np.unique(key[act], return_inverse=True)[1]
+            NC = int(agg.max()) + 1
+            cache[b] = dict(agg=agg, NC=NC,
+                            count=np.bincount(agg[act], minlength=NC).astype(float))
             return cache[b]
         from scipy.sparse.csgraph import connected_components
         N, nr, nc = self.N, self.nr, self.nc
@@ -4140,6 +4148,12 @@ class TriSNTransportSolver:
         converged = False
         outer = 0
         hist = []                                            # Anderson (fsrc_in, raw)
+        # outers accepted from the coarse CMFD: Anderson on the group fluxes
+        mixer = None
+        if (self.outer_acceleration == "cmfd" and self.cmfd_steady_coarse
+                and (self.cmfd_coarsening > 1 or self.cmfd_coarsening_z > 1)):
+            from ._coarse_cmfd import CoarseOuterMixer
+            mixer = CoarseOuterMixer(nsf)
         for outer in range(1, max_outer + 1):
             fs = fiss / k
             tol = min(1e-3, max(0.05 * prev_rel, 0.01 * tol_k, 1e-10))
@@ -4255,7 +4269,7 @@ class TriSNTransportSolver:
             dk = abs(k_new - k)
             rel = max(np.max(np.abs(phi_new[g] - phi[g])) /
                       max(np.max(np.abs(phi_new[g])), 1e-30) for g in range(G))
-            phi, k = phi_new, k_new
+            phi_in, phi, k = phi, phi_new, k_new
             if aniso:
                 mom = mom_new
                 self._last_moments = mom
@@ -4267,11 +4281,24 @@ class TriSNTransportSolver:
                 break
             if cmfd_ok:
                 # CMFD already accelerated the update; Anderson would mix in
-                # stale pre-CMFD pairs, so take the iterate as-is.
+                # stale pre-CMFD pairs, so take the iterate as-is -- or, from
+                # the coarse CMFD, mix it with the earlier accepted ones.
                 hist = []
                 fiss = fiss_new
                 total = total_new
+                if mixer is not None and outer < max_outer:   # never return a mixed flux
+                    raw = phi
+                    phi, fiss = mixer(phi_in, [asnumpy(p) for p in phi], rel)
+                    total = fiss.sum()
+                    if aniso:                 # the higher moments follow cell by cell
+                        for g in range(G):
+                            r0 = asnumpy(raw[g])
+                            ratio = np.divide(phi[g], r0, out=np.ones_like(phi[g]),
+                                              where=np.abs(r0) > 1e-300)
+                            mom[g] = mom[g] * ratio[None, :]
             else:
+                if mixer is not None:
+                    mixer.reset()
                 # Anderson-accelerate the fission source (the loosely-coupled
                 # core has a dominance ratio near 1, so power iteration crawls).
                 raw = fiss_new * (n_act / total_new)         # mean active source = 1
