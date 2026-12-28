@@ -470,6 +470,34 @@ def hpmr_locally_refined_problem(refine: int = 3, drum_angle_deg=0.0, levels: in
                            drum_angle_deg=np.array(angles))
 
 
+def hpmr_conforming_problem(refine: int = 8, drum_angle_deg=0.0, materials=None,
+                            core=None, **drum_mesh) -> HpmrMeshProblem:
+    """2-D HP-MR whose drum hexagons are meshed along the B4C arc: every cell is
+    pure absorber or pure beryllium (:func:`garnet.drum_mesh.conform_drums`,
+    which takes ``sectors``, ``absorber_rings`` ...). For mesh S_N.
+
+    core : a problem of :func:`~garnet.benchmarks.hpmr_core_pins.build_hpmr2d_pins`,
+        whose cells outside the drums, materials and angles are used; ``refine`` and
+        ``materials`` then come from it. Default: the homogenized assemblies.
+    """
+    from dataclasses import replace
+
+    from ..drum_mesh import conform_drums
+    if core is not None:
+        if materials is not None:
+            raise ValueError("materials come with core")
+        angles, mats = np.asarray(core.drum_angle_deg, dtype=float), core.materials
+        raster = replace(core.raster, material_map=core.material_map)
+        refine = round(PITCH / (math.sqrt(3.0) * raster.side))
+    else:
+        angles = np.broadcast_to(np.asarray(drum_angle_deg, dtype=float), (len(_DRUM_SITES),))
+        mats = _placeholder_materials() if materials is None else list(materials)
+        raster = hpmr_raster(refine, angles, paint_absorber=False)
+    q = conform_drums(raster, mats, hpmr_drum_specs(angles), PITCH, refine=refine, **drum_mesh)
+    return HpmrMeshProblem(**{f: getattr(q, f) for f in q.__dataclass_fields__},
+                           drum_angle_deg=np.array(angles))
+
+
 def hpmr_locally_refined_mesh(refine: int = 3, drum_angle_deg=0.0,
                               refine_drums: bool = True, band_margin: float = 1.5,
                               materials=None):

@@ -1,6 +1,11 @@
 # Plan: arc-conforming S_N reference mesh for the HP-MR control drums
 
-Status: proposed 2026-11-20, not started. Until it exists, drum-transient
+Status: proposed 2026-11-20. Since 2026-12-28 the engine is mesh S_N
+(`MeshSNTransportSolver`: polygons, hanging nodes, GPU, CMFD) and the drum mesh is
+`garnet.drum_mesh.conform_drums`: polar rings out to the hexagon, which meets the raster in
+hanging nodes, so neither gmsh nor a triangulated transition is needed. Open: verification 4-6 on the
+HP-MR (Part C1 of results/code-review-2026-12-15/REMAINING.md), P_L scattering on meshes, rotation
+in a transient. Until it exists, drum-transient
 comparisons use a smooth fit of the refine-32 S_N k(θ) over each manoeuvre
 window (`tools/hpmr_drum_transient.py compare`, audit report §10.8).
 

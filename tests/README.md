@@ -314,6 +314,7 @@ data. No external data is needed except where marked `ext`.
 | `test_tri_sn_corner_form.py` | `scb_form="corner"` of the triangular S_N engine: the mesh solver cell for cell, engines, prisms, P2, adjoint, refusals | device |
 | `test_mesh_sn_transient.py` | mesh S_N transients: one dense step, triangular engine, mirrors, step CMFD | device |
 | `test_mesh_sn_3d.py` | mesh S_N in 3-D: triangular prisms, plane, balance, broken links | device |
+| `test_conforming_drums.py` | drum hexagons meshed along the absorber arc: exact areas at any angle, symmetry of a turned drum, the volume-mixed raster converging to the same k | |
 | `test_mesh_2d1d.py` | 2D/1D on 3-D meshes of whole layers: the triangular 2D/1D solver cell for cell with every axial closure, steady and transient; a dense solve on a plane with hanging nodes; the plane between axial mirrors | |
 | `test_mesh_sn.py` | S_N on 2-D unstructured meshes, step and SCB: the triangular engine cell for cell, k-infinity, balance, order and corner volumes at hanging nodes, reflective faces, distorted triangles | |
 | `test_model_mesh_kinetics.py` | `MeshModel` adjoint and transient through the model | |

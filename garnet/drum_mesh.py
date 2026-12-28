@@ -201,3 +201,144 @@ def refine_drum_band(raster, materials, drums, levels: int = 1, band_margin: flo
                           refine=int(refine) if refine is not None else -1,
                           levels=int(levels), parent=np.array(parent, dtype=np.int64),
                           drums=[dict(d) for d in drums])
+
+
+def _drum_rings(inner, outer, size, absorber_rings):
+    """Radii from the drum's innermost ring to its rim, the absorber's cells
+    first: finest at its two faces, where the flux drops, then growing by half
+    towards the centre up to ``size``. Also the number of absorber rings."""
+    n = int(absorber_rings)
+    band = inner + (outer - inner) * 0.5 * (1.0 - np.cos(np.pi * np.arange(n + 1) / n))
+    radii, step = list(band), band[1] - band[0]
+    while radii[0] > 2.5 * size:
+        step = min(1.5 * step, size)
+        radii.insert(0, radii[0] - step)
+    return np.array(radii), n
+
+
+def conform_drums(raster, materials, drums, pitch: float, sectors: int = 96,
+                  absorber_rings: int = 6, gap_rings: int = 2,
+                  size: float | None = None, refine: int | None = None) -> TriMeshProblem:
+    """The raster with every drum hexagon replaced by a polar mesh in which each
+    cell is pure absorber or pure drum body: no volume mixing.
+
+    raster    : :class:`garnet.hexraster.TriRaster`, drum bodies painted, no
+                absorber. Its other cells are kept, materials included.
+    drums     : as for :func:`refine_drum_band`, each with its ``site``.
+    pitch     : flat-to-flat width of the hexagons, cm.
+    sectors   : azimuthal cells of a drum, a multiple of 12. The ends of the arc
+                must lie on sector lines (else ``ValueError``).
+    absorber_rings, gap_rings : rings across the absorber, and between the drum's
+                rim and the hexagon.
+    size      : largest ring thickness in the drum body (default: the raster's
+                triangle side).
+
+    The circles are polygons scaled to the area of the circle, so the absorber's
+    area is exact. The drum meets the raster along the hexagon's straight sides
+    in hanging nodes. For :class:`garnet.mesh_sn.MeshSNTransportSolver` (polygons
+    with up to 5 sides). ``parent`` holds the raster cell nearest to each drum cell.
+    """
+    from scipy.spatial import cKDTree
+
+    from .hexraster import cell_sites
+    from .mesh import assemble_mesh
+    if sectors < 12 or sectors % 12:
+        raise ValueError("sectors must be a multiple of 12")
+    if absorber_rings < 1 or gap_rings < 1:
+        raise ValueError("absorber_rings and gap_rings must be at least 1")
+    size = raster.side if size is None else float(size)
+    step = 2.0 * math.pi / sectors
+    # polygon radius over circle radius, for equal area
+    scale = math.sqrt(step / math.sin(step))
+    phi = step * np.arange(sectors)
+    # distance to the hexagon's side; its corners are at 30, 90, ... degrees
+    side = 0.5 * pitch / np.cos((phi + math.pi / 6) % (math.pi / 3) - math.pi / 6)
+
+    mm = raster.material_map
+    R, C = cell_sites(raster, pitch)
+    body = {}
+    for d in drums:
+        own = (R == d["site"][0]) & (C == d["site"][1]) & (mm > 0)
+        found = np.unique(mm[own])
+        if found.size != 1:
+            raise ValueError(f"drum site {d['site']} must hold one material, not {found.size}")
+        body[tuple(d["site"])] = int(found[0])
+        if scale * d["outer"] >= 0.5 * pitch:
+            raise ValueError("the drum's rim leaves the hexagon; use more sectors")
+
+    node_at, coords = {}, []
+
+    def node(p):
+        k = (round(float(p[0]), 6), round(float(p[1]), 6))
+        i = node_at.get(k)
+        if i is None:
+            i = node_at[k] = len(coords)
+            coords.append([float(p[0]), float(p[1])])
+        return i
+
+    cells, cmat, parent = [], [], []
+    for a, b, t in np.argwhere(mm > 0):
+        if (int(R[a, b, t]), int(C[a, b, t])) in body:
+            continue
+        cells.append(tuple(node(p) for p in raster.cell_vertices(a, b, t)))
+        cmat.append(int(mm[a, b, t]))
+        parent.append(int((a * mm.shape[1] + b) * 2 + t))
+    kept = len(cells)
+
+    for d in drums:
+        x0, y0 = d["centre"]
+        base = body[tuple(d["site"])]
+        ends = [((d["arc_az"] + s * d["arc_half"]) / step) for s in (-1, 1)]
+        if any(abs(e - round(e)) > 1e-6 for e in ends):
+            raise ValueError("the ends of the absorber arc must lie on sector lines: "
+                             f"multiples of {360.0 / sectors:g} degrees")
+        first, width = round(ends[0]), round(ends[1]) - round(ends[0])
+        inside = (np.arange(sectors) - first) % sectors < width
+        radii, n_abs = _drum_rings(d["inner"], d["outer"], size, absorber_rings)
+
+        def ring(rho, every=1):
+            rho = np.broadcast_to(rho, (sectors,))
+            return [node((x0 + rho[j] * math.cos(phi[j]), y0 + rho[j] * math.sin(phi[j])))
+                    for j in range(0, sectors, every)]
+
+        def layer(inner, outer, absorber):
+            """Cells between two rings; the inner one may have half the nodes."""
+            n, m = len(outer), len(inner)
+            for j in range(m):
+                if n == m:
+                    out = [outer[j], outer[(j + 1) % n]]
+                else:
+                    out = [outer[2 * j], outer[2 * j + 1], outer[(2 * j + 2) % n]]
+                cells.append(tuple([inner[j]] + out + [inner[(j + 1) % m]]))
+                cmat.append(d["absorber_id"] if absorber and inside[j] else base)
+
+        rim = scale * radii[-1]
+        rings = [ring(rim + (side - rim) * i / gap_rings) for i in range(gap_rings + 1)]
+        for i in range(gap_rings):
+            layer(rings[i], rings[i + 1], False)
+        outer, every = rings[0], 1
+        for i in range(len(radii) - 2, -1, -1):
+            in_band = i >= len(radii) - 1 - n_abs
+            # towards the centre, half the sectors once they are half as wide as the ring
+            width_in = radii[i] * step * every
+            if (not in_band and width_in < 0.5 * (radii[i + 1] - radii[i])
+                    and (sectors // every) % 24 == 0):
+                every *= 2
+            inner = ring(scale * radii[i], every)
+            layer(inner, outer, in_band)
+            outer = inner
+        centre = node((x0, y0))
+        for j in range(len(outer)):
+            cells.append((centre, outer[j], outer[(j + 1) % len(outer)]))
+            cmat.append(base)
+
+    mesh = assemble_mesh(np.array(coords), cells, cmat)
+    active = np.argwhere(mm > 0)
+    near = cKDTree([raster.cell_centroid(*c) for c in active]).query(mesh.centroid[kept:])[1]
+    a, b, t = active[near].T
+    parent = np.concatenate([np.array(parent, dtype=np.int64), (a * mm.shape[1] + b) * 2 + t])
+    return TriMeshProblem(mesh=mesh, cell_material=np.array(cmat, dtype=np.int64),
+                          materials=list(materials), alpha_boundary=_VACUUM_ALPHA,
+                          mix_material=None, mix_weight=None,
+                          refine=int(refine) if refine is not None else -1, levels=0,
+                          parent=parent, drums=[dict(d) for d in drums])

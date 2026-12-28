@@ -61,6 +61,11 @@ The work plan and its rationale are in
   ([docs](docs/mesh_solvers.md#2d1d-on-refined-planes),
   tests/verification/test_mesh_2d1d.py).
 
+- **Drums meshed along the absorber arc:** `garnet.drum_mesh.conform_drums` replaces every
+  drum hexagon of a raster by a polar mesh of pure absorber and pure body cells, for
+  mesh S_N; `garnet.benchmarks.hpmr.hpmr_conforming_problem` is the HP-MR,
+  homogenized or pin-resolved (tests/verification/test_conforming_drums.py).
+
 - **Mesh S_N, cost:** large 3-D meshes use a multigrid preconditioner
   (`dsa_solver`, needs `pyamg`), the level sweep stores its corner blocks once per cell
   shape, and the outers no longer converge at the rate of the upscatter or of the
