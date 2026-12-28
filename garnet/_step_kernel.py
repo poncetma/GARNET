@@ -229,6 +229,13 @@ class FixedPointDriver:
         confirming = False
         anderson_used = False
         hist: list = []
+        # The plain sweep's change understates the error of a step whose coarse
+        # corrections are still large (2D/1D, SCB, W / Fx = 111: 1e-8 off at
+        # tol_step 1e-9): an adapter with a ``correction_limit`` is not done
+        # before its last coarse correction is below limit * tol_step, or the
+        # corrections stop falling (round-off of the coarse operator).
+        limit = getattr(adapter, "correction_limit", None)
+        move, move_prev = 0.0, np.inf
         depth = self.anderson_depth
         watch = depth < 2   # plain Picard: watch for a 2-cycle (below)
         prev_delta, reversals, changes = None, 0, []
@@ -293,7 +300,9 @@ class FixedPointDriver:
                     adapter.rescale(f)
                     delta = G_S - S
             adapter.trace(sweep, change, amplitude, sweep_t0)
-            if change < tol_step and amplitude < amplitude_tol:
+            correcting = (limit is not None and move > limit * tol_step
+                          and move < 0.5 * move_prev)
+            if change < tol_step and amplitude < amplitude_tol and not correcting:
                 if anderson_used and not confirming:
                     # Confirm with a clean Picard sweep, as in
                     # TransientSolver.solve: an Anderson iterate can dip
@@ -319,6 +328,9 @@ class FixedPointDriver:
             # Anderson iterate
             S_c = adapter.coarse(G_S, change)
             if S_c is not None:
+                if limit is not None:
+                    move_prev, move = move or np.inf, float(
+                        xp.sqrt(xp.sum((S_c - G_S)**2) / xp.sum(G_S**2)))
                 S = S_c
                 hist = []      # stale pairs: the map just changed
                 change_prev = change

@@ -1836,6 +1836,9 @@ class SNTransportSolver:
 
     T_SHIFT_AT_CONSTRUCTION = False   # Sigma_t + theta is passed per sweep
     T_CMFD_STEP = True                # supports drift-corrected step acceleration
+    #: a step is accepted once its last coarse correction is below this times
+    #: tol_step (garnet._step_kernel.FixedPointDriver)
+    T_CMFD_CORRECTION = 5.0
 
     def t_setup(self, theta):
         """Prepare for backward-Euler marching with the per-group collision shift

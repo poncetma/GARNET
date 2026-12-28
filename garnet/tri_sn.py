@@ -278,7 +278,7 @@ class TriSNTransportSolver:
                     retried with a 10 times larger shift).
     cmfd_shift, cmfd_precond ("auto", "amg", "lu"), cmfd_options : see
                     ``cmfd_eigen="wielandt"``.
-    cmfd_coarsening : b (default 1): the CMFD on blocks of b x b rhombi
+    cmfd_coarsening : "auto" (default) or b: the CMFD on blocks of b x b rhombi
                     (2 b^2 triangles, partial at the footprint edge) instead
                     of one CMFD cell per transport cell. Steady: the
                     eigenvalue CMFD (:class:`garnet._coarse_cmfd.CoarseMeshCMFD`:
@@ -292,6 +292,15 @@ class TriSNTransportSolver:
                     the step CMFD on the same blocks (:meth:`t_cmfd_coarse`;
                     the former ``cmfd_aggregate``, 2-D only until
                     2026-12-27; on prisms not split by material).
+                    "auto" coarsens the steady CMFD only (the step keeps one
+                    cell per triangle: blocks cost it sweeps), with the
+                    smallest b = 1, 2, 4, 8, 16 that leaves at most
+                    :data:`garnet._coarse_cmfd.HOST_MAX_CELLS` coarse cells
+                    and at least 100 blocks per layer;
+                    :attr:`cmfd_steady_blocks` is the b in use. It keeps 1
+                    for an adjoint, a periodic lattice, or when
+                    ``cmfd_eigen``, ``cmfd_solver`` or ``cmfd_reuse`` asks for
+                    a per-triangle solver. Until 2026-12-28 the default was 1.
     cmfd_coarsening_z : prisms: layers per coarse CMFD cell (default 1).
     cmfd_aggregate : deprecated (DeprecationWarning): the transient step's
                     block size alone, as before 2026-12-27 -- the steady CMFD
@@ -302,8 +311,12 @@ class TriSNTransportSolver:
                     materials, the flux weighting keeps the fixed point).
     cmfd_two_level : transient: the per-triangle step CMFD solved by GMRES
                     preconditioned by a two-grid cycle on b x b rhombus blocks
-                    (on prisms, since 2026-12-28, those of each layer apart)
-                    (0, default: the per-group LU block preconditioner).
+                    (on prisms those of each layer apart); 0: the per-group LU
+                    block preconditioner. "auto" (default): 0 in 2-D and up
+                    to :data:`garnet._coarse_cmfd.HOST_MAX_CELLS` prisms, else
+                    the smallest b whose coupled coarse system (blocks x
+                    groups) has at most that many unknowns. Same step equations either way. Until
+                    2026-12-28 the default was 0.
     cmfd_coarse_backend : "auto" (host up to
                     :data:`garnet._coarse_cmfd.HOST_MAX_CELLS` coarse
                     cells, else the device), "host" or "device".
@@ -388,13 +401,13 @@ class TriSNTransportSolver:
                  cmfd_solver: str = "lu", sigma_t_shift=None,
                  graphs: bool = True, scattering_order: int = 0,
                  adjoint: bool = False, cmfd_aggregate: int | None = None,
-                 cmfd_split_material: bool = False, cmfd_two_level: int = 0,
+                 cmfd_split_material: bool = False, cmfd_two_level: int | str = "auto",
                  quadrature=None, quadrature_check: str = "raise",
                  axial_corners: int = 2, level_cache: str = "all",
                  cmfd_reuse: int = 0, sweep: str = "levels",
                  cmfd_eigen: str = "power", cmfd_shift: float = 0.03,
                  cmfd_precond: str = "auto", cmfd_options: dict | None = None,
-                 cmfd_coarsening: int = 1, cmfd_coarsening_z: int = 1,
+                 cmfd_coarsening: int | str = "auto", cmfd_coarsening_z: int = 1,
                  cmfd_coarse_backend: str = "auto"):
         if len(grid.shape) not in (3, 4) or grid.shape[2] != 2:
             raise ValueError("tri-S_N grid shape must be (nr, nc, 2) or "
@@ -458,6 +471,9 @@ class TriSNTransportSolver:
         # deprecated cmfd_aggregate asked for blocks (it keeps its old meaning,
         # the transient step alone; maintainer, 2026-12-27)
         steady_coarse = True
+        self._cmfd_auto = cmfd_coarsening == "auto"
+        if self._cmfd_auto:                  # the steady CMFD alone (cmfd_steady_blocks)
+            cmfd_coarsening = 1
         if cmfd_aggregate is not None:
             import warnings
             warnings.warn("cmfd_aggregate is deprecated; use cmfd_coarsening (the same "
@@ -482,6 +498,11 @@ class TriSNTransportSolver:
         if (b > 1 or bz > 1) and steady_coarse and outer_acceleration != "cmfd":
             raise ValueError("cmfd_coarsening needs outer_acceleration='cmfd'")
         self.cmfd_steady_coarse = steady_coarse
+        # "auto" stays out of the way of an explicit per-triangle CMFD choice
+        self._cmfd_auto = (self._cmfd_auto and b == bz == 1 and not adjoint
+                           and outer_acceleration == "cmfd" and cmfd_eigen == "power"
+                           and cmfd_solver == "lu" and not cmfd_reuse)
+        self._steady_b = None
         if cmfd_coarse_backend not in ("auto", "host", "device"):
             raise ValueError("cmfd_coarse_backend must be 'auto', 'host' or 'device'")
         self.cmfd_coarsening, self.cmfd_coarsening_z = b, bz
@@ -545,6 +566,13 @@ class TriSNTransportSolver:
         # transient CMFD on the triangles, its GMRES preconditioned by a
         # two-grid cycle with b x b rhombus aggregates (t_cmfd_preconditioner);
         # 0 keeps the per-group LU block preconditioner
+        if cmfd_two_level == "auto":
+            from ._coarse_cmfd import auto_block, block_count
+            # per-group LUs against one LU of the blocks x groups
+            cmfd_two_level = 1 if not self.is3d else auto_block(
+                int(np.count_nonzero(self.active)),
+                lambda b: self.G * block_count(self.active, b), otherwise_largest=True)
+            cmfd_two_level = cmfd_two_level if cmfd_two_level > 1 else 0
         self.cmfd_two_level = int(cmfd_two_level)
         self._mmap0 = np.asarray(mmap).reshape(-1).copy()
         self._agg = None
@@ -1742,12 +1770,28 @@ class TriSNTransportSolver:
                                          backend=self.cmfd_coarse_backend)
         return self._ccmfd
 
+    @property
+    def cmfd_steady_blocks(self):
+        """b of the steady CMFD's b x b rhombus blocks: ``cmfd_coarsening``,
+        or what "auto" picked (1: one CMFD cell per triangle)."""
+        if not self.cmfd_steady_coarse:
+            return 1
+        if not self._cmfd_auto:
+            return self.cmfd_coarsening
+        if self._steady_b is None:
+            from ._coarse_cmfd import auto_block, block_count
+            act = self.active if self.is3d else self.active[..., None]
+            self._steady_b = 1 if "periodic" in (self.bc_radial, self.bc_axial) else auto_block(
+                int(np.count_nonzero(act)), lambda b: block_count(act, b),
+                lambda b: block_count(act, b) / act.shape[-1])
+        return self._steady_b
+
     def _coarse_fmap(self):
         """Coarse cell of every cell (-1 off the active mesh): b x b rhombus
         blocks, on prisms also ``cmfd_coarsening_z`` layers."""
         shape = self.grid.shape
         idx = np.indices(shape)
-        b, bz = self.cmfd_coarsening, self.cmfd_coarsening_z
+        b, bz = max(self.cmfd_coarsening, self.cmfd_steady_blocks), self.cmfd_coarsening_z
         coarse = (idx[0] // b) * -(-shape[1] // b) + idx[1] // b
         if self.is3d:
             coarse = coarse * -(-shape[3] // bz) + idx[3] // bz
@@ -2294,7 +2338,8 @@ class TriSNTransportSolver:
         nbr = d["ext_nbr"]
         Jh = np.zeros((K, 3, 2))
         for m in range(M):
-            oe = self._lv_oe[m]
+            oe = (self._lv_oe[m] if self.engine == "levels"
+                  else self.mu[m] * d["ext_n"][..., 0] + self.eta[m] * d["ext_n"][..., 1])
             pm = psi3[m]
             nbr_psi = np.where(nbr >= 0, psi[m * 3 * K:][np.maximum(nbr, 0)], 0.0)
             face = np.where(oe > 0, pm[:, :, None], nbr_psi)
@@ -2340,6 +2385,10 @@ class TriSNTransportSolver:
     def cmfd_aggregate(self):
         """Deprecated name of :attr:`cmfd_coarsening` (read-only)."""
         return self.cmfd_coarsening
+
+    #: a step is accepted once its last coarse correction is below this times
+    #: tol_step (garnet._step_kernel.FixedPointDriver)
+    T_CMFD_CORRECTION = 5.0
 
     @property
     def T_CMFD_STEP(self):
@@ -4175,8 +4224,8 @@ class TriSNTransportSolver:
         hist = []                                            # Anderson (fsrc_in, raw)
         # outers accepted from the coarse CMFD: Anderson on the group fluxes
         mixer = None
-        if (self.outer_acceleration == "cmfd" and self.cmfd_steady_coarse
-                and (self.cmfd_coarsening > 1 or self.cmfd_coarsening_z > 1)):
+        coarse = self.cmfd_steady_blocks > 1 or self.cmfd_coarsening_z > 1
+        if self.outer_acceleration == "cmfd" and coarse:
             from ._coarse_cmfd import CoarseOuterMixer
             mixer = CoarseOuterMixer(nsf)
         for outer in range(1, max_outer + 1):
@@ -4218,8 +4267,6 @@ class TriSNTransportSolver:
                         if gf != g and scat[gf][g] is not None:
                             q = q + scat[gf][g] * phi_new[gf]
                     wl = self.cmfd_eigen == "wielandt"
-                    coarse = self.cmfd_steady_coarse and (
-                        self.cmfd_coarsening > 1 or self.cmfd_coarsening_z > 1)
                     if aniso and self.is3d:
                         t_a = time.perf_counter()
                         ang = self._expand(self._moment_source(g, mom_new,

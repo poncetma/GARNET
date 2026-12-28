@@ -347,7 +347,7 @@ def test_2d1d_picard_two_cycle_switches_to_anderson():
     error 1.14). Each step now switches to Anderson over two pairs: 10-11
     sweeps. Broken (CYCLE_SWEEPS infinite, the former loop):
     StepNotConverged at t = 0.00125."""
-    st = _prism_stepper(_prism_core(), 1.25e-3)
+    st = _prism_stepper(_prism_core(), 1.25e-3, solver_kwargs=dict(step_acceleration="none"))
     sweeps = [st.advance(1.25e-3).sweeps for _ in range(2)]
     assert max(sweeps) <= 15 and st.cycle_switches == 2
     assert 0.7 < st.power < 1.0
@@ -400,7 +400,8 @@ def test_2d1d_converging_oscillation_stays_picard(monkeypatch):
     solver = TransientSN2D1DSolver(
         TriGrid((3, 4, 2, NZ), 1.7, height=6.0),
         lambda t: ([FUEL, ABSORBER, HOT], LAYERS if t <= 0 else top), KIN, active=ACTIVE,
-        axial_bc="vacuum", n_polar=2, n_azi=8, device="cpu")
+        axial_bc="vacuum",
+                                   step_acceleration="none", n_polar=2, n_azi=8, device="cpu")
     stepper = solver.stepper(tol_step=tol_step,
                              steady_kwargs=dict(tol_k=1e-11, tol_source=1e-9))
     result = march(stepper, 5e-3, 1e-3)

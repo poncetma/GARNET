@@ -61,13 +61,16 @@ and the shifted planar DSA keeps the reflective sides.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 
 from .backend import asnumpy, get_backend, resolve_device
 from .capabilities import Unsupported, refuse
 from .materials import Kinetics
 from .sn_stepper import SNTransientStepper
-from .transient import _time_typed
+from .transient import TransientSNSolver, _time_typed
+from .tri_sn import TriSNTransportSolver
 
 _PLANAR_DEFAULTS = dict(n_polar=3, n_azi=12, scheme="step", acceleration="dsa",
                         max_inner=800, engine=None, device="auto", lu_cache="all",
@@ -152,6 +155,10 @@ class _Engine2D1D:
     construction)."""
 
     T_SHIFT_AT_CONSTRUCTION = True
+    #: a step CMFD (:meth:`t_cmfd_factor`), on every planar engine
+    T_CMFD_STEP = True
+    #: ... whose last correction must be below this times tol_step
+    T_CMFD_CORRECTION = 5.0
     #: the steady solve keeps its CMFD with precursor drift (the drift rides
     #: in the CMFD's fission spectrum, TriSN2D1DSolver.solve)
     T_DRIFT_IN_ACCELERATION = True
@@ -217,6 +224,9 @@ class _Engine2D1D:
         if transient._index is None:                  # stacked -> grid cell order
             transient._index = np.asarray(s2d._index).ravel()
         self._dsa = [None] * self.G
+        self.N, self._act_flat = p.N, np.asarray(p._act_flat).ravel()
+        self.cmfd_two_level = self._two_level_block(transient.cmfd_two_level)
+        self._cmfd_ops = None
         self._step_marker = None
         self.inner_products = 0
         state = transient._nodal_state
@@ -224,6 +234,9 @@ class _Engine2D1D:
             s2d._drift_cur = list(state["drift"])
             s2d.axial_nodal.moments[...] = s2d.axial_nodal.xp.asarray(state["moments"])
         self._phi_now = None if state is None else state.get("phi")
+        #: the flux amplitude (:meth:`_amplitude`) the nodal source moments
+        #: belong to
+        self._moment_norm = None if state is None else state.get("norm")
 
     @property
     def _sweep_count(self):
@@ -262,6 +275,74 @@ class _Engine2D1D:
                 F = p._dsa_matrix(g) + self.s2d._axial_matrix(g)
                 self._dsa[g] = p._make_diff_solver(F.tocsr(), symmetric=True)
         return self._dsa[g] or None
+
+    # ---- the step CMFD ------------------------------------------------------------
+    def _two_level_block(self, b):
+        """The rhombus (cell) block of the two-grid step CMFD, 0: group LUs."""
+        if b != "auto":
+            return int(b)
+        from ._coarse_cmfd import auto_block
+        cols = self.s2d._cols
+        b = auto_block(cols.size, lambda b: self.G * cols.shape[1] * np.unique(
+            self.s2d._coarse_aggregation(b)).size, otherwise_largest=True)
+        return b if b > 1 else 0
+
+    def _cmfd_aggregation(self, b):
+        """Blocks of b x b rhombi (cells) of each layer apart, for the
+        two-grid cycle (the layout of the triangular engine's)."""
+        cols = self.s2d._cols
+        column = np.unique(self.s2d._coarse_aggregation(b), return_inverse=True)[1].ravel()
+        nz = cols.shape[1]
+        agg = np.full(self.N, -1)
+        agg[cols] = column[:, None] * nz + np.arange(nz)
+        NC = (int(column.max()) + 1) * nz
+        return dict(agg=agg, NC=NC, count=np.bincount(agg[cols.ravel()],
+                                                      minlength=NC).astype(float))
+
+    t_cmfd_two_level_solve = TriSNTransportSolver.t_cmfd_two_level_solve
+
+    def t_cmfd_factor(self, g, src, psi_old, state):
+        """The step's coarse operator of group g on the transport cells: one
+        planar transient sweep of the isotropic source ``src`` (minus the
+        axial leakage included: :meth:`t_local_source`) and the time source
+        gives the radial face currents; the matrix is the steady 2D/1D CMFD's
+        (radial faces drift-corrected to them, the axial operator with the
+        drift this step's group solves use), with Sigma_t + theta. At the
+        step's solution it holds for the transport flux, so the CMFD changes
+        the number of sweeps only. None (the step goes on without it):
+        undefined radial drift or a singular matrix."""
+        from scipy.sparse.linalg import factorized
+        from ._cmfd_2d1d import StackedCMFD
+        from ._coarse_cmfd import CoarseGroupFactor
+        p, s2d, xp = self.planar, self.s2d, self.xp
+        q = xp.asarray(src, dtype=float).reshape(-1)
+        q_ang = self._time_source(g, psi_old)
+        if self.cartesian:
+            phi, J = p.sweep_currents_ang(g, q, q_ang)
+        else:
+            phi, psi = self._sweep(g, q, q_ang, True, want_psi=True)
+            J = (p._currents_from_psi_dev(psi.reshape(-1)) if self.levels
+                 else p._currents_from_psi(g, psi.reshape(-1)))
+        phi = asnumpy(phi).reshape(-1)
+        if self._cmfd_ops is None:
+            shim = SimpleNamespace(xp=np, G=self.G, N=self.N, _act_flat=self._act_flat,
+                                   st=p.st, ss_self=p.ss_self)
+            none = [np.zeros(0)] * self.G                # assembly only, no eigensolve
+            self._cmfd_ops = StackedCMFD(
+                shim, [s2d._axial_matrix(h) for h in range(self.G)], none, none,
+                [[None] * self.G for _ in range(self.G)], families=list(s2d._face_families()))
+        ops = self._cmfd_ops
+        drift = (s2d._drift_cur[g] if s2d.axial_nodal is not None else s2d._axial_drift(g, phi))
+        A = ops.matrix(g, phi, [asnumpy(j) for j in J],
+                       axial=None if drift is None else s2d._axial_matrix(g, drift).data)
+        if ops._undefined[g]:
+            return None
+        if self.cmfd_two_level > 1:
+            return CoarseGroupFactor(None, A)
+        try:
+            return CoarseGroupFactor(factorized(A.tocsc()), A)
+        except RuntimeError:                             # "exactly singular"
+            return None
 
     # ---- steady -----------------------------------------------------------------
     def solve(self, **kwargs):
@@ -322,6 +403,7 @@ class _Engine2D1D:
         # drift's emission in it), for the nodal refit; None at rest
         self.transient._chi_refit = getattr(self.s2d, "last_drift_spectrum", None)
         self._phi_now = [f.reshape(-1).copy() for f in flux]
+        self._moment_norm = self._amplitude()
         self._save_nodal()
         return _SteadyResult(result, [self.xp.asarray(f) for f in flux])
 
@@ -416,14 +498,20 @@ class _Engine2D1D:
         return xp.stack([f[:, self._swept_perm[q]] for q in range(4)])[:, None]
 
     def t_scale(self, state, factor):
-        """The stepper rescaled the flux (critical normalization): the flux
-        copy and the nodal solver's lagged source moments follow."""
+        """The stepper rescaled the flux (critical normalization, or a sweep's
+        whole-core rebalance): the flux copy follows. The nodal source moments
+        stay those of the last refit, with its amplitude; the next refit
+        rescales them. (Until 2026-12-28 they were multiplied here by every
+        sweep's rebalance factor, so the closure depended on the iteration
+        path: 7e-4 in power between runs with and without the rebalance, on a
+        +9 % step, whatever tol_step.)"""
         if self._phi_now is not None:
             self._phi_now = [None if f is None else f * factor for f in self._phi_now]
-        nod = self.s2d.axial_nodal
-        if nod is not None:
-            nod.moments *= factor
-            self._save_nodal()
+        self._save_nodal()
+
+    def _amplitude(self):
+        """Sum of the scalar flux over cells and groups."""
+        return float(sum(np.sum(np.asarray(f, float)) for f in self._phi_now))
 
     def t_can_update(self):
         return False
@@ -439,6 +527,12 @@ class _Engine2D1D:
         if any(f is None for f in self._phi_now):
             return
         k0 = self.transient._k0
+        # the lagged source moments, brought to the present flux amplitude
+        amplitude = self._amplitude()
+        if self._moment_norm:
+            s2d.axial_nodal.moments[...] = (s2d.axial_nodal.moments
+                                            * (amplitude / self._moment_norm))
+        self._moment_norm = amplitude
         phi = [np.asarray(f, float).reshape(-1) for f in self._phi_now]
         st = [np.asarray(b.st[g], float).reshape(-1) for g in range(G)]
         ss = [np.asarray(b.ss_self[g], float).reshape(-1) for g in range(G)]
@@ -490,6 +584,7 @@ class _Engine2D1D:
         self.s2d._drift_cur = list(state["drift"])
         nod.moments[...] = nod.xp.asarray(state["moments"])
         self._phi_now = None if state.get("phi") is None else list(state["phi"])
+        self._moment_norm = state.get("norm")
         self._step_marker = None
 
     def _save_nodal(self):
@@ -498,6 +593,7 @@ class _Engine2D1D:
             return
         self.transient._nodal_state = dict(
             drift=list(self.s2d._drift_cur), moments=np.array(asnumpy(nod.moments)),
+            norm=self._moment_norm,
             phi=None if self._phi_now is None else list(self._phi_now))
 
 
@@ -581,13 +677,23 @@ class TransientSN2D1DSolver:
     ``(materials, material_map, mix_material, mix_weight)``, the same with a
     fifth entry ``None`` (no bcf) or a :class:`~garnet.ProblemState`; the same
     ``Kinetics`` and ``TransientResult`` as the other transients.
+
+    ``step_acceleration``: "auto" (default; "cmfd", except on steps with
+    moving fuel), "cmfd" or "none" -- the within-step fixed point accelerated
+    by a CMFD on the transport cells (:meth:`_Engine2D1D.t_cmfd_factor`; since
+    2026-12-28, "none" before): the same step, in about a fifth to a third of
+    the sweeps. ``cmfd_two_level``: how that coarse system is solved, "auto"
+    (group LUs up to 5000 cells, a two-grid cycle above), 0 or a block size,
+    as :class:`~garnet.tri_sn.TriSNTransportSolver`'s. ``cmfd_coarsening``
+    concerns the steady solve only.
     """
 
     #: the capability-registry method (garnet.capabilities)
     _capability_method = "sn-2d1d"
 
     def __init__(self, grid, problem_at, kinetics: Kinetics, *, on_step=None,
-                 precursor_flow=None, **solver_kwargs):
+                 precursor_flow=None, step_acceleration: str = "auto",
+                 cmfd_two_level: int | str = "auto", **solver_kwargs):
         from .grid import Grid
         from .precursor_drift import PrecursorFlow
         from .transient import _require_global_kinetics
@@ -620,7 +726,11 @@ class TransientSN2D1DSolver:
         if dtype != np.float64:
             raise Unsupported(f"the 2D/1D transients run in float64 only; dtype={dtype} "
                               "was requested")
-        self.step_acceleration = "none"
+        if step_acceleration not in TransientSNSolver.STEP_ACCELERATIONS:
+            raise ValueError("step_acceleration must be one of "
+                             f"{TransientSNSolver.STEP_ACCELERATIONS}")
+        self.step_acceleration = step_acceleration
+        self.cmfd_two_level = cmfd_two_level
         self.engine_cls = _Engine2D1D
         # one definite device for the driver and every engine it builds
         self.device_arg = resolve_device(self.solver_kwargs.get("device", "auto"),
@@ -633,6 +743,10 @@ class TransientSN2D1DSolver:
         self._nodal_state = None
         self._k0 = None
         self._chi_refit = None
+
+    # the step CMFD's coarse solve, shared with the S_N transient
+    _cmfd_step = TransientSNSolver._cmfd_step
+    _cmfd_krylov = TransientSNSolver._cmfd_krylov
 
     @property
     def drift_symmetry_faces(self):
@@ -679,8 +793,9 @@ class TransientSN2D1DSolver:
 
         Defaults differ from the S_N stepper's: ``rebalance`` (whole-core
         rebalance of every sweep's iterate) on and ``anderson_depth`` 1. The
-        2D/1D transient has no coarse (CMFD) step acceleration yet, and its
-        fission-source iteration is slow near criticality: 116-182 sweeps
+        step CMFD (``step_acceleration``) does most of the work; the rest of
+        this note is about the iteration without it (moving fuel,
+        ``step_acceleration="none"``). That is slow near criticality: 116-182 sweeps
         per step on a k0 = 1.002 core (results/time-unify/t6_reference.py,
         24 layers), 120 falling to 12 with these defaults (depth 5 with
         rebalance: 196 to 35; depth 2: 189 to 81, 2026-12-16). A step whose

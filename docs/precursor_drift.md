@@ -318,11 +318,11 @@ rejected 12 times.
   iteration, because its CMFD outer acceleration solves a coarse problem
   without the drift. The angular flux is seeded from the steady source
   including the drift's emission.
-- **The S_N step CMFD:** with `step_acceleration="auto"` it is used only on
+- **The S_N and 2D/1D step CMFD:** with `step_acceleration="auto"` it is used only on
   steps whose field is at rest; an explicit `"cmfd"` is refused.
 - **Triangular S_N:** the same as the Cartesian engine: the t = 0
   eigenproblem by power iteration (Anderson-accelerated) with the drift's
-  emission in each group source; there is no step CMFD on triangles.
+  emission in each group source.
 - **2D/1D:** the t = 0 eigenproblem keeps its CMFD, which carries the axial
   coupling. The drift's emission rides in a per-cell fission spectrum,
   `chi_eff = chi + D(F) / F`, refreshed from every outer's fission source F

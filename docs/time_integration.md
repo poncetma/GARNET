@@ -91,8 +91,8 @@ rebalance stalls).
 The S_N and 2D/1D steps take `tol_step`, `max_sweeps`, `anderson_depth` and
 `rebalance` as well. S_N defaults to Anderson depth 5 without the rebalance
 (the steps of a moving precursor field are rebalanced, even with
-`rebalance=False`); 2D/1D, which has no step CMFD, to plain Picard
-(`anderson_depth=1`) with the rebalance on.
+`rebalance=False`); 2D/1D to plain Picard (`anderson_depth=1`) with the
+rebalance on. All of them have a step CMFD, on by default.
 
 The S_N step CMFD (`step_acceleration="auto"` or `"cmfd"`, Cartesian
 wavefront sweep and triangular `levels` engine) solves the drift-corrected
@@ -109,6 +109,16 @@ flux (the coarse source alone): the coarse flux reproduces the transport
 balance only to the round-off of the drift fit, and as the iterate that bias
 reaches the amplitude test magnified by W / Fx; the coarse source is held to
 the coarse whole-core balance for the same reason.
+
+The 2D/1D step has the same CMFD since 2026-12-28
+([its section](sn_2d1d_solver.md#the-within-step-fixed-point)), on the
+transport cells whatever `cmfd_coarsening` is (that concerns its steady solve).
+
+A step with a CMFD is not accepted while the last coarse correction is above
+5 `tol_step` and still falling (S_N and 2D/1D, since 2026-12-28): the change
+of the plain sweep alone understates the error. On small cores with W / Fx
+near 100 the S_N steps ended 4 to 13 `tol_step` off in power (worst on prisms),
+now 1 to 2.4, for at most one more sweep on most steps.
 
 `cmfd_coarsening = b` (an engine option, `SN(...)` / the solver keywords)
 runs the CMFD on blocks of b x b cells (Cartesian) or b x b rhombi
@@ -147,17 +157,44 @@ on 6 x 6 cells of tau 20, c 0.3 (the first two modes 0.12 % apart in k) the
 CMFD stalls, is switched off, and the outers need 1709 (b = 1) to 2854
 (b = 4) to reach the same k.
 
-`cmfd_two_level = b` (triangular `levels` engine, off by default) solves the
+The default `cmfd_coarsening="auto"` (triangles, prisms and both 2D/1D
+solvers, since 2026-12-28; the Cartesian S_N keeps 1) coarsens the steady CMFD
+only: b = 1 up to 5000 cells, above that the smallest b = 2, 4, 8, 16 that
+leaves at most 5000 blocks and at least 100 per layer, and 1 when there is
+none. Steady solves, GH200, `tol_k` 1e-7, wall time (outers); k agrees
+within 0.003 pcm:
+
+| case | b = 1 | auto |
+|---|---|---|
+| HP-MR 2-D S_N, refine 8 | 30 s (9) | 10 s (11), b = 2 |
+| 2D/1D HP-MR, refine 2, 10 layers | 93-97 s (20) | 22 s (26), b = 2 |
+| 2D/1D HP-MR, refine 4, 10 layers | 124 s (20) | 33 s (30), b = 4 |
+| 2D/1D Takeda 1, triangles | 12 s (10) | 4.0 s (12), b = 4 |
+| 2D/1D Takeda 1, Cartesian | 5.2 s (10) | 2.4 s (11), b = 4 |
+| 2D/1D HP-MR, refine 2, 40 layers | 50 s (17) | b = 1 (b = 2: 255 s, 39) |
+
+`cmfd_two_level = b` (triangular `levels` engine; "auto", the default since
+2026-12-28: off in 2-D and up to 5000 prisms, else the smallest b whose
+blocks x groups are at most 5000) solves the
 per-triangle step CMFD by GMRES with a two-grid cycle in place of the
 per-group sparse LU. Its coarse system couples all groups in one LU, so small
 blocks do not pay. HP-MR prisms, 10 layers, 11 groups, factorization + solve
 over the 3 coarse steps of one 10 ms step (one CPU core, single runs, several
 at a time):
 
-| prisms | LU (default) | b = 2 | b = 4 | b = 8 |
+| prisms | LU | b = 2 | b = 4 | b = 8 |
 |---|---|---|---|---|
 | 13,200 | 35 s | 63 s | 18 s | |
 | 29,700 | 100 s | | 55 s | 51 s |
+
+On the GH200, steady solve + two 10 ms steps at `tol_step` 1e-8, both options
+"auto" against `cmfd_coarsening=1, cmfd_two_level=0` (one run each at 52,800
+prisms; power within 4e-8):
+
+| prisms | former solves | auto | sweeps per step, former / auto |
+|---|---|---|---|
+| 13,200 | 110 s | 28 s (b = 8) | 8, 7 / 8, 7 |
+| 52,800 | 2131 s | 67 s (b = 16; b = 8: 79 s) | 8, 22 / 8, 8 |
 
 SP_N/SDP_N rebalance every step
 when `rebalance` is left at None, with or without a moving field, and never

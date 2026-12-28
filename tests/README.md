@@ -149,6 +149,7 @@ data. No external data is needed except where marked `ext`.
 | `test_cart_2d1d.py` | 2D/1D on Cartesian planes against the single-plane S_N and the z-invariant limit | gpu |
 | `test_takeda_quarter_core.py` | Cartesian 2D/1D with reflective radial sides: the staged reflective sweep against the unfolded vacuum sweep (batched and fused), and Takeda's quarter-core domain against the full core (cases 1 and 2, nodal diffusion / SP3, coarse CMFD): k and octant flux to round-off; refusals; a vacuum symmetry face moves k | gpu (one test) |
 | `test_takeda_tri_2d1d_case1.py` | Takeda model 1 case 1 (void channel), triangular 2D/1D with nodal SP3: a coarse CPU record (k, outers, drift-relaxation switch; LU engine and fused sweep agree), void error > rodded error, and the documented n = 10 value (−1823.3 pcm, ≤ 13 outers) on the GPU | slow (part), device (the slow test runs only with `gpu`) |
+| `test_cmfd_auto_blocks.py` | the "auto" block sizes of the coarse and two-grid CMFD: the rule, same k and P(t) | device |
 | `test_coarse_cmfd.py` | the coarse-mesh CMFD of the 2D/1D solvers keeps the fine-mesh CMFD fixed point | |
 | `test_hybrid_sn.py` | Cartesian hybrid S_N/diffusion (transport in a masked drum region, interface net current) | |
 | `test_hybrid_tri_sn.py` | triangular hybrid S_N/diffusion | |
@@ -352,6 +353,8 @@ numbers measured, and [CHANGELOG.md](../CHANGELOG.md) the changes.
 | `test_review_evidence_cylindrical_spn.py` | `CylindricalModel` SP_N/SDP_N transients: null transient, inhour period, prompt jump | |
 | `test_review_evidence_tri_spn_vacuum.py` | triangular SP5/SP7 vs slab P_N and SDP2/SDP3 vs Cartesian SDP_N, vacuum boundaries | |
 | `test_review_evidence_2d1d_time.py` | 2D/1D adaptive BDF, graded start and adaptive windows on a prism core; fixed steps at tight tolerances | |
+| `test_step_cmfd_acceptance.py` | S_N steps with the step CMFD end within 5 tol_step; without the correction test they do not | |
+| `test_sn2d1d_step_cmfd.py` | the 2D/1D step CMFD: same power, fewer sweeps, broken operators; nodal moments independent of the iteration path | device |
 | `test_review_2d1d_stall.py` | the 2D/1D step stall: rebalance overshoot and the relaxed rebalance | |
 
 ## `benchmarks/` — code-to-code and analytic benchmark verification

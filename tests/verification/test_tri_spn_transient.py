@@ -173,7 +173,7 @@ def test_a_tri_reactor_stepper_with_drift(method):
 
     def march(f):
         s = reactor.stepper(0.05, 0.025, device="cpu", method=method, precursor_flow=f,
-                            tol_step=1e-10, steady_kwargs=TIGHT)
+                            tol_step=1e-8, steady_kwargs=TIGHT)
         s.advance(0.025)
         s.advance(0.025)
         return s.result()
@@ -182,5 +182,7 @@ def test_a_tri_reactor_stepper_with_drift(method):
     assert 1e5 * (plain.k0 - moving.k0) / plain.k0 == pytest.approx(237.8, abs=0.5)
     assert len(moving.precursor_outlet) == 3
     # null marches: 3.0e-8 and 5.6e-9 with flow, 3.8e-9 and 1.9e-8 without
-    # (this lattice's floor, the same at tol_step 1e-9 and 1e-10)
+    # (this lattice's floor, the same at tol_step 1e-9 and 1e-10; at 1e-10 the
+    # sdp3 march stops at the amplitude estimate's round-off, 3.5e-9, on some
+    # machines, hence 1e-8)
     assert np.abs(np.asarray(moving.power) - 1.0).max() < 1e-7

@@ -68,6 +68,46 @@ from .backend import asnumpy
 #: the device.
 HOST_MAX_CELLS = 5_000
 
+#: Largest block size "auto" picks (b x b cells or rhombi).
+AUTO_MAX_BLOCK = 16
+
+
+#: ... and the fewest blocks per layer an "auto" CMFD keeps: with fewer, the
+#: outers grow more than the coarse solve saves (HP-MR 2D/1D, refine 2: 165
+#: blocks per layer 26 outers, about 41 blocks 40, one cell per triangle 20;
+#: refine 1 with 8 x 8 blocks 160 outers against 10).
+AUTO_MIN_BLOCKS = 100
+
+
+def auto_block(fine, coarse, per_layer=None, otherwise_largest=False):
+    """The "auto" block size of a coarse CMFD: 1 while the ``fine`` unknowns
+    fit the direct host solve (:data:`HOST_MAX_CELLS`), else the smallest
+    b = 2, 4, ... :data:`AUTO_MAX_BLOCK` for which ``coarse(b)`` do. A larger
+    b only costs outers. With ``per_layer(b)``, the blocks per layer, b stops
+    before they fall below :data:`AUTO_MIN_BLOCKS`. When no such b fits: 1
+    (blocks that still need the device solve cost outers and save nothing:
+    HP-MR refine 2 with 40 layers, 2D/1D on a GPU, 13,200 blocks of 52,800
+    cells: 39 outers and 255 s against 17 and 50 s, 2026-12-28), or with
+    ``otherwise_largest`` the last b tried (the step's two-grid cycle, whose
+    alternative is one LU per group on the cells)."""
+    b = 1
+    while fine > HOST_MAX_CELLS and b < AUTO_MAX_BLOCK:
+        if per_layer is not None and per_layer(2 * b) < AUTO_MIN_BLOCKS:
+            break
+        b *= 2
+        fine = coarse(b)
+    return b if fine <= HOST_MAX_CELLS or otherwise_largest else 1
+
+
+def block_count(active, b):
+    """Blocks of b x b lattice positions (the first two axes of ``active``)
+    holding an active cell, the last axis (layers) not coarsened."""
+    nr, nc = active.shape[:2]
+    lat = active.reshape(nr, nc, -1, active.shape[-1]).any(axis=2)
+    lat = np.pad(lat, ((0, -nr % b), (0, -nc % b), (0, 0)))
+    return int(np.count_nonzero(lat.reshape(lat.shape[0] // b, b, -1, b, lat.shape[2])
+                                .any(axis=(1, 3))))
+
 
 class CoarseGroupFactor:
     """A group's coarse (CMFD) operator for a transient step: callable as its

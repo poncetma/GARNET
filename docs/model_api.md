@@ -1257,7 +1257,9 @@ The CMFD settings of the pure S_N engines go in `solver_kwargs`, e.g.
 (Cartesian) or rhombi (triangles), for the steady outers and the transient
 step alike, with its own Wielandt eigensolve whatever `cmfd_eigen` says; the
 same converged answer, a different convergence rate
-([time integration](time_integration.md#methods-and-capabilities)). On the
+([time integration](time_integration.md#methods-and-capabilities)). On
+triangles, prisms and 2D/1D the default is `"auto"`: blocks for the steady
+solve once the mesh exceeds 5000 cells. On the
 triangles the deprecated `cmfd_aggregate` sets the transient step's blocks alone
 (the steady CMFD stays per triangle).
 

@@ -3375,8 +3375,13 @@ class TransientSNSolver:
                                     "aggregated"))
             return out
         facs = []
+        # an isotropic operator on the flux that is not in the cross sections
+        # (2D/1D: minus the axial leakage)
+        local = getattr(eng, "t_local_source", None)
         for g in range(G):
             qext = ctx["w_fis"][g] * S + ctx["dsrc"][g]
+            if local is not None:
+                qext = qext + local(g, phi[g])
             for gf in range(G):
                 s = ctx["scatter"][gf][g]
                 if gf != g and s is not None:

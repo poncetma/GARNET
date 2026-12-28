@@ -163,6 +163,13 @@ class TriSN2D1DSolver:
                       flux, groups Gauss-Seidel; the last sweep is the
                       CMFD's current sweep. Same fixed point.
     inner_sweeps    : sweeps per group and outer with ``inner="sweep"`` (1).
+    cmfd_coarsening : "auto" (default) or b: the CMFD on blocks of b x b rhombi
+                      (:class:`garnet._coarse_cmfd.AggregatedCMFD`), the layers
+                      not coarsened; same fixed point. "auto": the smallest
+                      b = 1, 2, 4, 8, 16 with at most
+                      :data:`garnet._coarse_cmfd.HOST_MAX_CELLS` coarse cells
+                      and at least 100 blocks per layer; 1 with ``cmfd_eigen="power"`` or the lagged axial
+                      coupling. Until 2026-12-28 the default was 1.
     cmfd_solver     : "lu" (default) or "mg", passed to the planar solver's
                       CMFD solver factory (the CMFD is 3D here).
     sweep           : "levels" (default) or "fused", the planar solver's
@@ -192,7 +199,7 @@ class TriSN2D1DSolver:
                  axial_drift_relaxation: float | str = "auto",
                  axial_discretization: str = "fd", nodal_sweeps: int = 3,
                  nodal_updates: int = 1, nodal_transverse: str = "quadratic",
-                 axial_drift_positive: bool = False, cmfd_coarsening: int = 1,
+                 axial_drift_positive: bool = False, cmfd_coarsening: int | str = "auto",
                  cmfd_coarse_backend: str = "auto",
                  mix_material=None, mix_weight=None, lu_cache: str = "all",
                  graphs: bool = True, quadrature_check: str = "raise",
@@ -408,6 +415,15 @@ class TriSN2D1DSolver:
                                      for (src, src_act, _n, _na, Lv, *_r)
                                      in self._face_families()]
         # ---- coarse-mesh CMFD (garnet._coarse_cmfd) ----------------------------
+        if cmfd_coarsening == "auto":
+            cmfd_coarsening = 1
+            if self.axial_coupling == "implicit" and self.cmfd_eigen == "wielandt":
+                from ._coarse_cmfd import auto_block
+
+                def columns(b):
+                    return np.unique(self._coarse_aggregation(b)).size
+                cmfd_coarsening = auto_block(
+                    self._cols.size, lambda b: columns(b) * self._cols.shape[1], columns)
         r = int(cmfd_coarsening)
         if r < 1:
             raise ValueError("cmfd_coarsening must be >= 1")

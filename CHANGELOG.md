@@ -8,6 +8,14 @@ The work plan and its rationale are in
 
 ### Added
 
+- **2D/1D step CMFD:** `TransientSN2D1DSolver(step_acceleration=)`, "auto"
+  (default: on, except on steps with moving fuel), "cmfd" or "none", on
+  triangles (`lu` and `levels`, step and SCB) and Cartesian planes, with every
+  axial closure; `cmfd_two_level` picks its coarse solver. The same step
+  within 10 `tol_step`, in a fifth to a third of the sweeps
+  ([2D/1D](docs/sn_2d1d_solver.md#the-within-step-fixed-point),
+  tests/verification/test_sn2d1d_step_cmfd.py).
+
 - **`cmfd_two_level` on prisms:** the GMRES + two-grid solve of the
   triangular S_N step CMFD (`TriSNTransportSolver(cmfd_two_level=b)`,
   `levels` engine), 2-D only until now, takes extruded prisms: b x b rhombus
@@ -241,6 +249,17 @@ The work plan and its rationale are in
   layers); it was refused there before.
 
 ### Changed
+
+- **CMFD block sizes are chosen automatically:** `cmfd_coarsening="auto"` is
+  the default on triangles, prisms and in 2D/1D (steady solve only), and
+  `cmfd_two_level="auto"` on prisms (transient step). Meshes up to 5000 cells
+  run as before; larger ones take blocks where that fits the direct coarse
+  solve. k and P(t) stay within the solver tolerances, the outer counts
+  change; 2 to 4 times faster on the HP-MR and Takeda cores measured, 32 times
+  for a 52,800-prism HP-MR transient on the GPU
+  ([table](docs/time_integration.md#methods-and-capabilities)).
+  `cmfd_coarsening=1, cmfd_two_level=0` restores the former solves
+  (tests/verification/test_cmfd_auto_blocks.py).
 
 - **Quasi-static S_N uses the angular adjoint.** `transient(method="sn",
   time=TimeControl(quasistatic=...))` weights ρ, Λ and β_eff with ψ†(Ω)
@@ -684,6 +703,19 @@ The work plan and its rationale are in
   each legacy module had a same-named module in the main suite.
 
 ### Fixed
+
+- **S_N steps with the step CMFD could stop early:** up to 13 `tol_step` off
+  in power on a small prism core. A step now also waits for its coarse
+  correction to fall below 5 `tol_step` (2.1 `tol_step` off there), up to
+  three more sweeps on a step
+  (tests/verification/test_step_cmfd_acceptance.py).
+
+- **2D/1D nodal transients depended on the iteration path:** the whole-core
+  rebalance of every sweep also multiplied the lagged source moments of the
+  axial nodal closure, so the power moved by up to 7e-4 between runs with and
+  without the rebalance (cores with a 9 % and an 11 % power rise), at any
+  `tol_step`. The moments now keep the amplitude of their last refit and are
+  rescaled at the next one. The default runs moved by 5e-6 there.
 
 - **Takeda 2D/1D report and docs: recorded timings, corrected MPACT
   comparison.**

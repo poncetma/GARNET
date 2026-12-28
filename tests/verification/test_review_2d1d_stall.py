@@ -56,7 +56,8 @@ def _core():
 def _stepper(dt, scheme="backward-euler", **kw):
     return _core().stepper(T, dt, materials_at=lambda t: {"fuel": HOT} if t > 0 else {},
                            method="sn-2d1d", transport=SN2D1D(n_polar=1, n_azi=4),
-                           device="cpu", time=TimeControl(scheme=scheme), **kw)
+                           device="cpu", time=TimeControl(scheme=scheme),
+                           solver_kwargs=dict(step_acceleration="none"), **kw)
 
 
 def _amplitudes(monkeypatch):

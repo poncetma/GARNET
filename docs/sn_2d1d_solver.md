@@ -1283,7 +1283,31 @@ law stays the steady leakage operator:
 
 ### The within-step fixed point
 
-The 2D/1D transient has no step CMFD, and near criticality its fission-source
+After every sweep the step solves a CMFD on the transport cells
+(`step_acceleration="auto"`, the default, since 2026-12-28; `"none"` turns it
+off, through `solver_kwargs` in the model API). One more planar sweep per
+group, with the step's time source, gives the radial face currents; the matrix
+is the steady CMFD's (drift-corrected radial faces, the axial operator with
+the drift the step itself uses) with Sigma_t + 1/(v dt), and the axial leakage
+stands in the group sources as in the sweep. Its solution is the step's
+transport solution, so only the number of sweeps changes. Small two-group
+cores, five 1 ms steps, `tol_step` 1e-9 (power equal within 6e-9):
+
+| case | sweeps per step, without | with |
+|---|---|---|
+| triangles, step (FD, NEM or SP3 axially) | 53 to 29 | 11 to 7 |
+| triangles, SCB | 49 to 27 | 10 to 6 |
+| Cartesian | 30 to 18 | 9 to 6 |
+| Cartesian quarter core, reflective sides | 36 to 24 | 10 to 8 |
+
+The coarse system is solved by GMRES, preconditioned by one LU per group up to
+5000 cells and by a two-grid cycle above (`cmfd_two_level`). A step is not
+accepted while the last coarse correction is above 5 `tol_step` and still
+falling: the change of one plain sweep understates the error when
+W / Fx is large (110 here: an SCB step stopped 2e-8 off at `tol_step` 1e-9,
+2e-9 with the test). Steps with moving fuel run without the CMFD.
+
+Without it, near criticality the fission-source
 iteration contracts slowly: 116–182 sweeps per step on a k0 = 1.002 core of
 24 layers. Its defaults therefore differ from the S_N stepper's: the
 whole-core rebalance of every sweep's iterate is on (`rebalance=True`), with
@@ -1410,6 +1434,6 @@ cases.
 - Forward only: no adjoint, hence no effective kinetics or first-order
   worth. The transient ([Transients](#transients)) takes isotropic
   scattering and global kinetics (a shared or per-family `chi_delayed`),
-  has no step CMFD and no quasi-static march.
+  has no quasi-static march.
 - With anisotropic scattering the within-group Krylov vector holds all flux
   moments of all layers: `(1 + J) N` per group, `J = 5` for P2 in 2D.

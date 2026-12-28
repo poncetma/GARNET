@@ -362,12 +362,25 @@ class CartesianPlanes:
             if psi_sw is not None:
                 psi_sw[quads] = psub
 
-    def _sweep_batched_ang(self, g, q, q_ang=None, want_psi=True):
+    def sweep_currents_ang(self, g, q, q_ang):
+        """The 2D/1D transient's sweep for the step CMFD: the isotropic source
+        ``q`` (N,) plus the per-ordinate ``q_ang`` (the layout of the engine's
+        transient sweep). Returns the scalar flux (N,) and the outward net
+        currents per face family, as :meth:`_sweep_currents`."""
+        if self._wavefront_engine() == "fused":
+            self._sweep_count += 1
+            phi, (Jx, Jy), _ = self._sweep_wavefront_fused(g, q, True, q_ang=q_ang)
+        else:
+            phi, _, (Jx, Jy) = self._sweep_batched_ang(g, q, q_ang, False, currents=True)
+        return phi, [Jx[:, 1:, :], -Jx[:, :-1, :], Jy[:, :, 1:], -Jy[:, :, :-1]]
+
+    def _sweep_batched_ang(self, g, q, q_ang=None, want_psi=True, currents=False):
         """The 2D/1D transient's batched sweep with reflective sides
         (garnet.sn2d1d_stepper._cartesian_sweep, which keeps its own vacuum
         loop): the isotropic source ``q`` (N,) plus the per-ordinate
         ``q_ang`` in the swept layout (4, M/4 or 1, nz, nx ny); returns
-        (phi (N,), psi (4, M/4, nz, nx ny) in swept coordinates or None)."""
+        (phi (N,), psi (4, M/4, nz, nx ny) in swept coordinates or None), with
+        ``currents`` also the net face currents (Jx, Jy) (either kind of side)."""
         xp, nx, ny, nz = self.xp, self.nx, self.ny, self.nz
         self._sweep_count += 1
         Mq = self.M // 4
@@ -376,13 +389,20 @@ class CartesianPlanes:
         psi_sw = xp.empty((4, Mq, nz, nx * ny)) if want_psi else None
         xe = xp.zeros((4, Mq, nz, ny))
         ye = xp.zeros((4, Mq, nz, nx))
-        self._staged_pass(src, self._st_dev[g], phi_sw, xe, ye, None, None,
-                          qa=q_ang, psi_sw=psi_sw)
-        phi = xp.zeros((nz, nx, ny))
-        pq = phi_sw.reshape(4, nz, nx, ny)
-        for qd, (fx, fy) in enumerate(_QUADS):
-            phi = phi + pq[qd][:, ::(1 if fx else -1), ::(1 if fy else -1)]
-        return phi.reshape(-1), psi_sw
+        jx = xp.zeros((4, nz, nx + 1, ny)) if currents else None
+        jy = xp.zeros((4, nz, nx, ny + 1)) if currents else None
+        if self.reflective:
+            self._staged_pass(src, self._st_dev[g], phi_sw, xe, ye, jx, jy,
+                              qa=q_ang, psi_sw=psi_sw)
+        else:
+            self._batched_pass(src, self._st_dev[g], slice(None), phi_sw, xe, ye, jx, jy,
+                               qa=q_ang, psi_sw=psi_sw)
+
+        def total(per_quadrant):
+            return sum(per_quadrant[qd][:, ::(1 if fx else -1), ::(1 if fy else -1)]
+                       for qd, (fx, fy) in enumerate(_QUADS))
+        phi = total(phi_sw.reshape(4, nz, nx, ny)).reshape(-1)
+        return (phi, psi_sw, (total(jx), total(jy))) if currents else (phi, psi_sw)
 
     def _batched_pass(self, src, stg, quads, phi_sw, xe, ye, jx, jy, qa=None, psi_sw=None):
         """The batched wavefront over the quadrants ``quads`` (slice or index
@@ -578,7 +598,7 @@ class CartSN2D1DSolver(TriSN2D1DSolver):
     (:class:`CartesianPlanes`); the 2D/1D transient
     (:class:`~garnet.sn2d1d_stepper.TransientSN2D1DSolver`) takes it too.
 
-    ``cmfd_coarsening`` r (default 1): the CMFD on blocks of r x r cells per
+    ``cmfd_coarsening`` r ("auto" by default, see the base class): the CMFD on blocks of r x r cells per
     plane instead of every transport cell (MPACT's pin-cell CMFD under its
     fine MOC mesh; :class:`garnet._coarse_cmfd.AggregatedCMFD`). Blocks at
     the lattice edge are partial when r does not divide it.

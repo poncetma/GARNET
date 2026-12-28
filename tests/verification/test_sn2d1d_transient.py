@@ -286,7 +286,7 @@ def test_model_api_sn_2d1d_transient(axial):
     assert result.steady.k_eff == pytest.approx(direct.k0, rel=1e-12)
 
 
-def _reseed_power(n, scheme):
+def _reseed_power(n, scheme, **options):
     """Tri 2D/1D, FD axial diffusion: fuel nu Sigma_f ramping up from t = 0;
     at T/2 the top-half fuel's Sigma_t (so its axial D) up 1 % (an event:
     restart there). Slow neutrons (2e4, 1e3 cm/s): with the default speeds CN
@@ -307,7 +307,7 @@ def _reseed_power(n, scheme):
         return cache[key]
     grid = TriGrid((NR, NC, 2, NZ), 1.7, height=6.0)
     return TransientSN2D1DSolver(grid, problem, kinetics, active=ACTIVE, axial_bc="vacuum",
-                                 **SN).solve(t_end, t_end / n, **_typed(tol_step=1e-10,
+                                 **SN, **options).solve(t_end, t_end / n, **_typed(tol_step=1e-10,
                                              steady_kwargs=STEADY, time_scheme=scheme,
                                              bdf_restart_times=[t_event])).power[-1]
 
@@ -323,7 +323,9 @@ def test_theta_reseed_takes_the_axial_leakage_jump(monkeypatch):
     real = _Engine2D1D.t_local_source
     monkeypatch.setattr(_Engine2D1D, "t_local_source",
                         lambda self, g, phi: 0.0 * real(self, g, phi))
-    broken = [abs(_reseed_power(n, "crank-nicolson") / reference - 1.0) for n in (10, 20, 40)]
+    # (the plain iteration: the step CMFD needs the leakage it now misses)
+    broken = [abs(_reseed_power(n, "crank-nicolson", step_acceleration="none") / reference - 1.0)
+              for n in (10, 20, 40)]
     assert np.log2(broken[1] / broken[2]) < 1.0, broken
 
 

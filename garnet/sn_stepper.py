@@ -763,6 +763,7 @@ class _SNStepAdapter:
         self.accel, self.ctx = accel, ctx
         self.scatter = stepper._scatter
         self._amplitudes = []            # per sweep (trace), for coarse()
+        self.correction_limit = getattr(eng, "T_CMFD_CORRECTION", None)
 
     def sweep(self, S, dsrc, rtol):
         """Every group with the fission source S (Gauss-Seidel over the

@@ -81,7 +81,8 @@ def _problem(case, n):
 
 def _coarse(case=1, n=3, axial="sp3", max_outer=60, **kw):
     p = _problem(case, n)
-    kw = dict(dict(engine="levels", sweep="levels", cmfd_solver="lu"), **kw)
+    # the records are the cell-wise CMFD's
+    kw = dict(dict(engine="levels", sweep="levels", cmfd_solver="lu", cmfd_coarsening=1), **kw)
     s = TriSN2D1DSolver(p.grid, p.materials, p.material_map, active=p.active,
                         axial_bc="vacuum", n_polar=1, n_azi=8, scheme="scb",
                         axial_solver=axial, axial_discretization="nodal", **kw)
@@ -96,6 +97,15 @@ def test_void_channel_nodal_sp3_coarse_record():
     assert r.k_eff == pytest.approx(K_CASE1_COARSE, abs=2e-8)
     assert r.outer_iterations <= OUTERS_CASE1_COARSE + 1
     assert s.drift_relaxation_switches == 1
+
+
+def test_void_channel_automatic_blocks_keep_the_record():
+    """The default cmfd_coarsening="auto" takes blocks on this mesh: the same
+    k (4.7e-10 off) in 17 outers."""
+    s, r = _coarse(cmfd_coarsening="auto")
+    assert s.cmfd_coarsening > 1 and r.converged
+    assert r.k_eff == pytest.approx(K_CASE1_COARSE, abs=2e-8)
+    assert r.outer_iterations <= 20
 
 
 def test_void_channel_coarse_record_is_engine_and_sweep_independent():
@@ -145,7 +155,8 @@ def test_void_channel_nodal_sp3_documented_value_gpu():
     s = TriSN2D1DSolver(p.grid, p.materials, p.material_map, active=p.active,
                         axial_bc="vacuum", n_polar=4, n_azi=64, axial_solver="sp3",
                         axial_discretization="nodal", scheme="scb", sweep="fused",
-                        engine="levels", cmfd_solver="mg", device=DEVICE)
+                        engine="levels", cmfd_solver="mg", device=DEVICE,
+                        cmfd_coarsening=1)
     r = s.solve(max_outer=60, **TOL)
     assert r.converged
     assert r.k_eff == pytest.approx(K_CASE1_DOC, abs=1e-6)
