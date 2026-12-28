@@ -2356,11 +2356,12 @@ class TriSNTransportSolver:
         if self.engine != "lu":
             raise Unsupported("this transient path needs engine='lu'")
 
-    def _t_check(self):
+    def _t_check(self, adjoint=False):
         """Which transient path this engine takes: the host LU engine
         (isotropic, 2-D and prisms) or the level-scheduled sweep (2-D and
-        prisms, step and SCB, isotropic or P_L, numpy or cupy)."""
-        if self.adjoint:
+        prisms, step and SCB, isotropic or P_L, numpy or cupy). An adjoint
+        engine cannot march; ``adjoint=True`` lets it seed an angular flux."""
+        if self.adjoint and not adjoint:
             raise Unsupported("adjoint transients are not implemented")
         if self.engine == "levels":
             return "levels"
@@ -2466,8 +2467,9 @@ class TriSNTransportSolver:
         marching instance afterwards), so these sweeps use the true steady
         Sigma_t; only the psi layout is shared between the two instances. With
         P_L scattering the steady solve's moments supply the anisotropic part
-        of the source and seed the moment registry."""
-        if self._t_check() == "lu":
+        of the source and seed the moment registry. Also on an adjoint engine
+        (the quasi-static driver's angular weight)."""
+        if self._t_check(adjoint=True) == "lu":
             _, psi = self._sweep_ang(g, np.asarray(src).reshape(-1))
             return psi, state
         xp = self.xp

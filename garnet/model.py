@@ -1358,7 +1358,7 @@ class _CoupledModel:
         if method == _transport.SN2D1D_METHOD:
             refuse(self, method, "quasistatic")
         if method == "sn":
-            # S_N shapes (garnet._qs_shapes.SNShapeFamily): scalar adjoint
+            # S_N shapes (garnet._qs_shapes.SNShapeFamily): angular adjoint
             # weight, an S_N IQS corrector started from the angular flux
             from ._qs_shapes import SNShapeFamily
             if options.get("initial_steady") is not None:

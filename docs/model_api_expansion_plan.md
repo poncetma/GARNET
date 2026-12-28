@@ -778,7 +778,8 @@ in this round.
      `transient(method=..., quasistatic=True)` for the SP_N/SDP_N methods
      (sdp1 excepted) and sn. With shape_dt == dt IQS reproduces the method's
      own full transient (SP3 2.7e-9, SDP3 1.2e-8, S_N tri 5.7e-11, Cartesian
-     4.7e-10, moving blend 9.5e-11). The S_N weight is the scalar adjoint
+     4.7e-10, moving blend 9.5e-11). The S_N weight was the scalar adjoint
+     until 2026-12-28, the angular one since
      (exact first order for isotropic perturbations: ratio 3.94/3.97); the
      transport shapes have no thermal feedback yet. GPU: passes in the full
      GH200 regressions (2026-12-11, results/time-unify-gpu23 and -gpu30);

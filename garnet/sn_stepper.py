@@ -88,6 +88,9 @@ class SNTransientStepper(KineticsStepper):
     # continues the saved march (plan, round item 6)
     _MARCH_KEYS = ("_phi", "_psi", "_S", "_S_prev", "_C_hist", "_state", "_sch_psi",
                    "_sch_phi", "_restart_pending", "_rate_end", "_rate_end_psi", "k0")
+    #: keep (1/v) dpsi/dt per ordinate at every step end (``_rate_end_psi``);
+    #: without it only the theta method does (its re-seed at events needs it)
+    keep_rate_psi = False
     #: garnet.time_march.march passes the schedule's step ends (``advance(h,
     #: to=t)``), as to the diffusion stepper: the step ends exactly there, and
     #: problem_at is evaluated there (review 2.1, 2026-12-16)
@@ -691,7 +694,8 @@ class SNTransientStepper(KineticsStepper):
         self._rate_end = [theta[g] * (self._phi[g] - phi_old[g]) for g in range(G)]
         # per ordinate too, for a theta re-seed at a later event
         self._rate_end_psi = ([theta[g] * (self._psi[g] - psi_old[g]) for g in range(G)]
-                              if isinstance(self.scheme, ThetaMethod) else None)
+                              if self.keep_rate_psi or isinstance(self.scheme, ThetaMethod)
+                              else None)
         self._sch_psi.push(self._psi)
         self._sch_phi.push(self._phi)
         return float(xp.sum(S)), sweep

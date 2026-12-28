@@ -268,7 +268,7 @@ data. No external data is needed except where marked `ext`.
 |---|---|---|
 | `test_quasistatic.py` | quasi-static projection and amplitude equations against exact limits | |
 | `test_quasistatic_accuracy.py` | predictor–corrector IQS vs a full spatial transient: faster than first order in `shape_dt`, exact when `shape_dt = dt` (x-z and r-z) | |
-| `test_qs_shapes.py` | the SP_N/SDP_N and S_N shape families of the quasi-static driver | device |
+| `test_qs_shapes.py` | the SP_N/SDP_N and S_N shape families of the quasi-static driver; the angular S_N weight | device |
 | `test_model_quasistatic_neutron.py` | standalone neutron quasi-static transients (`TimeControl(quasistatic=...)`) against the full transient | |
 
 ### Moving precursors

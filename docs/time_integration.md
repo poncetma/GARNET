@@ -562,6 +562,16 @@ march). The march takes one fixed `dt`: a list of widths and `event_times`
 are refused, and so is `initial_steady` for the transport shapes, which solve
 their own initial state.
 
+The S_N march weights reactivity, generation time and β_eff alike with the
+angular adjoint ψ†(Ω) (the scalar adjoint until 28 December 2026). A frozen
+shape then gives ρ to second order for changes of Σt and of the P_L
+scattering too, and the power error at coarse shape steps is lower: 1.7e-3
+against 3.0e-3 (tri SCB) and 4.0e-3 (P2) at `shape_dt = 2 dt` on a two-group
+fission step. An angular Λ next to a scalar-weighted ρ would lose the
+`shape_dt == dt` identity (2e-3). The march keeps the adjoint angular flux,
+and the per-ordinate time derivative at each shape, in memory. The ordinate
+set must contain the reverse of every direction, as all built-in sets do.
+
 The same `TimeControl`'s `scheme` and `startup` set the IQS corrector's march
 and the amplitude/precursor march. Both take backward Euler or BDF, restarted
 at each shape interval. Adaptive control, theta and the FTM schemes are

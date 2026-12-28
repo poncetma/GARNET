@@ -1197,9 +1197,9 @@ shapes may also be SP_N/SDP_N (`method="sp3"`, ..., `"sdp1"` included) or S_N
 projection consistent with its operator, and an IQS corrector that is that
 method's transient march started from the shape. With `shape_dt == dt` IQS
 then reproduces the method's full transient (SP3 2.7e-9, SDP3 1.2e-8, S_N
-5.7e-11 tri, 4.7e-10 Cartesian). The S_N weight is the scalar adjoint (the
-first-order weight for isotropic perturbations: projection errors fall 3.94x
-per halving of the perturbation); `tests/verification/test_qs_shapes.py`.
+5.7e-11 tri, 4.7e-10 Cartesian). The S_N weight is the angular adjoint
+(the first-order weight for every material change: projection errors fall
+about 4x per halving of a change of Σt or of the scattering, P1 included); `tests/verification/test_qs_shapes.py`.
 Transport shapes are neutron-only for now, solve their own initial state
 (no `initial_steady`), and `"sn-2d1d"` has none.
 

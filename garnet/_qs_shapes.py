@@ -359,16 +359,21 @@ class SNShape:
     the IQS corrector restarts the angular march from it) and its loss
     ``loss`` = int L psi dOmega per cell (G, *grid), L the transport operator
     (streaming, collision, all scattering) of ``op`` (the problem spec the
-    shape belongs to). All three are linear in the shape, so scaling scales
-    them together. Indexing gives the scalar flux of a group (the driver's
-    warm starts)."""
+    shape belongs to). ``rate`` is (1/v) dpsi/dt per ordinate (per group, the
+    layout of psi) for a shape that ends a march, None for an eigen shape: L
+    psi is the isotropic emission minus it. All are linear in the shape, so
+    scaling scales them together. Indexing gives the scalar flux of a group
+    (the driver's warm starts)."""
 
-    def __init__(self, phi, psi, loss, op):
+    def __init__(self, phi, psi, loss, op, rate=None):
         self.phi, self.psi, self.loss, self.op = phi, list(psi), loss, op
+        self.rate = None if rate is None else list(rate)
+        self.paired = None                # (adjoint, SNPairing) last used
 
     def _scaled(self, factor):
+        rate = None if self.rate is None else [r * factor for r in self.rate]
         return SNShape(self.phi * factor, [p * factor for p in self.psi], self.loss * factor,
-                       self.op)
+                       self.op, rate)
 
     def __mul__(self, factor):
         return self._scaled(factor)
@@ -380,6 +385,113 @@ class SNShape:
 
     def __getitem__(self, g):
         return self.phi[g]
+
+
+class SNAdjoint:
+    """The angular adjoint of the quasi-static S_N projection: ``psi[g]`` is
+    psi+(O_m) = psi~(-O_m), the solve of the transposed problem read at the
+    reversed direction, in the engine's angular layout; ``phi`` (G, *grid) is
+    its angular integral, the weight every isotropic source sees."""
+
+    def __init__(self, phi, psi):
+        self.phi, self.psi = phi, list(psi)
+
+    def __mul__(self, factor):
+        return SNAdjoint(self.phi * factor, [p * factor for p in self.psi])
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, factor):
+        return self * (1.0 / factor)
+
+    def __getitem__(self, g):
+        return self.phi[g]
+
+
+def _reversed_ordinates(eng):
+    """Index of -O_m for every ordinate m (2-D sets keep one hemisphere: the
+    axial cosine enters no equation there, only (mu, eta) reverses)."""
+    axes = [np.asarray(asnumpy(eng.mu), float), np.asarray(asnumpy(eng.eta), float)]
+    if getattr(eng, "is3d", False):
+        axes.append(np.asarray(asnumpy(eng.xi), float))
+    points, w = np.stack(axes, axis=1), np.asarray(asnumpy(eng.w), float)
+    # 2-D: directions of different polar levels can share neither (mu, eta)
+    # nor the weight, so position and weight identify the partner
+    distance = np.abs(points[:, None, :] + points[None, :, :]).max(axis=2)
+    distance = distance + np.abs(w[:, None] - w[None, :])
+    partner = distance.argmin(axis=1)
+    if distance[np.arange(len(w)), partner].max() > 1e-10:
+        raise ValueError("quasi-static S_N needs an ordinate set that contains the reverse "
+                         "of every direction, with the same weight")
+    return partner
+
+
+def _cell_ordinates(eng, psi):
+    """An angular field of an S_N engine as (M, cells, corners), and the flat
+    indices of those cells (None: all)."""
+    M = len(eng.w)
+    if getattr(eng, "scheme", None) == "scb":          # (M, active cells, corners)
+        return psi.reshape(M, -1, psi.shape[-1]), eng._scb["ac"]
+    return psi.reshape(M, -1, 1), None
+
+
+def _angular_integral(xp, eng, field):
+    """int f dOmega per cell (corner mean), flat over the whole grid, of an
+    angular field in the engine's layout."""
+    f, cells = _cell_ordinates(eng, field)
+    M, n, corners = f.shape
+    values = (xp.asarray(eng.w) @ f.reshape(M, -1)).reshape(n, corners).mean(axis=1)
+    if cells is None:
+        return values
+    out = xp.zeros(int(np.prod(eng.grid.shape)), dtype=values.dtype)
+    out[xp.asarray(cells)] = values
+    return out
+
+
+class SNPairing:
+    """The angular products of one forward shape with one adjoint, reduced to
+    cell fields once so that every fine step's projection is a cell sum.
+
+    <<a, b>> = W sum_m w_m a_m b_m (W the weight sum), so that an isotropic
+    field pairs as the product of the scalar fluxes:
+
+    * ``product[g]``: <<psi+_g, psi_g>> per cell (the time term);
+    * ``excess[g]``: product - phi+ phi, what a scalar weight misses;
+    * ``rate_excess``: the same for (1/v) dpsi/dt, summed over the core;
+    * ``moments``: the P_L moments of psi+ (times W (2 l + 1)) and of psi,
+      for a change of the anisotropic scattering (None when isotropic)."""
+
+    def __init__(self, xp, eng, forward, adjoint):
+        G, W = eng.G, float(np.sum(asnumpy(eng.w)))
+        self.product, self.excess, self.rate_excess = [], [], 0.0
+        for g in range(G):
+            plus = adjoint.psi[g]
+            scalar = xp.asarray(adjoint.phi[g]).reshape(-1)
+            product = W * _angular_integral(xp, eng, plus * forward.psi[g])
+            self.product.append(product)
+            self.excess.append(product
+                               - scalar * _angular_integral(xp, eng, forward.psi[g]))
+            if forward.rate is not None:
+                rate = forward.rate[g]
+                self.rate_excess += float(
+                    xp.sum(W * _angular_integral(xp, eng, plus * rate)
+                           - scalar * _angular_integral(xp, eng, rate)))
+        self.moments = None
+        if getattr(eng, "_aniso", False):
+            factor = W * (2.0 * np.asarray(eng._mom_l) + 1.0)
+            self.moments = ([factor[:, None] * self._moments(xp, eng, p) for p in adjoint.psi],
+                            [self._moments(xp, eng, p) for p in forward.psi])
+
+    @staticmethod
+    def _moments(xp, eng, psi):
+        """P_L moments (J, cells) on the host, corner means as the sweeps."""
+        f, cells = _cell_ordinates(eng, psi)
+        values = np.asarray(asnumpy(xp.asarray(eng._Rw) @ f.mean(axis=2)))
+        if cells is None:
+            return values
+        out = np.zeros((values.shape[0], int(np.prod(eng.grid.shape))))
+        out[:, np.asarray(asnumpy(cells))] = values
+        return out
 
 
 def _transposed_engine(eng):
@@ -413,7 +525,8 @@ class _SNShapeSolver:
     forward solves return the scalar flux and keep the :class:`SNShape`
     (angular flux from one sweep of the converged steady source, loss
     chi F phi / k by the eigen equation); adjoint solves return the scalar
-    adjoint, the isotropic weight of every projection."""
+    adjoint as the flux and keep the :class:`SNAdjoint`, the angular weight of
+    every projection (``shape`` of the result)."""
 
     def __init__(self, family, ctx, spec):
         from .solver import Fields
@@ -447,7 +560,9 @@ class _SNShapeSolver:
             options["tol_source"] = max(float(options.get("tol_source", 1e-9)), 1e-9)
         result = eng.solve(**options)
         phi = xp.stack([xp.asarray(result.flux[g]).reshape(grid) for g in range(G)])
+        weight = None
         if adjoint:
+            weight = self.family.angular_adjoint(eng, phi, result.k_eff)
             self.state = phi
         else:
             self.state = self.family.eigen_shape(eng, phi, result.k_eff, self.prob)
@@ -457,7 +572,8 @@ class _SNShapeSolver:
                                inner_iterations=int(sweeps or 0), sweeps=sweeps,
                                solve_seconds=getattr(result, "solve_seconds", 0.0),
                                device=self.family.transient.device,
-                               flux_numpy=np.asarray(asnumpy(phi)), sn=result)
+                               flux_numpy=np.asarray(asnumpy(phi)), sn=result,
+                               shape=weight)
 
 
 class SNShapeFamily:
@@ -465,15 +581,23 @@ class SNShapeFamily:
     solver (:class:`~garnet.transient.TransientSNSolver`, Cartesian or
     triangular engine).
 
-    The projection weight is the scalar adjoint phi* -- angle independent --
-    so every angular inner product is a scalar one exactly: <phi*, psi/v> =
-    sum phi* phi / v, and <phi*, L psi> = sum phi* loss, with the loss of the
-    shape (its eigen equation, or the step identity of the corrector march)
-    carried to another operator by the local terms only (collision and
-    scattering differences: the streaming does not depend on the materials).
-    The projection is then exactly consistent with the march, which is what
-    the shape_dt == dt identity tests; the adjoint sets only how good the
-    first-order weighting is (an isotropic weight, as in flux-weighted IQS).
+    The projection weight is the angular adjoint psi+ (since 2026-12-28; the
+    scalar adjoint phi+ before), in rho, Lambda and beta alike:
+
+    * isotropic sources (fission, delayed emission) see its integral phi+;
+    * the time term is <<psi+, psi / v>>;
+    * the loss is <<psi+, L psi>>, where L psi of the shape is its isotropic
+      emission, minus (1/v) dpsi/dt per ordinate at the end of a march,
+      carried to another operator by the local terms only (Sigma_t and
+      scattering differences, P_L moments included: the streaming does not
+      depend on the materials).
+
+    One weight in all three keeps the projection exactly consistent with the
+    march, which the shape_dt == dt identity tests: an angular Lambda with a
+    scalar-weighted rho misses it by 2e-3 to 3e-3. The reversed sweeps are the
+    discrete transpose of the forward ones, so the error of rho is second
+    order in the shape error for every material change; the scalar weight had
+    that for changes of isotropic sources only, not of Sigma_t.
     """
 
     name = "sn"
@@ -521,16 +645,18 @@ class SNShapeFamily:
         return _SNShapeSolver(self, ctx, spec)
 
     # ---- shapes -------------------------------------------------------------------
+    def _sigma_t(self, eng, grid):
+        """The engine's total cross section per group, without a time shift."""
+        st = [self.transient.xp.asarray(eng.st[g]).reshape(grid) for g in range(eng.G)]
+        shift = getattr(eng, "sigma_t_shift", None)
+        return st if shift is None else [st[g] - float(shift[g]) for g in range(eng.G)]
+
     def _fields_of(self, eng, grid):
         xp, G = self.transient.xp, eng.G
 
         def f(a):
             return xp.asarray(a).reshape(grid)
-        st = [f(eng.st[g]) for g in range(G)]
-        shift = getattr(eng, "sigma_t_shift", None)
-        if shift is not None:
-            st = [st[g] - float(shift[g]) for g in range(G)]
-        return dict(st=st, ss=[f(eng.ss_self[g]) for g in range(G)],
+        return dict(st=self._sigma_t(eng, grid), ss=[f(eng.ss_self[g]) for g in range(G)],
                     nsf=[f(eng.nsf[g]) for g in range(G)], chi=[f(eng.chi[g]) for g in range(G)],
                     scatter=[[None if s is None else f(s) for s in row] for row in eng.scatter])
 
@@ -548,15 +674,18 @@ class SNShapeFamily:
             out.append(r)
         return self.transient.xp.stack(out)
 
-    def eigen_shape(self, eng, phi, k, prob):
-        """The shape of an eigen solve: psi from one sweep of the converged
-        source (as the S_N stepper seeds its march), loss chi F phi / k."""
+    def _eigen_psi(self, eng, phi, k):
+        """(psi, isotropic emission chi F phi / k) of an eigen solve: psi from
+        one sweep of the converged source (as the S_N stepper seeds its
+        march), per group in the engine's layout."""
         xp, G = self.transient.xp, eng.G
         layout = np.shape(eng.st[0])
         F = self._fields_of(eng, layout)
         ph = [xp.asarray(phi[g]).reshape(layout) for g in range(G)]
         S = sum(F["nsf"][g] * ph[g] for g in range(G)) / k
-        state = eng.t_state0()
+        # the P_L moments come from the solve, not from the (empty) state
+        state = ([{"mom": [None] * G}] * G if getattr(eng, "_aniso", False)
+                 else [None] * G if getattr(eng, "adjoint", False) else eng.t_state0())
         psi = []
         for g in range(G):
             q = F["chi"][g] * S
@@ -566,9 +695,31 @@ class SNShapeFamily:
                     q = q + sc * ph[gf]
             psi_g, state[g] = eng.t_seed_psi(g, F["ss"][g] * ph[g] + q, state[g])
             psi.append(psi_g)
+        return psi, [F["chi"][g] * S for g in range(G)]
+
+    def eigen_shape(self, eng, phi, k, prob):
+        """The shape of an eigen solve; its loss is chi F phi / k."""
+        psi, emission = self._eigen_psi(eng, phi, k)
         grid = phi.shape[1:]
-        loss = xp.stack([(F["chi"][g] * S).reshape(grid) for g in range(G)])
-        return SNShape(phi, psi, loss, prob)
+        return SNShape(phi, psi, self.transient.xp.stack([e.reshape(grid) for e in emission]),
+                       prob)
+
+    def angular_adjoint(self, eng, phi, k):
+        """The :class:`SNAdjoint` of an eigen solve of the adjoint engine. Its
+        scalar flux is the integral of psi+ itself, so that isotropic fields
+        are weighted alike in every term."""
+        xp = self.transient.xp
+        reverse = xp.asarray(_reversed_ordinates(eng))
+        psi = [p[reverse] for p in self._eigen_psi(eng, phi, k)[0]]
+        return SNAdjoint(xp.stack([_angular_integral(xp, eng, p).reshape(phi.shape[1:])
+                                   for p in psi]), psi)
+
+    def _pairing(self, solver, forward, adjoint):
+        """The angular products of a shape and an adjoint (kept on the shape)."""
+        if forward.paired is None or forward.paired[0] is not adjoint:
+            forward.paired = (adjoint, SNPairing(self.transient.xp, solver.eng, forward,
+                                                 adjoint))
+        return forward.paired[1]
 
     @staticmethod
     def forward_shape(solver, result):
@@ -576,7 +727,7 @@ class SNShapeFamily:
 
     @staticmethod
     def adjoint_shape(solver, result):
-        return result.flux
+        return result.shape
 
     @staticmethod
     def scalar(solver, shape):
@@ -584,32 +735,54 @@ class SNShapeFamily:
 
     @staticmethod
     def source_importance(solver, adjoint):
-        return adjoint
+        return adjoint.phi
 
-    @staticmethod
-    def time_importance(solver, forward, adjoint, kinetics):
+    def time_importance(self, solver, forward, adjoint, kinetics):
         from .quasistatic import _mapped_kinetics
         xp = solver.xp
         inv_velocity, _ = _mapped_kinetics(solver, kinetics)
-        value = float(sum(xp.sum(adjoint[g] * inv_velocity[g] * forward.phi[g])
+        product = self._pairing(solver, forward, adjoint).product
+        value = float(sum(xp.sum(inv_velocity[g] * product[g].reshape(solver.grid.shape))
                           for g in range(solver.n_groups)))
         if not np.isfinite(value) or value <= 0.0:
             raise ValueError("forward/adjoint shapes have non-positive time importance")
         return value
 
     def loss_importance(self, solver, forward, adjoint):
-        """<phi*, L_t psi>: the shape's loss carried to ``solver``'s operator
-        by the local terms (the streaming is the same)."""
-        grid = solver.grid.shape
-        loss = forward.loss
+        """<<psi+, L_t psi>>: the shape's loss carried to ``solver``'s operator
+        by the local terms (the streaming is the same). The scalar products
+        first, then what the angular dependence adds to them."""
+        xp, grid = solver.xp, solver.grid.shape
+        pairing = self._pairing(solver, forward, adjoint)
+        loss, extra = forward.loss, -pairing.rate_excess
         if tuple(id(a) for a in forward.op) != tuple(id(a) for a in solver.prob):
+            old = self.engine(forward.op)
             loss = (loss + self._local_loss(solver.eng, forward.phi, grid)
-                    - self._local_loss(self.engine(forward.op), forward.phi, grid))
-        return float(solver.xp.sum(adjoint * loss))
+                    - self._local_loss(old, forward.phi, grid))
+            new_st, old_st = self._sigma_t(solver.eng, (-1,)), self._sigma_t(old, (-1,))
+            for g in range(solver.n_groups):
+                extra += float(xp.sum((new_st[g] - old_st[g]) * pairing.excess[g]))
+            if pairing.moments is not None:
+                extra -= self._moment_scattering_change(solver.eng, old, *pairing.moments)
+        return float(xp.sum(adjoint.phi * loss)) + extra
+
+    @staticmethod
+    def _moment_scattering_change(new, old, plus, moments):
+        """<<psi+, (S_new - S_old) psi>> of the P_1..P_L scattering sources."""
+        total = 0.0
+        for to in range(new.G):
+            for source in range(new.G):
+                for j, l in enumerate(new._mom_l):
+                    a, b = new._scat_l[l - 1][source][to], old._scat_l[l - 1][source][to]
+                    if a is b:
+                        continue
+                    change = (0.0 if a is None else a) - (0.0 if b is None else b)
+                    total += float(np.sum(plus[to][j] * change * moments[source][j]))
+        return total
 
     def project(self, solver, forward, adjoint, kinetics, k0):
         return _effective_kinetics(
-            solver, forward.phi, adjoint, self.loss_importance(solver, forward, adjoint),
+            solver, forward.phi, adjoint.phi, self.loss_importance(solver, forward, adjoint),
             self.time_importance(solver, forward, adjoint, kinetics), kinetics, float(k0))
 
     # ---- the corrector: an S_N march started from a shape -------------------------
@@ -649,7 +822,7 @@ class SNShapeFamily:
         for g in range(G):
             loss.append(emission[g] - xp.asarray(stepper._rate_end[g]).reshape(grid))
         shape = SNShape(phi, [p.copy() for p in stepper._psi], xp.stack(loss),
-                        stepper._eng_prob)
+                        stepper._eng_prob, stepper._rate_end_psi)
         return (result, shape / predicted, xp.stack(C) / predicted, predicted)
 
 
@@ -666,6 +839,8 @@ def started_sn_stepper(transient, shape, precursors, k0, steady, dt=None, **step
     from .sn_stepper import SNTransientStepper
 
     class _Started(SNTransientStepper):
+        keep_rate_psi = True              # the end shape's loss needs it
+
         def initialize(self, dt=None):
             s, xp = self.solver, self.xp
             synchronize(xp)

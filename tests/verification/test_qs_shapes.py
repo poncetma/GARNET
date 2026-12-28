@@ -233,13 +233,15 @@ def test_model_sp3_quasistatic_is_the_sp3_transient_at_shape_dt_dt(method):
 # ------------------------------------------------------------------- S_N shapes
 def _sn_case(engine, problem=None):
     """The two-group 8 x 8 core of test_transient_tri_sn_levels on the tri
-    levels engine (scheme 'scb' or 'step') or a Cartesian 8 x 8 grid."""
+    levels engine (scheme 'scb' or 'step', '-p2': P2 scattering), three
+    layers of a smaller one ('prism-scb') or a Cartesian 8 x 8 grid (vacuum,
+    or '-reflective': a quarter core, two faces of each)."""
     import test_transient_tri_sn_levels as TS
     from garnet import Grid as CartGrid
     from garnet.transient import TransientSNSolver
     from garnet.tri_sn import TriSNTransportSolver
     problem = problem or TS._step
-    if engine == "cartesian":
+    if engine.startswith("cartesian"):
         grid = CartGrid(shape=(8, 8, 1), size=(12.0, 12.0, 1.0))
         mmap = np.zeros(grid.shape, int)
         mmap[:2] = 1
@@ -248,19 +250,33 @@ def _sn_case(engine, problem=None):
         def cart_problem(t):
             return (problem(t)[0], mmap) + tuple(problem(t)[2:])
         return grid, mmap, lambda: TransientSNSolver(
-            grid, cart_problem, TS.KIN, bc="vacuum", n_polar=2, n_azi=8, acceleration="dsa",
+            grid, cart_problem, TS.KIN, n_polar=2, n_azi=8, acceleration="dsa",
+            bc=((("vacuum", "reflective"),) * 2 + (("reflective", "reflective"),)
+                if engine.endswith("reflective") else "vacuum"),
             device=DEVICE), \
             cart_problem
+    if engine.startswith("prism"):
+        from garnet import TriGrid
+        layers = TriGrid((5, 5, 2, 3), 2.5, 9.0)
+        lmap = np.zeros(layers.shape, int)
+        lmap[:1] = 1
+
+        def layered(t):
+            return (problem(t)[0], lmap)
+        return layers, lmap, lambda: TransientSNSolver(
+            layers, layered, TS.KIN, bc="vacuum", engine_cls=TriSNTransportSolver, n_polar=1,
+            n_azi=8, scheme="scb", engine="levels", device=DEVICE), layered
     return TS.GRID, TS.MMAP, lambda: TransientSNSolver(
         TS.GRID, problem, TS.KIN, bc="vacuum", engine_cls=TriSNTransportSolver, n_polar=2,
-        n_azi=8, scheme=engine.split("-")[1], engine="levels", device=DEVICE), problem
+        n_azi=8, scheme=engine.split("-")[1], engine="levels", device=DEVICE,
+        scattering_order=2 if engine.endswith("p2") else 0), problem
 
 
 def _sn_projection_errors(engine):
     """|rho_proj - (1 - k0/k)| of the t = 0 S_N shape projected on a fuel
     fast->thermal P0 transfer +4, 2, 1 %: the in-scatter source is
-    isotropic, so the scalar adjoint is the exact first-order weight and
-    the error second order."""
+    isotropic, so any weight with the adjoint's scalar flux is exact to
+    first order and the error second order."""
     import test_transient_tri_sn_levels as TS
     from garnet._qs_shapes import SNShapeFamily
     grid, mmap, make, _ = _sn_case(engine)
@@ -272,7 +288,8 @@ def _sn_projection_errors(engine):
     base = family.build(Ctx, (TS.BASE, mmap, None, None), None)
     forward = base.solve(tol_k=1e-11, tol_source=1e-10)
     shape = base.state
-    adjoint = base.solve(adjoint=True, tol_k=1e-11, tol_source=1e-10).flux
+    adjoint = family.adjoint_shape(base, base.solve(adjoint=True, tol_k=1e-11,
+                                                    tol_source=1e-10))
     errors = []
     for delta in (0.04, 0.02, 0.01):
         s = np.array(TS.FUEL.sigma_s_moments, float)
@@ -292,6 +309,108 @@ def test_sn_projection_is_second_order(engine):
     errors = _sn_projection_errors(engine)
     for coarse, fine in zip(errors, errors[1:]):
         assert 3.6 < coarse / fine < 4.4
+
+
+def _angular_case(case):
+    """(family, base problem spec, perturbed spec of delta) with a change that
+    the angular dependence of psi+ sees: the total cross section, or (last
+    case) the P1 scattering moment alone. One corner of the core is excised."""
+    import test_transient_tri_sn_levels as TS
+    from garnet import TriGrid
+    from garnet.transient import TransientSNSolver
+    from garnet._qs_shapes import SNShapeFamily
+    from garnet.tri_sn import TriSNTransportSolver
+    if case.startswith("cartesian"):
+        grid, mmap, make, _ = _sn_case(case)
+    else:
+        nz = (3,) if case.startswith("prism") else ()
+        grid = TriGrid((5, 5, 2) + nz, 2.5, *((9.0,) if nz else ()))
+        mmap = np.zeros(grid.shape, int)
+        mmap[:1] = 1
+        active = np.ones(grid.shape, bool)
+        active[4, 4] = False
+        order = 2 if "p2" in case else 0
+
+        def make():
+            return TransientSNSolver(
+                grid, lambda t: (TS.BASE, mmap), TS.KIN, bc="vacuum", active=active,
+                engine_cls=TriSNTransportSolver, n_polar=2, n_azi=8,
+                scheme="step" if "step" in case else "scb",
+                engine="lu" if case.endswith("lu") else "levels", scattering_order=order,
+                device="cpu" if case.endswith("lu") else DEVICE)
+
+    def perturbed(delta):
+        s = np.array(TS.FUEL.sigma_s_moments, float)
+        if case.endswith("moment"):
+            s[1] *= 1.0 + 4.0 * delta
+            fuel = TS.FUEL.replace(name="fuel+", sigma_s_moments=s)
+        else:
+            fuel = TS.FUEL.replace(
+                name="fuel+", total=np.asarray(TS.FUEL.total) * (1.0 + delta),
+                sigma_a=np.asarray(TS.FUEL.sigma_a) + delta * np.asarray(TS.FUEL.total))
+        return ([fuel] + list(TS.BASE[1:]), mmap, None, None)
+    return grid, SNShapeFamily(make()), (TS.BASE, mmap, None, None), perturbed
+
+
+def _angular_projection_errors(case):
+    grid, family, spec, perturbed = _angular_case(case)
+
+    class Ctx:
+        pass
+    Ctx.grid = grid
+    tol = dict(tol_k=1e-11, tol_source=1e-10)
+    import test_transient_tri_sn_levels as TS
+    base = family.build(Ctx, spec, None)
+    k0 = base.solve(**tol).k_eff
+    shape = base.state
+    adjoint = family.adjoint_shape(base, base.solve(adjoint=True, **tol))
+    errors, worth = [], []
+    for delta in (0.02, 0.01, 0.005):
+        pert = family.build(Ctx, perturbed(delta), None)
+        exact = 1.0 - k0 / pert.solve(**tol).k_eff
+        errors.append(abs(family.project(pert, shape, adjoint, TS.KIN, k0).rho - exact))
+        worth.append(abs(exact))
+    return errors, worth
+
+
+ANGULAR_CASES = ["tri-step", "tri-scb", "tri-scb-lu", "cartesian",
+                 "cartesian-reflective", "prism-step", "prism-scb", "tri-scb-p2",
+                 "prism-scb-p2", "tri-scb-p2-moment"]
+
+
+@pytest.mark.parametrize("case", ANGULAR_CASES)
+def test_sn_projection_is_second_order_for_angle_dependent_changes(case):
+    """rho of a frozen shape for a change of Sigma_t (or of the P1 scattering
+    alone): second order with the angular adjoint, because the reversed sweep
+    is the discrete transpose of the forward one in every scheme."""
+    errors, worth = _angular_projection_errors(case)
+    print(case, errors, worth)
+    for coarse, fine in zip(errors, errors[1:]):
+        assert 3.5 < coarse / fine < 4.5
+
+
+@pytest.mark.parametrize("case", ANGULAR_CASES)
+@pytest.mark.parametrize("broken", ["scalar-weight", "not-reversed"])
+def test_sn_angular_projection_breaks(case, broken, monkeypatch):
+    """Broken on purpose: the scalar weight (before 2026-12-28), and psi+ read
+    at O instead of -O, leave a first-order error."""
+    from garnet import _qs_shapes
+    if broken == "scalar-weight":
+        real = _qs_shapes.SNPairing.__init__
+
+        def scalar(self, xp, eng, forward, adjoint):
+            real(self, xp, eng, forward, adjoint)
+            self.excess = [0.0 * e for e in self.excess]
+            self.moments = None
+        monkeypatch.setattr(_qs_shapes.SNPairing, "__init__", scalar)
+    else:
+        monkeypatch.setattr(_qs_shapes, "_reversed_ordinates",
+                            lambda eng: np.arange(len(eng.w)))
+    errors, _ = _angular_projection_errors(case)
+    print(case, broken, errors)
+    # what the test above requires is missed: a first-order part is left (its
+    # ratio is 2, or anything where it cancels the second-order part)
+    assert not all(3.5 < a / b < 4.5 for a, b in zip(errors, errors[1:]))
 
 
 @pytest.mark.parametrize("broken", ["carry-dropped", "forward-as-adjoint"])
@@ -332,7 +451,9 @@ def _sn_iqs_error(engine, shape_dt_steps, problem=None, t_end=0.04, dt=0.01):
     return float(np.max(np.abs(np.asarray(iqs.power) / np.asarray(full.power) - 1)))
 
 
-@pytest.mark.parametrize("engine", ["tri-scb", "cartesian", "tri-scb-blend"])
+@pytest.mark.parametrize("engine", ["tri-scb", "cartesian", "cartesian-reflective",
+                                    "prism-scb", "tri-scb-p2", "tri-scb-blend",
+                                    "tri-scb-p2-blend"])
 def test_sn_iqs_is_the_sn_transient_at_shape_dt_dt(engine):
     """IQS with S_N shapes and shape_dt == dt reproduces the S_N full
     transient: tri SCB 5.7e-11, Cartesian 4.7e-10, the moving absorber blend
@@ -342,9 +463,46 @@ def test_sn_iqs_is_the_sn_transient_at_shape_dt_dt(engine):
     assert _sn_iqs_error(engine.replace("-blend", ""), 1, problem) < 5e-9
 
 
+@pytest.mark.parametrize("engine", ["tri-scb", "cartesian", "prism-scb", "tri-scb-p2"])
+def test_broken_angular_generation_time_alone_misses_the_transient(engine, monkeypatch):
+    """Broken on purpose: an angular Lambda with a scalar-weighted rho (the
+    angular terms of the loss dropped) is not consistent with the march; the
+    shape_dt == dt identity is missed by far more than its 5e-9."""
+    from garnet import _qs_shapes
+    real = _qs_shapes.SNPairing.__init__
+
+    def lambda_only(self, xp, eng, forward, adjoint):
+        real(self, xp, eng, forward, adjoint)
+        self.excess, self.rate_excess = [0.0 * e for e in self.excess], 0.0
+        self.moments = None
+    monkeypatch.setattr(_qs_shapes.SNPairing, "__init__", lambda_only)
+    error = _sn_iqs_error(engine, 1)
+    print("lambda only", engine, error)
+    assert error > 1e-4
+
+
+@pytest.mark.parametrize("engine", ["tri-scb", "tri-scb-p2", "cartesian", "prism-scb"])
+def test_angular_weight_beats_the_scalar_one_at_coarse_shapes(engine, monkeypatch):
+    """shape_dt = 2 dt: the angular weight against the scalar one in every
+    term (the weight before 2026-12-28)."""
+    from garnet import _qs_shapes
+    angular = _sn_iqs_error(engine, 2, t_end=0.08)
+
+    def scalar(self, xp, eng, forward, adjoint):
+        self.product = [xp.asarray(adjoint.phi[g] * forward.phi[g]).reshape(-1)
+                        for g in range(eng.G)]
+        self.excess = [0.0 * p for p in self.product]
+        self.rate_excess, self.moments = 0.0, None
+    monkeypatch.setattr(_qs_shapes.SNPairing, "__init__", scalar)
+    exact, coarse = _sn_iqs_error(engine, 1), _sn_iqs_error(engine, 2, t_end=0.08)
+    print("coarse", engine, angular, coarse)
+    assert exact < 5e-9                      # the scalar weight is consistent too
+    assert angular < 0.8 * coarse
+
+
 def test_sn_iqs_coarse_shapes_and_broken_time_term(monkeypatch):
-    """At shape_dt = 2 dt the IQS error on the tri step case is 3.0e-3 (the
-    flux as weight: 0.13). Broken: the corrector's end-shape loss without its
+    """At shape_dt = 2 dt the IQS error on the tri step case is 1.7e-3 (the
+    scalar adjoint as weight: 3.0e-3; the flux: 0.13). Broken: the corrector's end-shape loss without its
     (1/v) dphi/dt term misses the shape_dt == dt identity by 0.13."""
     assert 1e-4 < _sn_iqs_error("tri-scb", 2) < 1e-2
     import garnet.sn_stepper as S

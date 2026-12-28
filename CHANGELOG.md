@@ -242,6 +242,16 @@ The work plan and its rationale are in
 
 ### Changed
 
+- **Quasi-static S_N uses the angular adjoint.** `transient(method="sn",
+  time=TimeControl(quasistatic=...))` weights ρ, Λ and β_eff with ψ†(Ω)
+  instead of the scalar adjoint. **Results change, isotropic scattering
+  included**, wherever `shape_dt > dt`: on a two-group fission step the power
+  error at `shape_dt = 2 dt` falls by a factor of 1.7 to 2.4 (triangles,
+  prisms, Cartesian). With `shape_dt = dt` it still equals the full
+  transient. It keeps the adjoint angular flux and one per-ordinate time
+  derivative in memory, and refuses a user ordinate set that lacks the
+  reverse of a direction (tests/verification/test_qs_shapes.py).
+
 - **`n_polar` counts polar levels per hemisphere on prisms too.** For S_N on
   extruded prisms (`SN(n_polar=)`, `TriSNTransportSolver`,
   `garnet.sn.quadrature_3d`) it counted the full sphere, so a prism had half
