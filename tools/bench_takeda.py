@@ -16,9 +16,8 @@ CMFD options (e.g. ``restart:60,maxiter:400``); ``extra``: comma-separated
 ``key:value`` solver keywords (e.g. ``nodal_updates:2``).
 
 ``n`` is the number of triangle rows per 5 cm (side = 10/(n sqrt 3) cm);
-``npol``/``naz`` the planar polar order and azimuth count; the 3D solve uses
-2 npol polar nodes (the same absolute cosines) and the same azimuths, as in
-``bench_2d1d_hpmr``. npol=4, naz=64 is MPACT's Takeda quadrature (Stimpson
+``npol``/``naz`` the polar levels per hemisphere and the azimuth count, in the
+planes and in the 3D solve (same absolute cosines), as in ``bench_2d1d_hpmr``. npol=4, naz=64 is MPACT's Takeda quadrature (Stimpson
 et al. 2017: 16 azimuths and 4 polar angles per octant).
 
 Writes ``<tag>.json``: k, dk against the benchmark reference (pcm), region-
@@ -148,7 +147,7 @@ def run(method, o):
         from garnet.tri_sn import TriSNTransportSolver
         active = np.broadcast_to(p.active[..., None], p.grid.shape).copy()
         solver = TriSNTransportSolver(p.grid, p.materials, p.material_map, active=active,
-                                      bc="vacuum", n_polar=2 * npol, level_cache="group",
+                                      bc="vacuum", n_polar=npol, level_cache="group",
                                       axial_corners=2, sweep=o["sweep"],
                                       cmfd_eigen="wielandt", **_kv(o["extra"]), **common)
         t_setup = time.perf_counter() - t1

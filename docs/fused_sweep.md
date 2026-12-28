@@ -142,7 +142,7 @@ CMFD, each with a test that the earlier code fails:
 ## Full 3D pin-resolved HP-MR
 
 `build_hpmr3d_pins(refine=8, nz=20)`: 422,400 prisms, 11 groups, SCB with
-six corners (corner balance in z), P2, n_polar 4, n_azi 16 (64 directions),
+six corners (corner balance in z), P2, n_polar 2, n_azi 16 (64 directions),
 tol_k 1e-7, tol_source 1e-6, GH200 (jobs 331177/9, 332960/1).
 
 | Drums | Configuration | k | outers | transport (s) | CMFD eigensolve (s) | solve (s) | peak GB |

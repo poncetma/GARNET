@@ -20,8 +20,11 @@ _ENGINES = ("lu", "levels")
 class SN:
     """Discrete-ordinates settings for ``steady(method="sn" | "hybrid-sn")``.
 
-    n_polar, n_azi   : product quadrature order (polar levels per hemisphere,
-                       azimuthal directions per octant set).
+    n_polar, n_azi   : product quadrature: polar levels per hemisphere, in 2-D
+                       and on prisms alike (``None``: 3 in 2-D, 2 on prisms),
+                       and azimuthal directions over 2 pi (a multiple of 4).
+                       2-D sweeps n_polar x n_azi directions, prisms twice
+                       that (both hemispheres).
     scheme           : spatial scheme on triangles, ``"step"`` or ``"scb"``
                        (``None``: the engine default, step). Cartesian S_N is
                        diamond difference only (``None`` or ``"diamond"``).
@@ -37,7 +40,7 @@ class SN:
                        ``"levels"`` (``None``: lu on CPU, levels on GPU).
     """
 
-    n_polar: int = 3
+    n_polar: int | None = None
     n_azi: int = 12
     scheme: str | None = None
     scattering_order: int = 0
@@ -48,6 +51,8 @@ class SN:
     def __post_init__(self):
         for name in ("n_polar", "n_azi"):
             value = getattr(self, name)
+            if name == "n_polar" and value is None:
+                continue                                  # the geometry's default
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"SN.{name} must be a positive integer, got {value!r}")
         if (isinstance(self.scattering_order, bool) or not isinstance(self.scattering_order, int)
@@ -98,6 +103,8 @@ class SN2D1D:
     axial_diffusion: str | None = None
 
     def __post_init__(self):
+        if self.n_polar is None:
+            raise ValueError("SN2D1D.n_polar must be a positive integer, got None")
         SN(n_polar=self.n_polar, n_azi=self.n_azi, scheme=self.scheme,
            scattering_order=self.scattering_order, acceleration=self.acceleration,
            engine=self.engine)                            # the planar checks

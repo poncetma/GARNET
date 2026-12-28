@@ -39,7 +39,7 @@ TOL = dict(tol_k=1e-11, tol_source=1e-10)
 def _slab(nz, axial_corners=2, number=2):
     p = PROBLEMS[number]
     grid = TriGrid(shape=(2, 2, 2, nz), side=1.0, height=2.0 * p.rc)
-    return TriSNTransportSolver(grid, [sood_material(p.material, p.order)], n_polar=64,
+    return TriSNTransportSolver(grid, [sood_material(p.material, p.order)], n_polar=32,
                                 n_azi=8 if p.order > 1 else 4, bc=("periodic", "vacuum"),
                                 scheme="scb", engine="lu", device="cpu",
                                 scattering_order=p.order,
@@ -51,7 +51,7 @@ def test_flat_in_z_is_identical_with_three_or_six_corners():
     grid = TriGrid(shape=(6, 6, 2, 3), side=1.0, height=3.0)
     act = np.ones(grid.shape, bool)
     act[0, :] = act[:, 0] = False
-    ks = [TriSNTransportSolver(grid, [m], active=act, n_polar=4, n_azi=8,
+    ks = [TriSNTransportSolver(grid, [m], active=act, n_polar=2, n_azi=8,
                                bc=("periodic", "periodic"), scheme="scb", engine="lu",
                                device="cpu", axial_corners=a).solve(**TOL).k_eff
           for a in (1, 2)]
@@ -101,7 +101,7 @@ def test_levels_engine_matches_lu(axial_corners, cache):
     grid = TriGrid(shape=(5, 5, 2, 4), side=1.5, height=5.0)
     act = np.ones(grid.shape, bool)
     act[0, 0] = False
-    ks = [TriSNTransportSolver(grid, [m], active=act, n_polar=4, n_azi=8, bc="vacuum",
+    ks = [TriSNTransportSolver(grid, [m], active=act, n_polar=2, n_azi=8, bc="vacuum",
                                scheme="scb", engine=e, device="cpu",
                                axial_corners=axial_corners, level_cache=cache
                                ).solve(**TOL).k_eff
@@ -114,7 +114,7 @@ def _cmfd_reuse_run(reuse, max_outer=500):
     grid = TriGrid(shape=(8, 8, 2, 6), side=2.0, height=12.0)
     act = np.ones(grid.shape, bool)
     act[0, :] = False
-    s = TriSNTransportSolver(grid, [m], active=act, n_polar=4, n_azi=8, bc="vacuum",
+    s = TriSNTransportSolver(grid, [m], active=act, n_polar=2, n_azi=8, bc="vacuum",
                              scheme="scb", engine="levels", device="cpu", cmfd_reuse=reuse)
     return s, s.solve(tol_k=1e-9, tol_source=1e-8, max_outer=max_outer)
 

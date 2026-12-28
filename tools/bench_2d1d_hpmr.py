@@ -18,9 +18,9 @@ disc: its discretization, fd or nodal; restart, maxiter: the Wielandt CMFD's
 FGMRES restart and cap (empty: the solver defaults, 60 / 400 since
 2026-12-01; 20 / 200 before)).
 
-``npol`` is the planar polar order; the 3D solve uses 2*npol polar nodes, the
-same absolute polar cosines (``quadrature_2d(p, a)`` takes the positive nodes
-of a 2p-point rule), and the same azimuths. Data: the 11-group ENDF/B-8 pin
+``npol`` is the number of polar levels per hemisphere, in the planes and in the
+3D solve (which sweeps both hemispheres): the same absolute polar cosines, and
+the same azimuths. Data: the 11-group ENDF/B-8 pin
 constants with P0-P5 moments (``build_hpmr3d_pins``), solved with P``order``
 scattering and the true total; 2D/1D uses the out-scatter axial D.
 
@@ -150,7 +150,7 @@ def run(method, o):
     elif method == "3d":
         from garnet.tri_sn import TriSNTransportSolver
         solver = TriSNTransportSolver(p.grid, p.materials, p.material_map, bc="vacuum",
-                                      n_polar=2 * npol, level_cache="group",
+                                      n_polar=npol, level_cache="group",
                                       axial_corners=int(o["corners"]),
                                       sweep=o["sweep"], cmfd_eigen=o["ceig3"],
                                       cmfd_shift=float(o["shift"]),

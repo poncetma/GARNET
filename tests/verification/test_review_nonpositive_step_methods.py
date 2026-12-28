@@ -21,7 +21,7 @@ prompt supercritical). Measured with the guard (results/code-review-
 width gives -8.74 at 10 ms, -2.70 at 15 ms and -1.82 at 20 ms; CN at
 20 ms gives -2.70; Cartesian S_N at BE 10 ms -2.82; on the 7-hex disk,
 tri S_N gives -1.97 at 10 ms with either engine and -11.2 at 5 ms; prism
-S_N (n_polar 2) gives -1.68 and 2D/1D (Anderson depth 5) -1.87 at
+S_N (n_polar 1) gives -1.68 and 2D/1D (Anderson depth 5) -1.87 at
 10 ms. Under its own default (plain Picard, rebalance on) 2D/1D does not
 converge at all there (amplitude error inf after 200 or 600 sweeps) and
 is refused by the sweep limit instead.
@@ -92,7 +92,7 @@ def test_sp3_bdf2_and_crank_nicolson_refuse_a_step_with_no_positive_solution():
     ("hex", "sn", {"transport": SN(n_polar=1, n_azi=4), "solver_kwargs": {"engine": "lu"}}),
     ("hex", "sn", {"transport": SN(n_polar=1, n_azi=4),
                    "solver_kwargs": {"engine": "levels"}}),
-    ("prism", "sn", {"transport": SN(n_polar=2, n_azi=4)}),
+    ("prism", "sn", {"transport": SN(n_polar=1, n_azi=4)}),
     ("prism", "sn-2d1d", {"transport": SN2D1D(n_polar=1, n_azi=4), "anderson_depth": 5,
                           "rebalance": False}),
 ], ids=["cartesian-sn", "tri-sn-lu", "tri-sn-levels", "prism-sn", "2d1d"])

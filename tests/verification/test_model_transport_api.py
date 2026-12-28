@@ -115,9 +115,9 @@ def test_prismatic_tri_sn_and_its_axial_law():
     lattice = (HexLattice(pitch=10.0, refine=2).set_disk(1, PWR_TWO_GROUP).set_ring(2, REFL)
                .extrude(40.0, 4, boundary="vacuum"))
     reactor = lattice.build()
-    result = reactor.steady("sn", device=DEVICE, transport=SN(n_polar=2, n_azi=4), **TOL)
+    result = reactor.steady("sn", device=DEVICE, transport=SN(n_polar=1, n_azi=4), **TOL)
     raw = TriSNTransportSolver(reactor.grid, reactor.materials, reactor.material_map,
-                               active=reactor.active, n_polar=2, n_azi=4, bc="vacuum",
+                               active=reactor.active, n_polar=1, n_azi=4, bc="vacuum",
                                device=DEVICE).solve(**TOL)
     _same(result, raw, reactor.grid.shape)
     reflected = lattice.extrude(40.0, 4, boundary="reflective").build()

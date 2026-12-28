@@ -61,7 +61,8 @@ from ._coarse_cmfd import CoarseGroupFactor
 from .backend import asnumpy, get_backend, resolve_device
 from .capabilities import Unsupported, refuse
 from .materials import Material
-from .sn import SNResult, _anderson, _cmfd_power, quadrature_2d, quadrature_3d
+from .sn import (DEFAULT_N_POLAR, DEFAULT_N_POLAR_PRISMS, SNResult, _anderson,
+                 _cmfd_power, quadrature_2d, quadrature_3d)
 from .solver import Fields
 from .stencil import face_alpha, harmonic_mean
 from .tri import TriGrid
@@ -240,7 +241,11 @@ class TriSNTransportSolver:
     active        : optional bool mask of in-core cells (shape grid.shape). Cells
                     outside it are excised; active cells facing them see the
                     ``bc`` boundary law. Defaults to all-active.
-    n_polar, n_azi: product-quadrature sizes (n_azi a multiple of 4).
+    n_polar, n_azi: product-quadrature sizes (n_azi a multiple of 4). n_polar
+                    counts the polar levels per hemisphere in 2-D and on
+                    prisms (default 3 in 2-D, 2 on prisms). A prism sweeps
+                    both hemispheres: 2 * n_polar * n_azi ordinates. Until
+                    2026-12-28 it counted the full sphere on prisms.
     axial_corners : SCB on prisms only. 2 (default): each prism is split into
                     six corner sub-prisms, three in-plane corners times a lower
                     and an upper half, the halves coupled through an internal
@@ -373,7 +378,7 @@ class TriSNTransportSolver:
     ACCELERATIONS = ("dsa", "dsa-gmres", "gmres", "si")
 
     def __init__(self, grid: TriGrid, materials, material_map=None, active=None,
-                 n_polar: int = 3, n_azi: int = 12, bc: str = "vacuum",
+                 n_polar: int | None = None, n_azi: int = 12, bc: str = "vacuum",
                  scheme: str = "step", require_fissile: bool = True,
                  mix_material=None, mix_weight=None, acceleration: str = "dsa",
                  outer_acceleration: str = "cmfd", max_inner: int = 800,
@@ -558,6 +563,8 @@ class TriSNTransportSolver:
         if quadrature_check not in ("raise", "warn"):
             raise ValueError("quadrature_check must be 'raise' or 'warn'")
         self.quadrature_check = quadrature_check
+        if n_polar is None:
+            n_polar = DEFAULT_N_POLAR_PRISMS if self.is3d else DEFAULT_N_POLAR
         if quadrature is not None:
             if not self.is3d:
                 raise ValueError("a user quadrature (mu, eta, xi, w) needs extruded prisms")

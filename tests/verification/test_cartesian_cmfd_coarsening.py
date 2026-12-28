@@ -185,7 +185,7 @@ def test_tri_prism_coarse_step_cmfd_keeps_the_power_trace():
     def run(**kw):
         solver = TransientSNSolver(grid, lambda t: ([hot if t > 0 else mat], None), kin,
                                    bc="vacuum", engine_cls=TriSNTransportSolver,
-                                   engine="levels", n_polar=2, n_azi=8,
+                                   engine="levels", n_polar=1, n_azi=8,
                                    step_acceleration="cmfd", **kw)
         return solver.solve(0.04, 0.02, tol_step=1e-11, steady_kwargs=TIGHT_STEADY)
     ref = run()

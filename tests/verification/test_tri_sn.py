@@ -192,7 +192,7 @@ def test_3d_periodic_homogeneous_is_kinf(mat):
     # cancels (the prism's face normal-areas sum to zero), so k == k_inf exactly.
     # This pins the whole prism operator -- lateral tri edges AND axial caps.
     grid = TriGrid(shape=(6, 6, 2, 4), side=3.0, height=8.0)
-    r = TriSNTransportSolver(grid, mat, n_polar=4, n_azi=8,
+    r = TriSNTransportSolver(grid, mat, n_polar=2, n_azi=8,
                              bc="periodic").solve(tol_k=1e-9, tol_source=1e-9)
     assert r.converged
     assert r.k_eff == pytest.approx(k_infinite(mat), abs=2e-6)
@@ -217,7 +217,7 @@ def test_3d_axial_slab_converges_to_diffusion():
         kd = TriDiffusionEigenSolver(
             grid, mat, bc=("reflective", "reflective", "vacuum"),
             device="cpu").solve(tol_k=1e-8, tol_source=1e-7).k_eff
-        sn = TriSNTransportSolver(grid, mat, n_polar=6, n_azi=4,
+        sn = TriSNTransportSolver(grid, mat, n_polar=3, n_azi=4,
                                   bc=("periodic", "vacuum")).solve(
             tol_k=1e-7, tol_source=1e-6, max_outer=800)
         assert sn.converged                      # DSA converges the low-leak slab
@@ -230,7 +230,7 @@ def test_3d_dsa_matches_source_iteration():
     # 3D DSA (Phase 3) must reproduce the plain source-iteration eigenvalue and
     # cut the outer count. Same operator, different within-group accelerator.
     grid = TriGrid(shape=(3, 3, 2, 6), side=3.0, height=36.0)
-    kw = dict(n_polar=4, n_azi=4, bc="vacuum")
+    kw = dict(n_polar=2, n_azi=4, bc="vacuum")
     si = TriSNTransportSolver(grid, M1, acceleration="si", **kw).solve(
         tol_k=1e-8, tol_source=1e-7, max_outer=2000)
     dsa = TriSNTransportSolver(grid, M1, acceleration="dsa", **kw).solve(
@@ -245,7 +245,7 @@ def test_3d_scb_periodic_is_kinf():
     # zero, axial caps cancel), so a flat flux on the torus streams nothing and
     # k == k_inf exactly -- pinning the corner + axial-cap geometry.
     grid = TriGrid(shape=(6, 6, 2, 4), side=3.0, height=8.0)
-    r = TriSNTransportSolver(grid, M1, n_polar=4, n_azi=8, bc="periodic",
+    r = TriSNTransportSolver(grid, M1, n_polar=2, n_azi=8, bc="periodic",
                              scheme="scb").solve(tol_k=1e-9, tol_source=1e-9)
     assert r.converged
     assert r.k_eff == pytest.approx(k_infinite(M1), abs=2e-6)
@@ -260,7 +260,7 @@ def test_3d_scb_more_accurate_than_step():
 
     def k(scheme, nrc, nz):
         g = TriGrid(shape=(nrc, nrc, 2, nz), side=12.0 / nrc, height=12.0)
-        return TriSNTransportSolver(g, m, n_polar=2, n_azi=8, bc="vacuum",
+        return TriSNTransportSolver(g, m, n_polar=1, n_azi=8, bc="vacuum",
                                     scheme=scheme).solve(
             tol_k=1e-7, tol_source=1e-6, max_outer=800).k_eff
 
@@ -276,7 +276,7 @@ def test_3d_levels_engine_matches_lu():
     grid = TriGrid(shape=(5, 5, 2, 4), side=3.0, height=16.0)
     rng = np.random.default_rng(0)
     src = rng.random(5 * 5 * 2 * 4)
-    kw = dict(n_polar=4, n_azi=4, bc="vacuum")
+    kw = dict(n_polar=2, n_azi=4, bc="vacuum")
     lu = TriSNTransportSolver(grid, M1, engine="lu", **kw)
     lv = TriSNTransportSolver(grid, M1, engine="levels", **kw)
     assert np.max(np.abs(lu._sweep(0, src) - lv._sweep(0, src))) < 1e-12
@@ -290,7 +290,7 @@ def test_3d_levels_rejects_periodic():
     # Any periodic wrap (radial or axial) cycles the sweep dependency graph.
     grid = TriGrid(shape=(4, 4, 2, 3), side=3.0, height=9.0)
     with pytest.raises(ValueError, match="cycles"):
-        TriSNTransportSolver(grid, M1, n_polar=2, n_azi=8,
+        TriSNTransportSolver(grid, M1, n_polar=1, n_azi=8,
                              bc=("periodic", "vacuum"), engine="levels")
 
 
@@ -299,7 +299,7 @@ def test_3d_cmfd_matches_power_with_fewer_outers():
     # transport face currents (3 lateral + 2 axial per cell); it must reproduce
     # the power-iteration eigenvalue exactly and cut the outer count.
     grid = TriGrid(shape=(8, 8, 2, 6), side=3.0, height=24.0)
-    kw = dict(n_polar=4, n_azi=4, bc="vacuum")
+    kw = dict(n_polar=2, n_azi=4, bc="vacuum")
     pw = TriSNTransportSolver(grid, M1, outer_acceleration="power", **kw).solve(
         tol_k=1e-7, tol_source=1e-6, max_outer=500)
     cm = TriSNTransportSolver(grid, M1, outer_acceleration="cmfd", **kw).solve(
@@ -315,7 +315,7 @@ def test_3d_cmfd_multigrid_solver_matches_lu():
     # reproduce the LU-CMFD eigenvalue on the non-symmetric drift matrix.
     pytest.importorskip("pyamg")
     grid = TriGrid(shape=(8, 8, 2, 6), side=3.0, height=18.0)
-    kw = dict(n_polar=4, n_azi=4, bc="vacuum", outer_acceleration="cmfd")
+    kw = dict(n_polar=2, n_azi=4, bc="vacuum", outer_acceleration="cmfd")
     lu = TriSNTransportSolver(grid, M1, cmfd_solver="lu", **kw).solve(
         tol_k=1e-7, tol_source=1e-6)
     mg = TriSNTransportSolver(grid, M1, cmfd_solver="mg", **kw).solve(
@@ -332,7 +332,7 @@ def test_3d_levels_scb_matches_lu():
     grid = TriGrid(shape=(5, 5, 2, 4), side=3.0, height=16.0)
     rng = np.random.default_rng(0)
     src = rng.random(5 * 5 * 2 * 4)
-    kw = dict(n_polar=4, n_azi=4, bc="vacuum", scheme="scb")
+    kw = dict(n_polar=2, n_azi=4, bc="vacuum", scheme="scb")
     lu = TriSNTransportSolver(grid, M1, engine="lu", **kw)
     lv = TriSNTransportSolver(grid, M1, engine="levels", **kw)
     assert np.max(np.abs(lu._sweep(0, src) - lv._sweep(0, src))) < 1e-12
@@ -349,7 +349,7 @@ def test_3d_scb_cmfd_matches_power(engine):
     # reproduce the power-iteration eigenvalue and cut the outer count -- on the
     # LU engine and the levels/GPU engine alike.
     grid = TriGrid(shape=(8, 8, 2, 6), side=3.0, height=18.0)
-    kw = dict(n_polar=4, n_azi=4, bc="vacuum", scheme="scb", engine=engine)
+    kw = dict(n_polar=2, n_azi=4, bc="vacuum", scheme="scb", engine=engine)
     pw = TriSNTransportSolver(grid, M1, outer_acceleration="power", **kw).solve(
         tol_k=1e-7, tol_source=1e-6, max_outer=500)
     cm = TriSNTransportSolver(grid, M1, outer_acceleration="cmfd", **kw).solve(

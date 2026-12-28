@@ -1245,7 +1245,7 @@ fwd.sweeps                     # transport sweeps of the solve (None for hybrid/
 
 | `SN` field | Meaning | Engines |
 |---|---|---|
-| `n_polar`, `n_azi` | product quadrature order | all |
+| `n_polar`, `n_azi` | polar levels per hemisphere (2-D and prisms alike; default 3 in 2-D, 2 on prisms) and azimuths over 2π; prisms sweep both hemispheres, 2 x `n_polar` x `n_azi` directions | all |
 | `scheme` | `"step"` or `"scb"` on triangles; Cartesian is diamond difference | triangular |
 | `scattering_order` | Legendre order of the scattering source (true-total data with moments) | triangular, steady 2-D and prisms |
 | `acceleration` | within-group: `"dsa"`, `"dsa-gmres"`, `"gmres"`, `"si"` | all |

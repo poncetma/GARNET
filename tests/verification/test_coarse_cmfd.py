@@ -380,7 +380,8 @@ def _standalone(coarse=1, cz=1, nz=0, order=0):
         active = np.repeat(active[..., None], nz, axis=3)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return TriSNTransportSolver(grid, mats, mm, active=active, n_polar=2, n_azi=8,
+        return TriSNTransportSolver(grid, mats, mm, active=active,
+                                    n_polar=1 if nz else 2, n_azi=8,
                                     scheme="scb", cmfd_eigen="wielandt",
                                     cmfd_coarsening=coarse, cmfd_coarsening_z=cz,
                                     scattering_order=order, quadrature_check="warn")

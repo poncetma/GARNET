@@ -42,7 +42,7 @@ _MU2 = np.sqrt(1.0 - 2.0 * 0.1225148226554413)
 LS4 = ([_MU1, _MU1, _MU2], [_MU1, _MU2, _MU1], [_MU2, _MU1, _MU1], [1.0, 1.0, 1.0])
 
 
-def _z_slab(number, nz, order=None, n_polar=64, max_inner=800, max_outer=500):
+def _z_slab(number, nz, order=None, n_polar=32, max_inner=800, max_outer=500):
     p = PROBLEMS[number]
     L = p.order if order is None else order
     grid = TriGrid(shape=(2, 2, 2, nz), side=1.0, height=2.0 * p.rc)
@@ -80,7 +80,7 @@ def test_broken_unsigned_z_cosine_loses_the_slab_current(monkeypatch):
         finally:
             self.xi = xi
 
-    budget = dict(n_polar=16, max_inner=50, max_outer=30)
+    budget = dict(n_polar=8, max_inner=50, max_outer=30)
     good = _z_slab(34, 50, **budget)                     # control: same budget
     assert good.converged and abs(good.k_eff - 1.0) < 1e-2
     monkeypatch.setattr(TriSNTransportSolver, "_setup_anisotropy", unsigned)
@@ -102,7 +102,7 @@ def _block(engine, scheme):
                  sigma_s=s0, chi=[1.0, 0.0], total=[0.37, 0.70],
                  sigma_s_moments=np.stack([s0, s1, s2]))
     grid = TriGrid(shape=(4, 4, 2, 4), side=1.5, height=4.0)
-    return TriSNTransportSolver(grid, [m], n_polar=4, n_azi=8, bc="vacuum",
+    return TriSNTransportSolver(grid, [m], n_polar=2, n_azi=8, bc="vacuum",
                                 scheme=scheme, engine=engine, device="cpu",
                                 scattering_order=2).solve(**TOL).k_eff
 
@@ -129,7 +129,7 @@ def test_octant_sets_are_closed_and_normalized():
     pts = {tuple(np.round(v, 12)) for v in np.stack([mu, eta, xi], 1)}
     assert all(tuple(np.round(-v, 12)) in pts for v in np.stack([mu, eta, xi], 1))
     assert harmonic_gram_error(mu, eta, xi, w, 2) < 1e-12     # LS S4 is P2-exact
-    assert harmonic_gram_error(*quadrature_3d(8, 16), 4) < 1e-12
+    assert harmonic_gram_error(*quadrature_3d(4, 16), 4) < 1e-12
     with pytest.raises(ValueError):
         octant_quadrature([0.5], [0.5], [0.5], [1.0])        # not a unit vector
 

@@ -92,8 +92,8 @@ MMAP = np.zeros(GRID.shape, int)
 MMAP[:1] = 1
 MMAP[:, :1] = 1
 MMAP[..., 0] = 1
-SN = dict(n_polar=2, n_azi=4)
-SN_PL = dict(n_polar=4, n_azi=8)          # integrates the P2 harmonics exactly
+SN = dict(n_polar=1, n_azi=4)
+SN_PL = dict(n_polar=2, n_azi=8)          # integrates the P2 harmonics exactly
 
 
 def _sn(order):
@@ -472,7 +472,7 @@ def test_model_transient_runs_on_the_levels_engine():
     for engine in ("levels", "lu"):
         r = model.transient(0.02, 0.005, method="sn", device=DEVICE if engine == "levels"
                             else "cpu",
-                            transport=SNOptions(n_polar=2, n_azi=4, scheme="scb",
+                            transport=SNOptions(n_polar=1, n_azi=4, scheme="scb",
                                                 engine=engine),
                             materials_at=lambda t: {"fuel": hot} if t > 0.005 else {},
                             tol_step=1e-10, steady_kwargs=STEADY)

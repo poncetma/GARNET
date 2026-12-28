@@ -8,7 +8,8 @@ SIDE is the triangle side h (cm); prism height h sqrt(3)/2 unless DZ is set.
 Options (KEY=VALUE):
     order=2              scattering order (GeN-Foam uses P2; 0 = transport-
                          corrected P0, out-scatter)
-    quad=8x16            product set n_polar x n_azi, or a GeN-Foam
+    quad=4x16            product set n_polar (per hemisphere) x n_azi (until
+                         2026-12-28 written 8x16, full sphere), or a GeN-Foam
                          quadratureSet file path
     scheme=scb           scb or step
     treatment=blend      blend or staircase (garnet.benchmarks.sood.sphere_on_prisms)
@@ -47,7 +48,7 @@ K_1D = {2: 0.994256, 0: 0.997619}          # tools/godiva_1d.py, converged
 
 def main(path, side, opts):
     order = int(opts.get("order", 2))
-    quad = opts.get("quad", "8x16")
+    quad = opts.get("quad", "4x16")
     scheme = opts.get("scheme", "scb")
     treatment = opts.get("treatment", "blend")
     device = opts.get("device", "gpu")

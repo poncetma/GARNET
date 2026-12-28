@@ -235,6 +235,7 @@ def test_cmfd_rejects_row_sweep_and_tri_engine():
 TRI_MAT = Material(name="1g", diffusion=[D], sigma_a=[SIGMA_A],
                    nu_sigma_f=[NU_SIGMA_F], sigma_s=[[0.0]])
 TRI_QUAD = dict(n_polar=2, n_azi=8)
+PRISM_QUAD = dict(TRI_QUAD, n_polar=1)      # both hemispheres: 2 x 1 x n_azi
 
 
 def tri_nsf_step(eps):
@@ -254,7 +255,7 @@ def tri_solver(grid, problem, scheme, **kw):
     from garnet.tri_sn import TriSNTransportSolver
     return TransientSNSolver(grid, problem, KIN, bc="periodic",
                              engine_cls=TriSNTransportSolver, scheme=scheme,
-                             **TRI_QUAD, **kw)
+                             **(PRISM_QUAD if len(grid.shape) == 4 else TRI_QUAD), **kw)
 
 
 @pytest.mark.parametrize("is3d", [False, True])
@@ -343,7 +344,7 @@ def test_tri_transient_levels_engine_runs_on_prisms():
     def solver(**kw):
         return TransientSNSolver(tri_grid(is3d=True), lambda t: ([TRI_MAT], None), KIN,
                                  bc="vacuum", engine_cls=TriSNTransportSolver,
-                                 engine="levels", **TRI_QUAD, **kw)
+                                 engine="levels", **PRISM_QUAD, **kw)
 
     res = solver().solve(t_end=0.02, dt=0.02)
     assert np.allclose(res.power, 1.0, atol=1e-8), np.max(np.abs(res.power - 1))

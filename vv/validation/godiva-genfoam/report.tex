@@ -163,7 +163,9 @@ number of equal shells (S$_{64}$).}
   The 2D build keeps only the $z$-even half.
 \item \textbf{Ordinates:} the product Gauss--Legendre $\times$ uniform
   azimuthal set $8\times16$, 128 directions, exact for the harmonics to
-  $l = 4$.
+  $l = 4$. Polar levels are counted over the full sphere here and in the
+  record names; since 28 December 2026 \code{n\_polar} and \code{quad=} count
+  them per hemisphere, so this set is now \code{4x16}.
 \item \textbf{Outer solve:} power iteration with Anderson mixing of the
   fission source, on one GH200 with level-scheduled sweeps.
 \end{itemize}
@@ -324,7 +326,7 @@ All commands below run from the repository root; \code{ND} is the tutorial's
 \begin{itemize}
 \item 1D: \code{python tools/godiva\_1d.py ND OUT}.
 \item 3D, one run per mesh on a GH200 (\code{slurm/run\_garnet\_gh.sh}):
-  \code{python tools/godiva\_3d.py ND h accel=power [quad=8x16|16x32|path]
+  \code{python tools/godiva\_3d.py ND h accel=power [quad=4x16|8x32|path]
   [scheme=scb|step] [graphs=0]}.
 \item This report: copy the JSON records into \code{data/3d/}, then run
   \code{make PYTHON=...} in this directory.

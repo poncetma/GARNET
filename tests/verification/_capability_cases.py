@@ -195,7 +195,7 @@ class Ctx:
         if sn and self.method not in ("sn", "sn-2d1d", "hybrid-sn"):
             return dict(transport=SN(n_polar=1, n_azi=4, **sn))
         if self.method == "sn":
-            return dict(transport=SN(n_polar=2 if self.is_3d else 1, n_azi=4, **sn))
+            return dict(transport=SN(n_polar=1, n_azi=4, **sn))
         if self.method == "sn-2d1d":
             return dict(transport=SN2D1D(n_polar=1, n_azi=4, **sn))
         if self.method == "hybrid-sn":

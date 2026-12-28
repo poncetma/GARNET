@@ -106,8 +106,16 @@ def cartesian_solver(model, method, device, adjoint, transport, region, solver_k
     return HybridSNDiffusionSolver(model.grid, materials, **options)
 
 
+def _n_polar(sn, prisms=False):
+    """Polar levels per hemisphere: the setting, or the geometry's default."""
+    if sn.n_polar is not None:
+        return sn.n_polar
+    from .sn import DEFAULT_N_POLAR, DEFAULT_N_POLAR_PRISMS
+    return DEFAULT_N_POLAR_PRISMS if prisms else DEFAULT_N_POLAR
+
+
 def _cartesian_sn_kw(sn, device):
-    kw = dict(n_polar=sn.n_polar, n_azi=sn.n_azi, device=device)
+    kw = dict(n_polar=_n_polar(sn), n_azi=sn.n_azi, device=device)
     if sn.acceleration is not None:
         kw["acceleration"] = sn.acceleration
     if sn.outer is not None:
@@ -186,10 +194,10 @@ def refuse_periodic(reactor, method):
                          f"'reflective', 'zero-flux' or an albedo, not {reactor.bc!r}")
 
 
-def _tri_sn_kw(sn, device):
+def _tri_sn_kw(sn, device, prisms):
     if sn.scheme == "diamond":
         raise ValueError("triangular S_N schemes are 'step' and 'scb', not 'diamond'")
-    kw = dict(n_polar=sn.n_polar, n_azi=sn.n_azi, device=device)
+    kw = dict(n_polar=_n_polar(sn, prisms), n_azi=sn.n_azi, device=device)
     for field, key in (("scheme", "scheme"), ("acceleration", "acceleration"),
                        ("outer", "outer_acceleration"), ("engine", "engine")):
         if getattr(sn, field) is not None:
@@ -208,7 +216,7 @@ def tri_solver(reactor, method, device, adjoint, transport, region, solver_kwarg
     sn = checked_sn(transport)
     three_d = len(reactor.grid.shape) == 4
     mix = dict(mix_material=reactor.mix_material, mix_weight=reactor.mix_weight)
-    kw = dict(n_polar=sn.n_polar, n_azi=sn.n_azi, device=device)
+    kw = dict(n_polar=_n_polar(sn, three_d), n_azi=sn.n_azi, device=device)
     for field, key in (("scheme", "scheme"), ("acceleration", "acceleration"),
                        ("outer", "outer_acceleration"), ("engine", "engine")):
         if getattr(sn, field) is not None:
@@ -377,7 +385,7 @@ def transient_solver(model, method, problem_at, kinetics, device, transport, sol
         sn = checked_sn(transport)
         if isinstance(model.grid, TriGrid):
             from .tri_sn import TriSNTransportSolver
-            kw = dict(_tri_sn_kw(sn, device), bc=_tri_sn_checks(model), active=model.active,
+            kw = dict(_tri_sn_kw(sn, device, len(model.grid.shape) == 4), bc=_tri_sn_checks(model), active=model.active,
                       engine_cls=TriSNTransportSolver)
         else:
             from .sn import SNTransportSolver

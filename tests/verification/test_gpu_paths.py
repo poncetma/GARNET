@@ -244,7 +244,7 @@ def _prism_p2_k(device, engine, cache="all"):
     grid = TriGrid(shape=(5, 5, 2, 5), side=1.5, height=5.0)
     act = np.ones(grid.shape, bool)
     act[0, 0] = False
-    return TriSNTransportSolver(grid, [m], active=act, n_polar=4, n_azi=8, bc="vacuum",
+    return TriSNTransportSolver(grid, [m], active=act, n_polar=2, n_azi=8, bc="vacuum",
                                 scheme="scb", engine=engine, device=device,
                                 scattering_order=2, level_cache=cache).solve(**TIGHT).k_eff
 

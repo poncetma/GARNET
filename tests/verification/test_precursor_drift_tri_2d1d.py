@@ -259,7 +259,7 @@ def _thin_sn(nz):
     kin = Kinetics(velocities=[2e5], beta=BETA6, decay=LAM6, chi_delayed=[1.0])
     s = TransientSNSolver(g, lambda t: ([m], np.zeros(g.shape, int)), kin,
                           engine_cls=TriSNTransportSolver, bc=("periodic", "periodic"),
-                          device="cpu", n_polar=2, n_azi=4, engine="lu",
+                          device="cpu", n_polar=1, n_azi=4, engine="lu",
                           precursor_flow=PrecursorFlow(g, _velocity(g, uz=20.0),
                                                        loop=ExternalLoop(transit_time=8.0)))
     return s.solve(t_end=0.2, dt=0.1, tol_step=1e-9, time=TimeControl(scheme="backward-euler"),

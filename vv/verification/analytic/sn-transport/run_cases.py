@@ -103,7 +103,7 @@ def slab_z(nz, axial_corners=2, number=2):
     p = PROBLEMS[number]
     grid = TriGrid(shape=(2, 2, 2, nz), side=1.0, height=2.0 * p.rc)
     with vv.Timer() as t:
-        k = TriSNTransportSolver(grid, [sood_material(p.material, p.order)], n_polar=64,
+        k = TriSNTransportSolver(grid, [sood_material(p.material, p.order)], n_polar=32,
                                  n_azi=8 if p.order > 1 else 4, bc=("periodic", "vacuum"),
                                  scheme="scb", engine="lu", device="cpu", scattering_order=p.order,
                                  axial_corners=axial_corners).solve(tol_k=1e-11, tol_source=1e-10).k_eff
@@ -174,14 +174,14 @@ for scheme in ("step", "scb"):
         r = TriSNTransportSolver(TriGrid((6, 6, 2), side=3.0), mat, n_polar=2, n_azi=8, bc="periodic",
                                  scheme=scheme).solve(**TT)
         add(f"tri S$_N$ periodic 2D, {scheme}, {lab}: $k=k_\\infty$", r.k_eff, k_infinite(mat), 2e-6)
-    r = TriSNTransportSolver(TriGrid((6, 6, 2, 4), side=3.0, height=8.0), M1, n_polar=4, n_azi=8,
+    r = TriSNTransportSolver(TriGrid((6, 6, 2, 4), side=3.0, height=8.0), M1, n_polar=2, n_azi=8,
                              bc="periodic", scheme=scheme).solve(**TT)
     add(f"tri S$_N$ periodic 3D prisms, {scheme}: $k=k_\\infty$", r.k_eff, k_infinite(M1), 2e-6)
 m = sood_material("Ua", 0)
 g = TriGrid(shape=(6, 6, 2, 3), side=1.0, height=3.0)
 act = np.ones(g.shape, bool)
 act[0, :] = act[:, 0] = False
-ks = [TriSNTransportSolver(g, [m], active=act, n_polar=4, n_azi=8, bc=("periodic", "periodic"),
+ks = [TriSNTransportSolver(g, [m], active=act, n_polar=2, n_azi=8, bc=("periodic", "periodic"),
                            scheme="scb", engine="lu", device="cpu", axial_corners=a).solve(
     tol_k=1e-11, tol_source=1e-10).k_eff for a in (1, 2)]
 add("prism SCB flat in $z$: 3 corners = 6 corners", ks[1], ks[0], 1e-13)
@@ -216,7 +216,7 @@ for scheme in ("step", "scb"):
         tol_k=1e-8, tol_source=1e-7).k_eff
     add(f"tri S$_N$ 2D levels engine = LU engine, {scheme}", kb, ka, 1e-10)
     g3 = TriGrid(shape=(5, 5, 2, 4), side=3.0, height=16.0)
-    k3 = [TriSNTransportSolver(g3, M1, n_polar=4, n_azi=4, bc="vacuum", scheme=scheme, engine=e).solve(
+    k3 = [TriSNTransportSolver(g3, M1, n_polar=2, n_azi=4, bc="vacuum", scheme=scheme, engine=e).solve(
         tol_k=1e-8, tol_source=1e-7).k_eff for e in ("lu", "levels")]
     add(f"tri S$_N$ 3D levels engine = LU engine, {scheme}", k3[1], k3[0], 1e-10)
 # hybrid limits
@@ -339,7 +339,7 @@ for scheme in ("step", "scb"):
 g3 = TriGrid(shape=(3, 3, 2, 6), side=3.0, height=36.0)
 ref = None
 for a in ("dsa", "si"):
-    r, s = timed(lambda: TriSNTransportSolver(g3, M1, acceleration=a, n_polar=4, n_azi=4, bc="vacuum").solve(
+    r, s = timed(lambda: TriSNTransportSolver(g3, M1, acceleration=a, n_polar=2, n_azi=4, bc="vacuum").solve(
         tol_k=1e-8, tol_source=1e-7, max_outer=2000))
     ref = r.k_eff if ref is None else ref
     rec("tri 3D prisms, step", a, r, ref, s)
@@ -347,7 +347,7 @@ g3 = TriGrid(shape=(8, 8, 2, 6), side=3.0, height=18.0)
 for scheme in ("step", "scb"):
     ref = None
     for o in ("power", "cmfd"):
-        r, s = timed(lambda: TriSNTransportSolver(g3, M1, outer_acceleration=o, n_polar=4, n_azi=4,
+        r, s = timed(lambda: TriSNTransportSolver(g3, M1, outer_acceleration=o, n_polar=2, n_azi=4,
                                                   bc="vacuum", scheme=scheme).solve(
             tol_k=1e-9, tol_source=1e-8, max_outer=500))
         ref = r.k_eff if ref is None else ref

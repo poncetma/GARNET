@@ -88,9 +88,9 @@ reflective boundary law. The new axial diffusion operator can support
 reflective ends independently. Begin published triangular benchmarks on the
 full radial domain rather than silently substituting a boundary law.
 
-For equal absolute polar nodes, compare planar `n_polar=p` with full 3D
-`n_polar=2*p`, using the same azimuthal rule. Equal parameter values currently
-select different polar nodes in `quadrature_2d` and `quadrature_3d`.
+For equal absolute polar nodes, compare planar and full 3D S_N at the same
+`n_polar` (levels per hemisphere) and the same azimuthal rule. (Until 28
+December 2026 the 3D value counted the full sphere and had to be doubled.)
 
 ## Milestones
 

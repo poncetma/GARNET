@@ -239,13 +239,13 @@ def test_nodal_refit_follows_a_strong_axial_insertion(monkeypatch):
 def test_matches_the_3d_prism_transient():
     """The proper reference: the 3-D prism S_N transient on the same extruded
     triangles and layers (the 3-D product set whose upper hemisphere is the
-    planar set: quadrature_3d(4, 8) for quadrature_2d(2, 8)), 30 layers.
+    planar set: quadrature_3d(2, 8) for quadrature_2d(2, 8)), 30 layers.
     2D/1D FD diffusion: max |dP/P| 1.0e-3 (60 layers: 3.7e-4; the 3-D
     reference itself moves 7e-4 from 30 to 60 layers, first order in z).
     The frozen-leakage control is test_axial_leakage_follows_the_flux."""
     grid, problem = _tall(30)
     reference = TransientSNSolver(grid, problem, KIN, bc="vacuum",
-                                  engine_cls=TriSNTransportSolver, engine="lu", n_polar=4,
+                                  engine_cls=TriSNTransportSolver, engine="lu", n_polar=2,
                                   n_azi=8).solve(6 * DT, DT, **_typed(tol_step=1e-5,
                                                  steady_kwargs=TALL_STEADY))
     result = _tall_2d1d(30)

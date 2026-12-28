@@ -47,7 +47,7 @@ def inventory(nz, scheme):
     solver = TriSNTransportSolver(
         p.grid, p.materials, p.material_map, active=p.active,
         mix_material=p.mix_material, mix_weight=p.mix_weight,
-        engine="levels", device="cpu", n_polar=2, n_azi=8, scheme=scheme,
+        engine="levels", device="cpu", n_polar=1 if nz else 2, n_azi=8, scheme=scheme,
     )
     group_table = solver._lv_tables(0)
     widths = np.asarray([len(level[0]) for level in solver._levels])
@@ -108,8 +108,8 @@ def main():
                           for f in files},
         "limitations": [
             "No MOC implementation or GPU timing is measured.",
-            "S_N level counts use the current 2D/3D quadrature APIs; equal n_polar "
-            "values do not imply matching polar quadrature nodes.",
+            "2D S_N uses n_polar=2, prisms n_polar=1 (per hemisphere): 16 ordinates "
+            "each, not the same polar nodes.",
             "Payload counts cover level tables, sweep buffers, masks, active indices, "
             "weights and cached per-group sweep tables only.",
             "Excluded: cross sections, sources, DSA/CMFD matrices and workspaces, "

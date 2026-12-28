@@ -5,7 +5,7 @@
 Cases (default all): ``r32`` -- the 2-D pin-resolved HP-MR at refine 32 of the
 drum-rotation references (SCB, P2, n_polar 4, n_azi 16; 670k triangles),
 ``3d`` -- the 3-D pin-resolved core at refine 8, nz = 20 (SCB six corners,
-P2, 3D n_polar 4, n_azi 16), ``planes`` -- the 20 stacked 2D/1D planes of
+P2, 3D n_polar 2, n_azi 16), ``planes`` -- the 20 stacked 2D/1D planes of
 tools/moc_vs_sn_sweep_bench.py (refine 8, n_polar 2, n_azi 16; step and SCB,
 P0). Each sweep is one group with the anisotropic source path where P2
 applies (``_sweep_aniso_dev``), else ``_sweep_dev``; the fused angular flux is
@@ -103,7 +103,7 @@ def main(argv):
             def make(sweep, p=p):
                 return TriSNTransportSolver(
                     p.grid, p.materials, p.material_map, active=p.active,
-                    mix_material=p.mix_material, mix_weight=p.mix_weight, n_polar=4,
+                    mix_material=p.mix_material, mix_weight=p.mix_weight, n_polar=2,
                     n_azi=16, bc="vacuum", scheme="scb", device="gpu", engine="levels",
                     scattering_order=2, sweep=sweep, level_cache="group",
                     lu_cache="group")

@@ -178,6 +178,7 @@ need different accuracy claims.
 Angular comparison requires care: `quadrature_2d(p,a)` uses the positive nodes
 of a **2p-point** polar rule with mirrored weights; `quadrature_3d(p,a)` uses
 the full **p-point** rule. Equal API values are not matching polar resolution.
+(Since 28 December 2026 both count levels per hemisphere and match.)
 For an isotropic leakage source, folding the two axial hemispheres can halve
 radial angle work at matching absolute polar nodes. Anisotropic leakage can
 remove that symmetry; the parity literature is relevant here.

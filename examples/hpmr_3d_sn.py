@@ -44,7 +44,7 @@ def solve_sn(angle):
     s = TriSNTransportSolver(
         p.grid, p.materials, p.material_map, active=p.active,
         bc="vacuum", mix_material=p.mix_material, mix_weight=p.mix_weight,
-        n_polar=2, n_azi=8, scheme=scheme, engine="levels", device=device,
+        n_polar=1, n_azi=8, scheme=scheme, engine="levels", device=device,
         cmfd_solver=CMFD)
     t = time.perf_counter()
     r = s.solve(**TOL)

@@ -37,7 +37,7 @@ def _solve(shape, order, scheme, corners=2, device="cpu", **kw):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         s = TriSNTransportSolver(grid, mats, mm, active=act, engine="levels", device=device,
-                                 n_polar=2 if len(shape) == 3 else 4, n_azi=8,
+                                 n_polar=2, n_azi=8,
                                  scheme=scheme, scattering_order=order,
                                  quadrature_check="warn", axial_corners=corners, **kw)
         return s, s.solve(**TIGHT)
@@ -118,7 +118,7 @@ def test_wielandt_cmfd_assembly_and_eigenpair_match_the_power_cmfd(shape):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         t = TriSNTransportSolver(grid, mats, mm, active=act, engine="levels",
-                                 n_polar=2 if len(shape) == 3 else 4, n_azi=8, scheme="scb",
+                                 n_polar=2, n_azi=8, scheme="scb",
                                  scattering_order=2, quadrature_check="warn",
                                  cmfd_eigen="wielandt")
     rng = np.random.default_rng(1)
@@ -168,7 +168,7 @@ def test_gpu_fused_single_sweep_equals_levels_sweep():
     source: the CUDA kernel's angular flux equals the levels engine's."""
     cp = _cuda()
     grid, mats, mm, act = _problem((4, 5, 2, 4), 2)
-    kw = dict(active=act, engine="levels", device="gpu", n_polar=4, n_azi=8, scheme="scb",
+    kw = dict(active=act, engine="levels", device="gpu", n_polar=2, n_azi=8, scheme="scb",
               scattering_order=2, quadrature_check="warn")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

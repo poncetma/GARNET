@@ -242,6 +242,19 @@ The work plan and its rationale are in
 
 ### Changed
 
+- **`n_polar` counts polar levels per hemisphere on prisms too.** For S_N on
+  extruded prisms (`SN(n_polar=)`, `TriSNTransportSolver`,
+  `garnet.sn.quadrature_3d`) it counted the full sphere, so a prism had half
+  the polar resolution of the 2-D solver at the same setting. **There is no
+  warning: halve an existing prism `n_polar`** (4 becomes 2) to keep the same
+  ordinates and the same numbers; left as it is, a run has twice the
+  directions, about twice the sweep time and angular-flux memory. The default
+  on prisms is 2 (48 directions with `n_azi=12`; it was 3 over the full
+  sphere, 36, one level of them in the horizontal plane); in 2-D it stays 3,
+  and `SN().n_polar` is now `None`, "the geometry's default". 2-D S_N, 2D/1D
+  and Cartesian S_N are unchanged. `tools/godiva_3d.py quad=8x16` is now
+  `quad=4x16` (tests/verification/test_prism_quadrature.py).
+
 - **The S_N engines default to `device="auto"`**, as every other solver does:
   `SNTransportSolver`, `TriSNTransportSolver`, `TriSN2D1DSolver`,
   `CartSN2D1DSolver`, `HybridSNDiffusionSolver`, `HybridTriSNDiffusionSolver`,

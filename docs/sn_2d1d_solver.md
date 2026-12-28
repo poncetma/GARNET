@@ -190,7 +190,7 @@ Pin-resolved HP-MR core (`build_hpmr3d_pins`: 11-group ENDF/B-8 pin
 constants with P0–P5 moments, net absorption, exact pin-layer blends, B4C arc
 volume-mixed; 160 cm fuel, 20 cm Be axial reflectors, vacuum ends), P2
 scattering with the true total, planar `n_polar=2, n_azi=16` (32 directions)
-against 3D `n_polar=4, n_azi=16` (64 directions, the same absolute polar
+against 3D `n_polar=2, n_azi=16` (64 directions, the same absolute polar
 cosines), tol_k 1e-7, tol_source 1e-6, multigrid CMFD, GH200, single runs.
 
 ### Axial convergence at refine 4, drums in (0°)
