@@ -194,7 +194,7 @@ def test_unsupported_class():
         assert isinstance(error, base)
     assert error.cell is None and str(error) == "x"
     with pytest.raises(ValueError):
-        caps.require("MeshModel", "sp3", "steady")
+        caps.require("MeshModel", "sn", "steady")
     with pytest.raises(TypeError):
         caps.require("Model-2d", "diffusion", "anisotropic_scattering")
 

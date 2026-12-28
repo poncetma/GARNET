@@ -791,6 +791,18 @@ class SDPNGroupOperator:
                 for i in range(M):
                     diag[i][index] += K[:, i, i]
         self.inv_diag = 1.0 / diag
+        # A non-orthogonal mesh: the correction's gradients next to a coupled
+        # vacuum face couple the moments (MeshGrid.coupled_vacuum_correction).
+        self._vacuum_gradient = self._vacuum_gradient_t = None
+        if boundary_g is not None and getattr(self.moments[0], "_noc", None) is not None:
+            matrix = grid.coupled_vacuum_correction(
+                D_list, boundary_g, bc, [m._noc for m in self.moments])
+            if matrix is not None:
+                matrix = matrix.astype(diag.dtype)
+                if xp is not np:
+                    import cupyx.scipy.sparse as csp
+                    matrix = csp.csr_matrix(matrix)
+                self._vacuum_gradient = matrix
         self._stacked_coupling = None   # dense (M, M, *grid), on first fused apply
         self._stacked_coupling_t = None
 
@@ -848,11 +860,12 @@ class SDPNGroupOperator:
         cell coupling A_ij -> A_ji and
         each boundary cell's Marshak matrix K -> K^T. The Jacobi diagonal is
         unchanged, so ``inv_diag`` serves both. Used by the adjoint eigen-solve.
-        Nonsymmetric spatial moment operators (a mesh operator with the
-        non-orthogonal correction) have no implemented block transpose and are
-        rejected explicitly.
+        A nonsymmetric spatial moment operator (a mesh operator with the
+        non-orthogonal correction) supplies its own ``apply_transpose``; one
+        without it is rejected.
         """
-        if any(not getattr(moment, "symmetric", True) for moment in self.moments):
+        if any(not getattr(moment, "symmetric", True) and not hasattr(moment, "apply_transpose")
+               for moment in self.moments):
             raise ValueError("transpose with nonsymmetric spatial moment operators is not supported")
         return self._apply(u, transpose=True)
 
@@ -861,7 +874,9 @@ class SDPNGroupOperator:
         out = xp.empty_like(u)
         into = getattr(self.moments[0], "supports_out", False)
         for i in range(self.M):
-            if into:
+            if transpose and not getattr(self.moments[i], "symmetric", True):
+                out[i] = self.moments[i].apply_transpose(u[i])
+            elif into:
                 self.moments[i].apply(u[i], out=out[i])
             else:
                 out[i] = self.moments[i].apply(u[i])
@@ -872,4 +887,11 @@ class SDPNGroupOperator:
         if self.marshak is not None and stack is None:
             # (the fused stack carries the term itself: _with_marshak)
             _apply_marshak(xp, out, u, self.marshak, transpose)
+        if self._vacuum_gradient is not None:
+            matrix = self._vacuum_gradient
+            if transpose:
+                if self._vacuum_gradient_t is None:
+                    self._vacuum_gradient_t = matrix.T.tocsr()
+                matrix = self._vacuum_gradient_t
+            out += (matrix @ u.reshape(-1)).reshape(u.shape)
         return out

@@ -107,3 +107,26 @@ def test_unstructured_diffusion_solver():
         r = UnstructuredDiffusionSolver(mesh, [MAT], cm, device=device).solve(**TIGHT)
         return r.k_eff, r.flux
     _same(run)
+
+
+@pytest.mark.parametrize("method", ["sp3", "sdp3"])
+def test_moments_on_a_refined_mesh(method):
+    """Hanging nodes: the correction and its coupled vacuum part (a sparse
+    matrix on the device), forward, adjoint and two transient steps."""
+    from garnet import Kinetics
+    from test_mesh_moment_correction import _model
+    from test_model_refine import FUEL
+    kinetics = Kinetics(velocities=[1e7, 2e5], beta=[0.0065], decay=[0.08],
+                        chi_delayed=[1.0, 0.0])
+    mesh = _model(8).set_kinetics(kinetics).refine(lambda c: c[0] > 12.0 and c[1] > 12.0)
+    for adjoint in (False, True):
+        def run(device):
+            r = mesh.steady(method, device=device, adjoint=adjoint, **TIGHT)
+            return r.k_eff, r.flux
+        _same(run)
+    hot = FUEL.replace(nu_sigma_f=np.asarray(FUEL.nu_sigma_f) * 1.003)
+    power = [mesh.transient(0.02, 0.01, method=method, device=device, tol_step=1e-9,
+                            materials_at=lambda t: {"fuel": hot} if t > 0 else {},
+                            steady_kwargs=TIGHT).power for device in ("cpu", "gpu")]
+    assert power[0][-1] > 1.1
+    np.testing.assert_allclose(power[1], power[0], rtol=1e-7)

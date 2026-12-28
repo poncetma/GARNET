@@ -134,10 +134,12 @@ def test_a_bare_skewed_mesh_is_corrected_like_the_unstructured_solver():
     plain = MeshDiffusionEigenSolver(MeshGrid(mesh, _ZERO_FLUX, nonorthogonal_correction=False),
                                      [MAT], cm, device="cpu").solve(**TIGHT).k_eff
     assert abs(plain / reference - 1) > 1e-3                 # the plain scheme misses
-    with pytest.raises(ValueError, match="non-orthogonal"):
-        MeshSP3EigenSolver(mesh, [MAT], cm, device="cpu")
-    MeshSP3EigenSolver(MeshGrid(mesh, "vacuum", nonorthogonal_correction=False),
-                       [MAT], cm, device="cpu")                # the explicit opt-in
+    # the moment solvers too: SP1 is diffusion
+    for grid, k in ((mesh, reference),
+                    (MeshGrid(mesh, _ZERO_FLUX, nonorthogonal_correction=False), plain)):
+        sp1 = MeshSPNEigenSolver(grid, [MAT], cm, order=0, boundary_conditions=_ZERO_FLUX,
+                                 device="cpu")
+        assert sp1.solve(**TIGHT).k_eff == pytest.approx(k, rel=1e-8)
 
 
 # ---- mesh SP_N/SDP_N defaults equal the Cartesian defaults ----------------------

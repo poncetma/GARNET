@@ -1131,6 +1131,98 @@ class MeshGrid:
         sl = (xp.asarray(owners),)
         return [(sl, xp.asarray(np.stack([blocks[c] for c in owners]))) ]
 
+    def coupled_vacuum_correction(self, D_list, g, bc, moment_terms):
+        """The non-orthogonal correction's share of the coupled Marshak vacuum:
+        a host CSR matrix on the stacked moments (M n_cells), or None.
+
+        The moment operators carry no leakage on vacuum faces
+        (:meth:`boundary_blocks` does), so their own :meth:`correction_terms`
+        (``moment_terms``, one per moment) fit the gradients next to such a face
+        to a zero normal current. The law there is
+
+            D_i n.grad U_i + sum_j g_ij (U_j + grad U_j . dx_b) = 0,
+
+        which couples the moments' gradients: in every cell owning a vacuum
+        face they are fitted jointly, each face's M rows scaled by
+        (diag(D) + |dx_b| g)^-1 (for one moment, the Robin row of
+        :meth:`correction_terms`). The matrix is the face flux of the
+        difference between the joint and the separate gradients.
+        """
+        from scipy import sparse
+        vacuum = np.array([s == "vacuum" for s in self.classify_boundary(bc)], dtype=bool)
+        if not self.nonorthogonal or not vacuum.any():
+            return None
+        L = self._gradient_geometry()
+        M, n, dim = len(D_list), self.n_cells, self.centroid.shape[1]
+        terms = [[np.asarray(asnumpy(a), dtype=float) for a in t] for t in moment_terms]
+        D = np.stack([np.asarray(asnumpy(d), dtype=float).reshape(-1) for d in D_list])
+        g = np.asarray(g, dtype=float)
+        eye = np.eye(M)
+        bo, bdx, blen, bnorm = self.boundary_owner, L["bdx"], L["blen"], L["bnorm"]
+        cells = np.unique(bo[vacuum])
+        at = np.full(n, -1)
+        at[cells] = np.arange(cells.size)
+        nv = cells.size
+        # normal equations of the joint fit, unknowns (moment, direction)
+        A = np.einsum("ij,vde->vidje", eye, L["M_int"][cells])
+        B = np.zeros((nv, M, dim, M))                       # right-hand side per U_j(cell)
+        b = np.flatnonzero(vacuum)
+        Db = D[:, bo[b]].T                              # (faces, M)
+        scale = np.linalg.inv(Db[:, :, None] * eye + blen[b, None, None] * g)
+        rows = (np.einsum("fi,ij,fd->fijd", Db, eye, bnorm[b])
+                + np.einsum("ij,fd->fijd", g, bdx[b]))
+        rows = np.einsum("fki,fijd->fkjd", scale, rows)
+        value = -np.einsum("fki,ij->fkj", scale, g)
+        np.add.at(A, at[bo[b]], np.einsum("fkid,fkje->fidje", rows, rows))
+        np.add.at(B, at[bo[b]], np.einsum("fkid,fkj->fidj", rows, value))
+        # the other faces of these cells keep their separate rows
+        other = np.flatnonzero(~vacuum & (at[bo] >= 0))
+        if other.size:
+            alpha = self._alpha_for(bc)[other]
+            fixed = np.isinf(alpha)
+            a = np.where(fixed, 0.0, alpha)
+            for i in range(M):
+                Db = D[i, bo[other]]
+                s = a * blen[other] + Db
+                row = (a[:, None] * bdx[other] + Db[:, None] * bnorm[other]) / s[:, None]
+                beta = -a / s
+                row[fixed] = bdx[other][fixed] / blen[other][fixed, None]
+                beta[fixed] = -1.0 / blen[other][fixed]
+                np.add.at(A, (at[bo[other]], i, slice(None), i), np.einsum("fd,fe->fde", row, row))
+                np.add.at(B, (at[bo[other]], i, slice(None), i), row * beta[:, None])
+        inverse = np.linalg.pinv(A.reshape(nv, M * dim, M * dim)).reshape(nv, M, dim, M, dim)
+        # gradient (v, i, d) of the joint fit per U_j of the neighbour in slot s
+        # and of the cell itself, less the separate fit the operators apply
+        near = np.einsum("vidje,svje->vidjs", inverse,
+                         np.broadcast_to((L["u"] * L["inv_len"][..., None])[:, cells, None, :],
+                                         (self.nbr.shape[0], nv, M, dim)))
+        own = np.einsum("vidke,vkej->vidj", inverse, B) - near.sum(axis=-1)
+        for i in range(M):
+            own[:, i, :, i] -= terms[i][0][:, cells].T
+            near[:, i, :, i] -= terms[i][1][:, :, cells].transpose(2, 0, 1)
+        v, i, d, j = (x.ravel() for x in np.indices((nv, M, dim, M)))
+        column = [j * n + cells[v]]
+        value = [own.ravel()]
+        for s in range(self.nbr.shape[0]):
+            column.append(j * n + self.nbr[s, cells[v]])
+            value.append(near[..., s].ravel())
+        gradient = sparse.csr_matrix(
+            (np.concatenate(value), (np.tile((v * M + i) * dim + d, len(value)),
+                                     np.concatenate(column))), shape=(nv * M * dim, M * n))
+        # its outward face flux, in the cell itself and in its neighbours
+        rows, columns, values = [], [], []
+        slot, row = np.nonzero((self.fmap >= 0) & (at[self.nbr] >= 0))
+        for i in range(M):
+            for d in range(dim):
+                rows += [i * n + cells, i * n + row]
+                columns += [(np.arange(nv) * M + i) * dim + d,
+                            (at[self.nbr[slot, row]] * M + i) * dim + d]
+                values += [terms[i][2][d, cells], terms[i][3][d, slot, row]]
+        flux = sparse.csr_matrix(
+            (np.concatenate(values), (np.concatenate(rows), np.concatenate(columns))),
+            shape=(M * n, nv * M * dim))
+        return (flux @ gradient).tocsr()
+
     def cell_weights(self):
         """Cell areas (volumes): the weights of the power integral."""
         return self.cell_volume

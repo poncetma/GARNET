@@ -12,7 +12,7 @@ The work plan and its rationale are in
   with the selected cells (a mask, a callable on the cell centre, material
   names) split 2**levels times per edge, as a `MeshModel` with hanging nodes;
   neighbours differ by one level at most. Materials, volume mix, kinetics and
-  each side's boundary law carry over. Diffusion only, as every `MeshModel`
+  each side's boundary law carry over
   ([docs](docs/model_api.md#refining-part-of-a-cartesian-model-modelrefine),
   tests/verification/test_model_refine.py).
   `UnstructuredDiffusionSolver(alpha_boundary=)` also takes one law per
@@ -20,6 +20,15 @@ The work plan and its rationale are in
   prisms, and `HexLattice.refine_mesh(where="drums", levels=, axial=)` with
   the drums and axial regions resolved at the finer cells
   (tests/verification/test_lattice_refine_mesh.py).
+
+- **SP_N/SDP_N on unstructured meshes:** `MeshModel.steady` (`adjoint=True`
+  too) and `.transient` take `method="sp1"`..`"sp7"`, `"sdp1"`..`"sdp3"`,
+  also on refined models and skewed meshes: `MeshSPNEigenSolver` and
+  `MeshSDPNEigenSolver` carry the non-orthogonal correction, coupled Marshak
+  vacuum included, where they refused a skewed mesh. Mesh moment adjoints and
+  `TransientSPNSolver`/`TransientSDPNSolver` on a `MeshGrid` are new
+  ([docs](docs/mesh_solvers.md#mesh-spn-and-sdpn),
+  tests/verification/test_mesh_moment_correction.py).
 
 - **2D/1D step CMFD:** `TransientSN2D1DSolver(step_acceleration=)`, "auto"
   (default: on, except on steps with moving fuel), "cmfd" or "none", on

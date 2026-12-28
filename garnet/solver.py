@@ -1541,9 +1541,8 @@ class _MeshSolverMixin:
         # A MeshGrid keeps its own non-orthogonal correction setting; a bare
         # Mesh gets the correction, as UnstructuredDiffusionSolver (the plain
         # two-point scheme is inconsistent on a skewed mesh: -1813 pcm on a
-        # jittered triangulation). The moment solvers then refuse a skewed
-        # bare Mesh below; MeshGrid(..., nonorthogonal_correction=False) is the
-        # explicit opt-in to the plain scheme.
+        # jittered triangulation); MeshGrid(..., nonorthogonal_correction=False)
+        # is the explicit opt-in to the plain scheme.
         if isinstance(mesh, MeshGrid):
             grid = (mesh if specs is None else
                     MeshGrid(mesh.mesh, specs, mesh.nonorthogonal_correction))
@@ -1552,11 +1551,9 @@ class _MeshSolverMixin:
                             nonorthogonal_correction=True)
         else:
             raise TypeError("mesh solver expects a Mesh or MeshGrid")
-        if grid.nonorthogonal and not isinstance(self, DiffusionEigenSolver):
-            raise ValueError("the mesh is non-orthogonal and the implicit non-orthogonal "
-                             "correction is diffusion-only; use "
-                             "MeshGrid(..., nonorthogonal_correction=False) for mesh "
-                             "moment solvers")
+        if (grid.nonorthogonal and not isinstance(self, DiffusionEigenSolver)
+                and kwargs.get("linear_solver") is None):
+            kwargs["linear_solver"] = "gmres"          # the correction is nonsymmetric
         if cell_material is not None and material_map is not None:
             raise ValueError("pass cell_material or material_map, not both")
         mapping = cell_material if cell_material is not None else material_map
@@ -1577,6 +1574,10 @@ class _MeshSolverMixin:
             raise ValueError("CG cannot solve a nonsymmetric mesh operator (unequal face factors "
                              "or the non-orthogonal correction); use linear_solver='gmres' "
                              "or 'bicgstab'")
+        # Adjoints solve the exact algebraic transpose. The volume weights are
+        # cell-diagonal and commute with the cell-local fission and scattering
+        # blocks, so the transposed source needs no extra weight.
+        self._mesh_adjoint_verified = True
 
 
 class MeshDiffusionEigenSolver(_MeshSolverMixin, DiffusionEigenSolver):

@@ -19,7 +19,7 @@ Four geometry front ends share one steady report type (`ReactorResult`):
 |---|---|---|
 | [`Model`](#model--structured-cartesian) | structured Cartesian, 1-D / 2-D / 3-D | diffusion, SP_N/SDP_N; S_N and hybrid S_N in 2-D, 2D/1D in 3-D |
 | [`CylindricalModel`](#cylindricalmodel--r-z) | full cylindrical body, radial/axial cells | diffusion, SP_N/SDP_N |
-| [`MeshModel`](#meshmodel--unstructured) | arbitrary unstructured mesh (Gmsh or assembled), 2-D / 3-D | diffusion |
+| [`MeshModel`](#meshmodel--unstructured) | arbitrary unstructured mesh (Gmsh or assembled), 2-D / 3-D | diffusion, SP_N, SDP_N |
 | [`HexLattice` → `TriReactor`](#hexlattice--trireactor) | hexagonal/prismatic cores on the triangular solver | diffusion, SP_N/SDP_N, S_N; hybrid S_N in 2-D, 2D/1D on prisms |
 
 What each builder runs with each method (adjoint, transients, time control,
@@ -567,17 +567,18 @@ its coordinates, and a `scale` other than 1 with one raises `ValueError`.
 `materials`, `material_map`, `with_materials`, `steady`, `solver_kwargs`,
 and the result power/material edits follow the Cartesian API.
 
-`MeshModel` is diffusion only: `steady()` (with `adjoint=True` too) and
+`MeshModel` runs diffusion and SP_N/SDP_N (`method="sp1"`..`"sp7"`,
+`"sdp1"`..`"sdp3"`): `steady()` (with `adjoint=True` too) and
 `transient()`, with one boundary law on every boundary face. It has the
 entry points of the other models, so `hasattr(mm, "stepper")` is true, but
 these raise `garnet.Unsupported` with the registry's reason: `stepper`,
 `configure_thermal`, `coupled_steady`, `coupled_transient`,
-`reactivity_worth`, `sph` and `noise`; a non-diffusion `method`, S_N
+`reactivity_worth`, `sph` and `noise`; an S_N `method`, S_N
 `transport=` settings and a per-face `set_boundary` likewise. Ask the
 registry instead of `hasattr`: `garnet.capability(mm, "diffusion",
 "stepper").supported` is `False`. The full list is the
 [MeshModel table](_generated/capabilities.md#meshmodel). Face discontinuity
-factors and the mesh SPN/SDPN eigenvalue solvers are solver-level APIs on
+factors are a solver-level API on
 `MeshGrid`; see [mesh_solvers.md](mesh_solvers.md).
 
 The face flux uses normal distances from the cell centres to each face. A
@@ -863,8 +864,8 @@ mesh.steady()
 Each selected cell is split into `2**levels` x `2**levels`; neighbours are
 split as needed so that cells sharing a face differ by one level at most. The
 result is a `MeshModel` with the model's materials, volume mix, kinetics and
-the boundary law of each side, so it solves diffusion (steady, adjoint,
-transient), not SP_N or S_N yet. `levels=0` gives the structured k, and
+the boundary law of each side, so it solves diffusion and SP_N/SDP_N (steady, adjoint,
+transient), not S_N yet. `levels=0` gives the structured k, and
 splitting every cell gives the finer grid's. Hanging nodes keep the scheme at
 second order as long as the mesh solver's non-orthogonal correction stays on
 (the default). A split cell has the composition of the whole one: for a

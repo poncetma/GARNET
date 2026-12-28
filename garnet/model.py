@@ -179,6 +179,19 @@ def _time_options(owner, time, solve_kwargs, *, quasistatic_ok=False):
     return dict(solve_kwargs, **time.solve_options())
 
 
+def _retyped_time(solve_kwargs):
+    """``solve_kwargs`` with the expanded time settings (transient_schedule's
+    defaults included) back in one TimeControl: the transport solvers take
+    their time controls typed (their loose keywords are deprecated, T7
+    2026-12-11)."""
+    from .options import LOOSE_TIME_KEYWORDS, TimeControl
+    loose = {k: v for k, v in solve_kwargs.items() if k in LOOSE_TIME_KEYWORDS}
+    if not loose:
+        return solve_kwargs
+    rest = {k: v for k, v in solve_kwargs.items() if k not in loose}
+    return dict(rest, time=TimeControl.from_solve_options(loose))
+
+
 def _quasistatic_choice(call, time, quasistatic, shape_dt, shape_method):
     """The :class:`~garnet.options.QuasiStatic` of a transient call, or None:
     ``time=TimeControl(quasistatic=QuasiStatic(...))``, or the deprecated
@@ -299,14 +312,18 @@ def _diffusion_only(model, method, feature, what):
 
 
 def _mesh_method(model, method, feature):
-    """MeshModel's method check: ``"diffusion"``; another registry method
-    refuses through the registry, an unknown name is a ValueError."""
+    """MeshModel's method check: the name in lower case for diffusion and
+    SP_N/SDP_N; another registry method refuses through the registry, an
+    unknown name is a ValueError."""
     if not isinstance(method, str):
         raise TypeError(f"method must be a string, got {type(method).__name__}")
-    if method.lower() != "diffusion":
-        if method.lower() in _REGISTRY_METHODS:
-            refuse(model, method.lower(), feature)
-        raise ValueError(f"MeshModel supports method='diffusion' only, got {method!r}")
+    name = method.lower()
+    if name == "diffusion" or name in _transport.SPN_TRANSIENTS:
+        return name
+    if name in _REGISTRY_METHODS:
+        refuse(model, name, feature)
+    raise ValueError(f"MeshModel method must be one of "
+                     f"{['diffusion', *_transport.SPN_TRANSIENTS]}, got {method!r}")
 
 
 def _hybrid_mask_options(model, transport_region, solver_kwargs, materials, material_map):
@@ -1063,13 +1080,7 @@ class _CoupledModel:
             options = _with_on_step(solver_kwargs, on_step)
             solver = _transport.transient_solver(self, method, problem_at, kinetics_data,
                                                  device, transport, options)
-            # the transport solvers take their time controls typed (their loose
-            # keywords are deprecated, T7 2026-12-11): the expanded settings,
-            # with transient_schedule's defaults, back into one TimeControl
-            from .options import LOOSE_TIME_KEYWORDS, TimeControl
-            loose = {k: solve_kwargs.pop(k) for k in LOOSE_TIME_KEYWORDS if k in solve_kwargs}
-            if loose:
-                solve_kwargs["time"] = TimeControl.from_solve_options(loose)
+            solve_kwargs = _retyped_time(solve_kwargs)
             _check_keywords(solve_kwargs, type(solver).solve, "transient()")
             result = solver.solve(t_end=t_end, dt=dt, **solve_kwargs)
             initial = normalize_problem(problem_at(0.0)).arrays
@@ -2229,8 +2240,8 @@ class MeshModel:
     Assign with :meth:`fill` (all cells), then :meth:`assign` (by physical
     group name or tag, or a boolean/callable selector) and :meth:`add_box`
     (by cell centroid), then
-    :meth:`set_boundary` and :meth:`steady`. Solves with the matrix-free
-    finite-volume diffusion solver on CPU or GPU.
+    :meth:`set_boundary` and :meth:`steady`. Solves diffusion or SP_N/SDP_N
+    with the matrix-free finite-volume operators on CPU or GPU.
     """
 
     def __init__(self, mesh, *, scale=1.0):
@@ -2379,10 +2390,13 @@ class MeshModel:
                keep_solver: bool = False, transport=None, **solve_kw) -> ReactorResult:
         """Solve on the unstructured mesh and return a :class:`ReactorResult`.
 
-        Same signature as the other model classes; ``method="diffusion"`` only
-        (another method, or S_N ``transport`` settings, raise
-        :class:`~garnet.capabilities.Unsupported`).
-        ``adjoint=True`` solves the exact transpose (non-orthogonal correction
+        Same signature as the other model classes. ``method``: ``"diffusion"``
+        or an SP_N/SDP_N name (``"sp1"``..``"sp7"``, ``"sdp1"``..``"sdp3"``;
+        coupled Marshak vacuum by default, as on the other models); S_N, or
+        ``transport`` settings, raise :class:`~garnet.capabilities.Unsupported`.
+        Every method carries the non-orthogonal correction, off with
+        ``solver_kwargs=dict(nonorthogonal_correction=False)``.
+        For diffusion, ``adjoint=True`` solves the exact transpose (non-orthogonal correction
         included) with the mesh transient framework's solver, with the same
         ``solver_kwargs`` as the forward solve: ``nonorthogonal_correction``
         sets its grid, and ``linear_solver="cg"`` (fine for the forward
@@ -2396,11 +2410,24 @@ class MeshModel:
             # the former MeshModel.steady/run took the device first (removed 2026-12-08)
             raise TypeError("MeshModel.steady takes the method first: "
                             "steady(method, device=...)")
-        _mesh_method(self, method, "steady")
+        method = _mesh_method(self, method, "steady")
         if transport is not None:
-            refuse(self, "diffusion", "anisotropic_scattering")
+            refuse(self, method, "anisotropic_scattering")
         if not self._materials:
             raise ValueError("empty model: call fill() first")
+        if method != "diffusion":
+            from .solver import MeshSDPNEigenSolver, MeshSPNEigenSolver
+            cls = MeshSDPNEigenSolver if method.startswith("sdp") else MeshSPNEigenSolver
+            _check_keywords(solve_kw, cls.solve, "steady()")
+            grid, options = self._mesh_grid(solver_kwargs)
+            solver = cls(grid, self._materials, self._cellmat,
+                         order=_transport.SPN_TRANSIENTS[method][1],
+                         **solver_options(dict(mix_material=self._mix_material,
+                                               mix_weight=self._mix_weight, device=device),
+                                          options))
+            res = solver.solve(tol_k=tol_k, tol_source=tol_source, adjoint=adjoint, **solve_kw)
+            return _keep(self._wrap_result(res, method, adjoint=adjoint), solver, keep_solver,
+                         solver_kwargs)
         if adjoint:
             # the exact transpose of the volume-integrated operator (non-orthogonal
             # correction included), on the transient framework's mesh solver
@@ -2488,13 +2515,14 @@ class MeshModel:
         return out
 
     def transient(self, t_end, dt, materials_at=None, at=None, device="auto", *,
-                  event_times=None, on_step=None, linear_solver="gmres", solver_kwargs=None,
+                  event_times=None, on_step=None, linear_solver=None, solver_kwargs=None,
                   time=None, method="diffusion", transport=None, state_at=None,
                   **solve_kwargs) -> "TransientModelResult":
-        """Diffusion kinetics on the mesh from a time-zero critical equilibrium.
+        """Kinetics on the mesh from a time-zero critical equilibrium.
 
-        ``method`` is ``"diffusion"``; another method, S_N ``transport``
-        settings, ``state_at`` (cached models), quasi-static marching
+        ``method`` is ``"diffusion"`` or an SP_N/SDP_N name, as for
+        :meth:`steady`; ``linear_solver`` defaults to GMRES for diffusion and to
+        the solver's own choice for SP_N/SDP_N. S_N, ``transport`` settings, ``state_at`` (cached models), quasi-static marching
         (``TimeControl.quasistatic``) and ``initial_steady`` raise
         :class:`~garnet.capabilities.Unsupported` (the capability registry's
         MeshModel cells).
@@ -2509,21 +2537,26 @@ class MeshModel:
         mesh grid: k0 is then the forward steady k of the same setting.
         """
         from .mesh import MeshDiffusionEigenSolver, MeshGroupOperator
-        from .transient import TransientSolver as _Transient
+        from . import transient as _tr
 
-        _mesh_method(self, method, "transient")
+        method = _mesh_method(self, method, "transient")
+        moments = method != "diffusion"
+        _Transient = (getattr(_tr, _transport.SPN_TRANSIENTS[method][0]) if moments
+                      else _tr.TransientSolver)
         if getattr(time, "quasistatic", None) is not None:
-            refuse(self, "diffusion", "quasistatic")
+            refuse(self, method, "quasistatic")
         if state_at is not None:
-            refuse(self, "diffusion", "state_at")
+            refuse(self, method, "state_at")
         if transport is not None:
-            refuse(self, "diffusion", "anisotropic_transient")
+            refuse(self, method, "anisotropic_transient")
         solve_kwargs = _time_options("MeshModel", time, solve_kwargs)
+        if moments and any(k in solve_kwargs for k in ("adaptive_ftm", "ftm_kwargs")):
+            refuse(self, method, "adaptive_ftm")
         _check_keywords(solve_kwargs, _Transient.solve, "transient()")
         if self._kinetics is None:
             raise ValueError("no kinetics: call set_kinetics() first")
         if solve_kwargs.get("initial_steady") is not None:
-            refuse(self, "diffusion", "initial_steady")
+            refuse(self, method, "initial_steady")
         if materials_at is not None and at is not None:
             raise ValueError("use materials_at or at, not both")
         if at is None:
@@ -2540,14 +2573,30 @@ class MeshModel:
         elif not callable(at):
             raise TypeError("at must be callable")
         grid, options = self._mesh_grid(_with_on_step(solver_kwargs, on_step))
-        solver = _Transient(grid, at, self._kinetics,
-                            **solver_options(dict(device=device, group_operator=MeshGroupOperator,
-                                                  eig_solver=MeshDiffusionEigenSolver,
-                                                  linear_solver=linear_solver), options))
-        initial = solver._unpack(at(0.0))[:4]
+        if moments:
+            from .spn_stepper import problem_arrays
+            solver = _Transient(grid, at, self._kinetics,
+                                order=_transport.SPN_TRANSIENTS[method][1],
+                                **solver_options(dict(device=device,
+                                                      linear_solver=linear_solver), options))
+            initial = problem_arrays(at(0.0))
+        else:
+            solver = _Transient(grid, at, self._kinetics,
+                                **solver_options(dict(device=device,
+                                                      group_operator=MeshGroupOperator,
+                                                      eig_solver=MeshDiffusionEigenSolver,
+                                                      linear_solver=linear_solver or "gmres"),
+                                                 options))
+            initial = solver._unpack(at(0.0))[:4]
+        own_step_solver = "step_solver" in solve_kwargs
         dt, solve_kwargs = transient_schedule(t_end, dt, event_times, solve_kwargs)
+        if moments and not own_step_solver:    # a diffusion default, not a moment one
+            solve_kwargs.pop("step_solver", None)
+        if moments:
+            solve_kwargs = _retyped_time(solve_kwargs)
         result = solver.solve(t_end=t_end, dt=dt, **solve_kwargs)
-        return TransientModelResult(self, result, self._kinetics, steady_problem=initial)
+        return TransientModelResult(self, result, self._kinetics, steady_problem=initial,
+                                    method=method)
 
     # ---- what the structured and triangular models have, refused on meshes
     # (garnet.capabilities, the MeshModel cells): each raises

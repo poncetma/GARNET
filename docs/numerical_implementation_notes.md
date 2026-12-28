@@ -637,9 +637,8 @@ The tabulated SPH-DF model is `garnet.equivalence.SphDfTable`:
 ### Discontinuity factors and SPN/SDPN on unstructured meshes (2026-12)
 
 `MeshGrid` now serves the mesh SPN/SDPN solvers as well as diffusion, and its
-two-point flux accepts scalar trace (discontinuity) factors. The mesh
-SPN/SDPN solvers are low-level (`MeshSPNEigenSolver`, `MeshSDPNEigenSolver`
-and their orders); `MeshModel` runs diffusion only
+two-point flux accepts scalar trace (discontinuity) factors. `MeshModel` runs
+diffusion and SP_N/SDP_N (`MeshSPNEigenSolver`, `MeshSDPNEigenSolver`)
 ([capability table](_generated/capabilities.md#meshmodel)). User-facing
 shapes and limits are in [mesh_solvers.md](mesh_solvers.md).
 

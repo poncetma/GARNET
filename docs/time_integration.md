@@ -53,7 +53,7 @@ each method runs on:
 - Every transient method takes one shared `chi_delayed` or a spectrum per
   precursor family (S_N and 2D/1D since 2026-12-16; they refused it before).
 - `MeshModel` runs `transient()` with diffusion and every time control, the
-  FTM family included. It has no `stepper()`, quasi-static march, thermal
+  FTM family included, and with SP_N/SDP_N as the other models do. It has no `stepper()`, quasi-static march, thermal
   coupling, `state_at`, `initial_steady` or precursor drift.
 - A graded start combines neither with adaptive control, which chooses the
   widths itself, nor with `stepper()`, whose host chooses them (call

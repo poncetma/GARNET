@@ -1,9 +1,9 @@
 # Unstructured-mesh solvers: discontinuity factors and SPN/SDPN
 
 These are solver-level APIs on `garnet.mesh.MeshGrid`. `MeshModel` is the
-model-API front end, for diffusion only (steady, adjoint and transient; see
-[model_api.md](model_api.md#meshmodel--unstructured)); use the classes below
-for face discontinuity factors (DFs), the mesh SPN/SDPN eigenvalue solvers,
+model-API front end, for diffusion and SPN/SDPN (steady, adjoint and transient;
+see [model_api.md](model_api.md#meshmodel--unstructured)); use the classes below
+for face discontinuity factors (DFs)
 or a mesh without vertices. All of them use the two-point flux (TPFA) of
 `UnstructuredDiffusionSolver` on the same faces, and integrate reactions and
 sources over the cell volumes.
@@ -68,9 +68,9 @@ classes apply there (and so does the frozen reference loop,
 `garnet.reference.diffusion_loop`).
 
 A bare `Mesh` given to `MeshDiffusionEigenSolver` gets the non-orthogonal
-correction, as `UnstructuredDiffusionSolver` does; pass
-`MeshGrid(mesh, ..., nonorthogonal_correction=False)` for the plain two-point
-scheme. The mesh SPN/SDPN solvers refuse a skewed bare `Mesh` for that reason.
+correction, as `UnstructuredDiffusionSolver` does, and so do the mesh SPN/SDPN
+solvers; pass `MeshGrid(mesh, ..., nonorthogonal_correction=False)` for the
+plain two-point scheme.
 
 Side distances `d_i`, `d_j` are the normal distances from the cell centroids to
 the face. They come from the face normals and centres that `assemble_mesh`,
@@ -136,10 +136,29 @@ coefficient tables of the structured `SPNEigenSolver`/`SDPNEigenSolver`, with
 grids, `marshak_vacuum` defaults to True wherever a face is `"vacuum"`: the
 moments couple on those faces through the Marshak matrices, summed per owner
 cell. The SDPN block is then nonsymmetric (GMRES by default; CG is rejected),
-while SPN keeps a symmetric block. With `marshak_vacuum=False` each moment
+while SPN keeps a symmetric block on an orthogonal mesh. With `marshak_vacuum=False` each moment
 takes its own Robin term on `"vacuum"` faces. The defaults equal the
 Cartesian solvers' defaults on uniform rectangles (the triangular solvers
 apply the coupled Marshak term by default too).
+
+On a skewed or hanging-node mesh every moment carries the implicit
+non-orthogonal correction, and the block is nonsymmetric (GMRES by default).
+Its cell gradients are least-squares fits that include the boundary law. On a
+coupled vacuum face the law is
+
+    D_i n.grad U_i + sum_j g_ij (U_j + grad U_j . dx) = 0,
+
+so in cells owning such a face the gradients of all moments are fitted
+together (`MeshGrid.coupled_vacuum_correction`, a sparse matrix over those
+cells). A linear field that satisfies the law has zero leakage to round-off,
+and SP1 is mesh diffusion. SP3 on randomly distorted triangles (24 cm quarter
+core, two groups) is 448, 137 and 33 pcm from the Cartesian limit with 512,
+2,048 and 8,192 triangles.
+
+`solve(adjoint=True)` solves the exact transpose, correction included.
+`TransientSPNSolver` and `TransientSDPNSolver` take a `MeshGrid`, which
+carries the boundary (leave `bc` unset); fixed and adaptive BDF, Crank-Nicolson
+and theta run as on the structured grids.
 
 ## Volume-weighted power iteration
 
@@ -158,14 +177,9 @@ grids keep a cell-mean of 1).
   `MeshGrid(..., nonorthogonal_correction=False)` or
   `UnstructuredDiffusionSolver(..., nonorthogonal_correction=False)`: this is
   the conservative TPFA approximation, which is inconsistent on skewed meshes.
-- **Mesh SPN/SDPN.** Two-point flux only: a `MeshGrid` with an active
-  correction, or a skewed bare `Mesh`, is refused. No face or boundary DFs, `bcf` or
-  `df`; no adjoint solve; no `active` or hybrid masks; no `spn_precondition`;
-  no symmetrizing congruence. Drum bands with hanging nodes and general
-  triangulations or tetrahedra are skewed, so these solvers run on them only
-  with the plain two-point flux. They are not on `MeshModel`, and there is no
-  mesh SPN/SDPN transient.
-- **Transients.** Mesh transients are diffusion (`TransientSolver` with
+- **Mesh SPN/SDPN.** No face or boundary DFs, `bcf` or `df`; no `active` or
+  hybrid masks; no `spn_precondition`; no symmetrizing congruence.
+- **Transients.** Mesh transients are SPN/SDPN (above) and diffusion (`TransientSolver` with
   `group_operator=MeshGroupOperator, eig_solver=MeshDiffusionEigenSolver`,
   or `MeshModel.transient`). Precursor drift (`PrecursorFlow`) needs a `Grid`
   or a `TriGrid` and raises `garnet.Unsupported` on a mesh.

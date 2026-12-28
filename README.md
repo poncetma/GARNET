@@ -7,10 +7,9 @@ results and older reports. The Python package is now `garnet`.
 
 The core solvers support:
 - Cartesian and cylindrical r-z grids, body-fitted triangular meshes, and
-  extruded triangular prisms; unstructured meshes for diffusion (with face
-  discontinuity factors), and steady SPN/SDPN on orthogonal unstructured
-  meshes through the low-level mesh solvers. The model API's `MeshModel` is
-  diffusion only ([mesh solvers](docs/mesh_solvers.md)).
+  extruded triangular prisms; unstructured meshes, locally refined
+  (hanging-node) ones included, for diffusion (with face discontinuity
+  factors) and SPN/SDPN ([mesh solvers](docs/mesh_solvers.md)).
 - Criticality and adjoint calculations with diffusion, SP1/3/5/7, and SDP1/2/3.
 - SN transport on Cartesian, triangular/prism and 1-D spherical grids, hybrid
   SN/diffusion, and SN transients.

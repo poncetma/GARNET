@@ -5,7 +5,7 @@ interface and return `TransientModelResult`, for diffusion and the transport
 methods (`method=`, see [transient methods](model_api.md#transient-methods-and-mesh-kinetics)).
 They also support thermal feedback through `configure_thermal` and the
 coupled methods, diffusion only. `MeshModel.transient` returns the same
-result for diffusion, without `state_at`, quasi-static marching or thermal
+result for diffusion and SP_N/SDP_N, without `state_at`, quasi-static marching or thermal
 coupling. The underlying diffusion and time-integration solvers remain
 available for specialized work. What each model runs with each method is in
 the [capability tables](_generated/capabilities.md); a combination they

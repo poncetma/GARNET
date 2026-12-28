@@ -86,8 +86,8 @@ def test_meshmodel_takes_the_method_first():
     k = mm.steady("diffusion", "cpu", **TOL).k_eff
     with pytest.raises(TypeError, match="method first"):
         mm.steady("cpu", **TOL)
-    with pytest.raises(ValueError, match="MeshModel is diffusion only"):
-        mm.steady("sp3", device="cpu")
+    with pytest.raises(ValueError, match="no S_N on unstructured meshes"):
+        mm.steady("sn", device="cpu")
     # the adjoint exists since P4 (the exact transpose; test_model_mesh_kinetics.py)
     assert mm.steady(adjoint=True, device="cpu", **TOL).k_eff == pytest.approx(k, abs=1e-8)
 

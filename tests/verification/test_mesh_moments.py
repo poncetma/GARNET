@@ -232,26 +232,22 @@ def test_unsupported_capabilities_rejected(kwargs,match):
         MeshSDPNEigenSolver(rectangles(),materials(),[0,1],device="cpu",**kwargs)
 
 
-def test_adjoint_and_invalid_geometry_rejected():
-    # TPFA diffusion adjoints solve the exact transpose (same k); unverified
-    # mesh moment adjoints remain rejected.
-    solver = MeshDiffusionEigenSolver(rectangles(),materials(),[0,1],device="cpu")
-    forward = solver.solve(tol_k=1e-12,tol_source=1e-11)
-    adjoint = solver.solve(adjoint=True,tol_k=1e-12,tol_source=1e-11)
-    assert adjoint.k_eff == pytest.approx(forward.k_eff, abs=1e-10)
-    moments = MeshSP3EigenSolver(rectangles(),materials(),[0,1],device="cpu")
-    with pytest.raises(ValueError,match="adjoints"):
-        moments.solve(adjoint=True)
+def test_adjoint_k_and_invalid_geometry_rejected():
+    # The adjoints solve the exact transpose (same k).
+    for cls in (MeshDiffusionEigenSolver, MeshSP3EigenSolver, MeshSDP1EigenSolver):
+        solver = cls(rectangles(),materials(),[0,1],device="cpu")
+        forward = solver.solve(tol_k=1e-12,tol_source=1e-11)
+        adjoint = solver.solve(adjoint=True,tol_k=1e-12,tol_source=1e-11)
+        assert adjoint.k_eff == pytest.approx(forward.k_eff, abs=1e-10)
     mesh = replace(rectangles(), face_distances=np.array([[0., 1.]]))
     with pytest.raises(ValueError,match="face_distances"):
         MeshGrid(mesh)
 
 
 @pytest.mark.parametrize("skewed", [False, True])
-def test_moment_block_transpose_is_dense_transpose_or_rejected(skewed):
-    # An orthogonal mesh keeps symmetric moment stencils, so the block
-    # transpose is exact. A skewed MeshGrid with the implicit correction makes
-    # them nonsymmetric; that transpose is not implemented and is refused.
+def test_moment_block_transpose_is_dense_transpose(skewed):
+    # An orthogonal mesh keeps symmetric moment stencils; a skewed MeshGrid
+    # with the implicit correction makes them nonsymmetric.
     mesh = (assemble_mesh([(0.,0.),(3.,0.),(3.,2.),(0.,2.)],[(0,1,2),(0,2,3)],[0,0])
             if skewed else rectangles())
     grid = MeshGrid(mesh,"vacuum")
@@ -261,11 +257,7 @@ def test_moment_block_transpose_is_dense_transpose_or_rejected(skewed):
                            np.full(grid.shape,.2),order=1,coeffs=_SPN_C,
                            op_cls=MeshGroupOperator,bc=None)
     shape = (2,)+grid.shape
-    if skewed:
-        assert not op.symmetric
-        with pytest.raises(ValueError,match="nonsymmetric spatial moment"):
-            op.apply_transpose(np.ones(shape))
-        return
+    assert op.symmetric != skewed
     basis = np.eye(int(np.prod(shape)))
     A = np.column_stack([op.apply(e.reshape(shape)).ravel() for e in basis])
     AT = np.column_stack([op.apply_transpose(e.reshape(shape)).ravel() for e in basis])

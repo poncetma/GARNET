@@ -278,17 +278,20 @@ class SDPNTransientStepper(KineticsStepper):
         """Steady SDPN state at t = 0 (critically adjusted, P(0) = 1, equilibrium
         precursors). ``dt``: build the step operators for this width now (as
         the former fixed-step loop did); otherwise the first advance does."""
-        from .solver import SDPNEigenSolver
+        from .solver import SDPNEigenSolver, _MeshSolverMixin
         s, xp, kin = self.solver, self.xp, self.solver.kinetics
         beta = self.beta
         synchronize(xp)
         self._t_start = time.perf_counter()
         prob = problem_arrays(self._raw_problem(0.0))
         mats, mmap, mix, weight = prob
-        eig_cls = type(f"_SDPN{s.order}Eig", (SDPNEigenSolver,),
+        mesh = getattr(s.grid, "geometry", None) == "mesh"
+        eig_cls = type(f"_SDPN{s.order}Eig",
+                       (_MeshSolverMixin, SDPNEigenSolver) if mesh else (SDPNEigenSolver,),
                        {"_order": s.order, "_coeffs": s._coeffs,
                         "_g_coeffs": s._g_coeffs,
-                        # TriGroupOperator on a triangular lattice
+                        # TriGroupOperator on a triangular lattice,
+                        # MeshGroupOperator on a mesh
                         "_moment_op_cls": getattr(s, "_op_cls", None)})
         # The steady state seeds the marching state, so it must live in the
         # same (possibly symmetrized) moment basis as the transient operators.

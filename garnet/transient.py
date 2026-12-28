@@ -327,9 +327,13 @@ def _volume_weights(grid, xp, dtype):
     return None if met is None else xp.asarray(met[0], dtype=dtype)
 
 
-def _tri_moment_operator(grid):
+def _moment_operator(grid):
     """The per-moment stencil of the SP_N/SDP_N transients: TriGroupOperator
-    on a triangular lattice, None (the structured GroupOperator) otherwise."""
+    on a triangular lattice, MeshGroupOperator on an unstructured mesh, None
+    (the structured GroupOperator) otherwise."""
+    if getattr(grid, "geometry", None) == "mesh":
+        from .mesh import MeshGroupOperator
+        return MeshGroupOperator
     from .tri import TriGrid, TriGroupOperator
     return TriGroupOperator if isinstance(grid, TriGrid) else None
 
@@ -3033,13 +3037,19 @@ class TransientSDPNSolver:
         self.kinetics = kinetics
         self.on_step = on_step      # on_step(t, scalar flux per group, power), as S_N
         self.order = int(order)
+        if getattr(grid, "geometry", None) == "mesh":
+            if bc != BC_ZERO_FLUX:
+                raise ValueError("a MeshGrid carries its own boundary_conditions; "
+                                 "leave bc unset")
+            bc = None                       # one class per face, from the grid
         self.bc = bc
         self.active = active
         self.mask_bc = mask_bc
         self.precond_degree = int(precond_degree)
         # the per-moment stencil: TriGroupOperator on a triangular lattice (as
-        # the steady TriSDPN/TriSPN solvers), the structured one otherwise
-        self._op_cls = _tri_moment_operator(grid)
+        # the steady TriSDPN/TriSPN solvers), MeshGroupOperator on a mesh, the
+        # structured one otherwise
+        self._op_cls = _moment_operator(grid)
         # Symmetrize like the steady solver (the exact time matrix
         # theta * sum_m c^(m) transforms along with A, so the transient block
         # is symmetric exactly when the steady one is) and run CG; otherwise
@@ -3081,7 +3091,9 @@ class TransientSDPNSolver:
             raise ValueError("symmetrize is incompatible with marshak_vacuum")
         self._symmetrize = bool(symmetrize)
         self._diag_sym = r is not None
-        symmetric = identity or self._symmetrize
+        # (the non-orthogonal correction of a mesh is nonsymmetric)
+        symmetric = ((identity or self._symmetrize)
+                     and not getattr(grid, "nonorthogonal", False))
         # Unlike the steady solver, a non-symmetric block keeps BiCGStab. There
         # GMRES fixed an Anderson stall caused by BiCGStab's irregular inner
         # error at rtol 0.1*src_err; here the inner rtol is 1e-3 of the source

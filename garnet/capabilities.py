@@ -92,6 +92,7 @@ SDPN = ("sdp1", "sdp2", "sdp3")
 SPN_ALL = SPN + SDPN
 METHODS = ("diffusion",) + SPN_ALL + ("sn", "sn-2d1d", "hybrid-sn")
 TRANSPORT = SPN_ALL + ("sn", "sn-2d1d")         # the non-diffusion transient methods
+_SN_METHODS = ("sn", "sn-2d1d", "hybrid-sn")
 NOT_DIFFUSION = SPN_ALL + ("sn", "sn-2d1d", "hybrid-sn")
 
 # Docs anchors the reasons point to (the docs wave rewrites them from here).
@@ -288,8 +289,7 @@ STEADY_FIRST = ("steady", "adjoint", "volume_mix", "anisotropic_scattering", "in
 #: comes first); STEADY_FIRST features excepted
 TRANSIENT_GATED = tuple(f for f in MARCH if f not in STEADY_FIRST)
 
-_MESH_ONLY_DIFFUSION = ("MeshModel is diffusion only (steady, adjoint, transient): no SP_N/SDP_N "
-                        "or S_N on unstructured meshes")
+_MESH_NO_SN = "MeshModel runs diffusion and SP_N/SDP_N: no S_N on unstructured meshes"
 _HYBRID_STEADY = ("hybrid-sn is steady only: no transient, stepper or quasi-static march "
                   "(transient methods: diffusion, sp1-sp7, sdp1-sdp3, sn, sn-2d1d)")
 _RZ_SN = "S_N is not available on r-z (CylindricalModel) grids"
@@ -319,7 +319,7 @@ RULES = [
     # (its steady() refuses another method first; stepper, thermal coupling,
     # worth, SPH and noise refuse whatever the method; set_boundary and
     # PrecursorFlow refuse while the case is built, before any solve)
-    _no("MeshModel", NOT_DIFFUSION, STEADY_FIRST, _MESH_ONLY_DIFFUSION, _MESH),
+    _no("MeshModel", _SN_METHODS, STEADY_FIRST, _MESH_NO_SN, _MESH),
     _no("MeshModel", "*", _features("stepper"),
         "MeshModel.stepper() is not available: no coupling-host stepper on unstructured "
         "meshes (MeshModel.transient() marches)", _MESH),
@@ -328,7 +328,7 @@ RULES = [
         "available on MeshModel", _MESH),
     _no("MeshModel", "*", ("sph", "sph_df", "noise", "reactivity_worth"),
         "reactivity_worth, sph and noise are not available on MeshModel", _MESH),
-    _no("MeshModel", "diffusion", "effective_kinetics",
+    _no("MeshModel", ("diffusion",) + SPN_ALL, "effective_kinetics",
         "MeshModel has no effective kinetics", _AN),
     _no("MeshModel", "*", "per_face_boundaries",
         "MeshModel.set_boundary takes one law for every boundary face (a mesh made by "
@@ -336,15 +336,15 @@ RULES = [
     _no("MeshModel", "*", "precursor_flow",
         "precursor drift needs a Grid or a TriGrid (unstructured meshes: not yet)", _DRIFT),
     # MeshModel.transient(): the method first, then its other refusals
-    _no("MeshModel", NOT_DIFFUSION, "*", _MESH_ONLY_DIFFUSION, _MESH),
+    _no("MeshModel", _SN_METHODS, "*", _MESH_NO_SN, _MESH),
     _no("MeshModel", "*", _features("quasistatic"),
         "quasi-static marching is not available on MeshModel", _MESH),
     _no("MeshModel", "*", "state_at",
         "MeshModel.transient takes materials_at or at, not state_at (cached models)", _MESH),
-    _no("MeshModel", "diffusion", "initial_steady",
+    _no("MeshModel", ("diffusion",) + SPN_ALL, "initial_steady",
         "MeshModel.transient solves its own initial state (initial_steady is not reused "
         "on meshes)", _MESH),
-    _no("MeshModel", "diffusion", "anisotropic_transient", _ISOTROPIC_DATA, _SN),
+    _no("MeshModel", ("diffusion",) + SPN_ALL, "anisotropic_transient", _ISOTROPIC_DATA, _SN),
     # ---- refused while the case is built (set_boundary) ------------------------
     _no("TriReactor-2d", "*", "per_face_boundaries", _TRI_EDGE,
         "docs/model_api.md#hexlattice--trireactor"),
