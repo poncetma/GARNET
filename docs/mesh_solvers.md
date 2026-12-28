@@ -163,8 +163,8 @@ and theta run as on the structured grids.
 ## Mesh S_N
 
 `MeshSNTransportSolver` (`MeshModel.steady(method="sn", transport=SN(...))`)
-is a 2-D, steady, CPU discrete-ordinates solver on convex polygons, hanging
-nodes included. Scattering is isotropic; forward and adjoint.
+is a 2-D, steady discrete-ordinates solver on convex polygons, hanging nodes
+included, on the CPU and the GPU. Scattering is isotropic; forward and adjoint.
 
 - **`scheme="step"`** (default): one unknown per cell, upwind, first order.
 - **`scheme="scb"`**: simple corner balance, one unknown per polygon corner,
@@ -212,12 +212,18 @@ Boundary faces are `"vacuum"` or `"reflective"`. A reflective face must map the
 ordinates onto themselves: its normal lies at a multiple of 180/`n_azi`
 degrees, which x and y always do. Other faces raise `ValueError`.
 
-Convex cells in two dimensions have an upwind order for every direction, so
-each ordinate's matrix is factorized once in that order without fill. The
+Convex cells in two dimensions have an upwind order for every direction. On
+the CPU each ordinate's matrix is factorized once in that order without fill
+(`SN(engine="lu")`). On the GPU the cells of equal upwind depth are solved
+together over all ordinates (`engine="levels"`, also available on the CPU);
+both give the same k to round-off. The
 within-group problem (scalar flux and the reflective faces' incoming flux) is
 solved by GMRES, preconditioned by two-point diffusion, which also estimates
 the error: with little leakage and absorption the residual alone is far below
-it. A CMFD eigenproblem on the mesh cells follows every outer.
+it. A CMFD eigenproblem follows every outer, on the mesh cells up to 5000 of
+them, else on square blocks of cells (`solver_kwargs={"cmfd_cells": n}`: at most
+n blocks); the outers are then Anderson-mixed. The block size changes the
+cost, not the answer. DSA and CMFD run on the host.
 
 Tests: `tests/verification/test_mesh_sn.py`.
 

@@ -289,7 +289,7 @@ STEADY_FIRST = ("steady", "adjoint", "volume_mix", "anisotropic_scattering", "in
 TRANSIENT_GATED = tuple(f for f in MARCH if f not in STEADY_FIRST)
 
 _MESH_NO_SN = "2D/1D and hybrid S_N are not available on unstructured meshes (method='sn' in 2-D)"
-_MESH_SN = ("S_N on unstructured meshes is a 2-D steady solver (forward and adjoint) on the CPU, "
+_MESH_SN = ("S_N on unstructured meshes is a 2-D steady solver (forward and adjoint) "
             "with isotropic scattering: no transient")
 _HYBRID_STEADY = ("hybrid-sn is steady only: no transient, stepper or quasi-static march "
                   "(transient methods: diffusion, sp1-sp7, sdp1-sdp3, sn, sn-2d1d)")
@@ -323,7 +323,7 @@ RULES = [
     _no("MeshModel", ("sn-2d1d", "hybrid-sn"), STEADY_FIRST, _MESH_NO_SN, _MESH),
     _no("MeshModel", "sn", tuple(f for f in STEADY_FIRST
                                  if f not in ("steady", "adjoint", "volume_mix",
-                                              "reactivity_worth")), _MESH_SN,
+                                              "reactivity_worth", "gpu")), _MESH_SN,
         _MESH),
     _no("MeshModel", "*", _features("stepper"),
         "MeshModel.stepper() is not available: no coupling-host stepper on unstructured "

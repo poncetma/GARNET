@@ -1,0 +1,185 @@
+"""Level-scheduled S_N sweep on unstructured meshes, NumPy or CuPy.
+
+The ``engine="levels"`` of :class:`garnet.mesh_sn.MeshSNTransportSolver`. Every
+(ordinate, cell) pair has a level, one more than the deepest cell upwind of it;
+the pairs of one level, over all ordinates, are solved in one batch: gather the
+inflow, add the source, multiply by the inverse of the cell's corner block.
+
+The tables are read off the solver's own streaming matrices, so the LU engine
+and this one solve the same equations. Cells have different numbers of corners
+(a hanging node adds one); all are padded to the largest, S, with a unit
+diagonal, and an angular flux has the layout (M, N S).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from . import kernels
+from .backend import asnumpy
+
+
+class LevelSweep:
+    def __init__(self, solver, xp, graphs=True):
+        s, self.s, self.xp = solver, solver, xp
+        M, N, cell = s.M, s.N, s.cell
+        count = np.bincount(cell, minlength=N)
+        self.S = S = int(count.max())
+        local = np.arange(cell.size) - (np.cumsum(count) - count)[cell]
+        self.pad = cell * S + local                     # unknown -> padded place
+        blocks = np.zeros((M, N, S, S))
+        blocks[:] = np.eye(S) * (np.arange(S) >= count[:, None])[:, :, None]
+        links = []
+        for m in range(M):
+            A = s._streaming(m).tocsr()
+            A.sum_duplicates()
+            A = A.tocoo()
+            own = cell[A.row] == cell[A.col]
+            blocks[m, cell[A.row[own]], local[A.row[own]], local[A.col[own]]] += A.data[own]
+            row, col, val = A.row[~own], A.col[~own], -A.data[~own]     # rows ascending
+            keep = val != 0.0
+            row, col, val = row[keep], col[keep], val[keep]
+            first = np.searchsorted(row, row)
+            links.append((row, col, val, np.arange(row.size) - first))
+        width = max([1] + [int(slot.max()) + 1 for *_, slot in links if slot.size])
+        upwind = np.zeros((M, N * S, width), np.int64)
+        weight = np.zeros((M, N * S, width))
+        for m, (row, col, val, slot) in enumerate(links):
+            upwind[m, self.pad[row], slot] = m * N * S + self.pad[col]
+            weight[m, self.pad[row], slot] = val
+        level = s._level.reshape(-1)
+        order = np.argsort(level, kind="stable")        # (ordinate, cell) pairs by level
+        self.bounds = np.searchsorted(level[order], np.arange(int(level.max()) + 2))
+        index = np.int32 if M * N * S < 2**31 else np.int64
+        upwind = upwind.reshape(M * N, S, width)[order]
+        weight = weight.reshape(M * N, S, width)[order]
+        self.blocks = xp.asarray(blocks.reshape(M * N, S, S)[order])
+        self.cells = xp.asarray(order % N)
+        volume = np.zeros(N * S)
+        volume[self.pad] = s.volume
+        self.volume = xp.asarray(volume.reshape(N, S))
+        self.w = xp.asarray(s.w)
+        self.omega = xp.asarray(s._omega)
+        place = order[:, None] * S + np.arange(S)
+        self.levels, self.work = [], []
+        for a, b in zip(self.bounds[:-1], self.bounds[1:]):
+            self.levels.append((xp.asarray(upwind[a:b].astype(index)), xp.asarray(weight[a:b]),
+                                xp.asarray((order[a:b] % N).astype(np.int32)),
+                                xp.asarray(order[a:b].astype(index)),
+                                xp.asarray(place[a:b].ravel().astype(index))))
+            self.work.append((xp.zeros((b - a, S, width)), xp.zeros((b - a, S)),
+                              xp.zeros((b - a, S)), xp.zeros((b - a, S))))
+        self.psi, self.source = xp.zeros(M * N * S), xp.zeros((N, S))
+        # reflective faces: their inflow enters (ordinate, unknown) sources;
+        # a corner between two of them takes both
+        place = s._ref_m * N * S + self.pad[s.bd_a[s._ref_link]]
+        self.wall, where = np.unique(place, return_inverse=True)
+        self.wall_of = where
+        self.walls = None
+        if self.wall.size:
+            self.walls = xp.zeros((M * N, S))
+            self.wall_dev = xp.asarray(self.wall)
+            self.back = xp.asarray(s._ref_source * N * S + self.pad[s.bd_a[s._ref_link]])
+        self.tables = [None] * s.G
+        self.graphs = {} if graphs and xp is not np else None
+        self.graph_error = None
+        self._current_maps = None
+
+    def _table(self, g):
+        """The inverse corner blocks of group g, in level order."""
+        if self.tables[g] is None:
+            xp, S = self.xp, self.S
+            sigma = xp.asarray(self.s.st[g].reshape(-1))[:, None] * self.volume
+            table, eye = xp.empty_like(self.blocks), xp.arange(S)
+            chunk = max(1, int(2.5e7) // S**2)
+            for a in range(0, table.shape[0], chunk):
+                B = self.blocks[a:a + chunk].copy()
+                B[:, eye, eye] += sigma[self.cells[a:a + chunk]]
+                table[a:a + chunk] = xp.linalg.inv(B)
+            self.tables[g] = table
+        return self.tables[g]
+
+    def _run(self, table):
+        xp, psi, fused = self.xp, self.psi, kernels.use_fused(self.xp, "block")
+        psi.fill(0.0)
+        for a, b, level, work in zip(self.bounds[:-1], self.bounds[1:], self.levels, self.work):
+            upwind, weight, cells, pairs, place = level
+            inflow, rhs, extra, flux = work
+            xp.take(psi, upwind, out=inflow)
+            xp.multiply(inflow, weight, out=inflow)
+            xp.sum(inflow, axis=2, out=rhs)
+            xp.take(self.source, cells, axis=0, out=extra)
+            xp.add(rhs, extra, out=rhs)
+            if self.walls is not None:
+                xp.take(self.walls, pairs, axis=0, out=extra)
+                xp.add(rhs, extra, out=rhs)
+            if fused:
+                kernels.batched_matvec(xp, flux, table[a:b], rhs)
+            else:
+                xp.sum(table[a:b] * rhs[:, None, :], axis=2, out=flux)
+            xp.put(psi, place, flux)
+
+    def _execute(self, g):
+        """Run group g's levels, on a GPU as one captured CUDA graph (falling
+        back to separate launches for good if the capture fails)."""
+        table = self._table(g)
+        if self.graphs is None:
+            self._run(table)
+            return
+        cuda = self.xp.cuda
+        if g not in self.graphs:
+            cuda.get_current_stream().synchronize()
+            stream = cuda.Stream(non_blocking=True)
+            try:
+                with stream:
+                    self._run(table)              # compiles, and fills the memory pool
+                    stream.synchronize()
+                    stream.begin_capture()
+                    self._run(table)
+                    self.graphs[g] = stream.end_capture()
+            except Exception as error:            # capture unsupported here
+                try:
+                    stream.end_capture()
+                except Exception:
+                    pass
+                self.graph_error = f"{type(error).__name__}: {error}"
+                self.graphs = None
+                self._run(table)
+                return
+        self.graphs[g].launch()
+
+    def sweep(self, g, base, inflow):
+        """Angular flux (M, N S) for the source ``base`` per unknown and the
+        ``inflow`` of the reflective (ordinate, link) pairs, both integrated.
+        A reused buffer."""
+        xp, s = self.xp, self.s
+        source = np.zeros(s.N * self.S)
+        source[self.pad] = base
+        self.source[...] = xp.asarray(source.reshape(s.N, self.S))
+        if self.walls is not None:
+            self.walls.reshape(-1)[self.wall_dev] = xp.asarray(
+                np.bincount(self.wall_of, weights=inflow, minlength=self.wall.size))
+        self._execute(g)
+        return self.psi.reshape(s.M, -1)
+
+    def scalar(self, psi):
+        """sum_m w_m psi_m per unknown, on the host."""
+        return asnumpy(self.w @ psi)[self.pad]
+
+    def outgoing(self, psi):
+        """The angular flux that each reflective pair sends back (host)."""
+        return np.zeros(0) if self.walls is None else asnumpy(psi.reshape(-1)[self.back])
+
+    def currents(self, psi):
+        """Per upwind link the net current, per boundary link the outgoing one."""
+        xp, s = self.xp, self.s
+        if self._current_maps is None:
+            self._current_maps = [xp.asarray(x) for x in (
+                s.up_v, self.pad[s.up_a], self.pad[s.up_b], s.bd_v, self.pad[s.bd_a])]
+        up_v, a, b, bd_v, c = self._current_maps
+        J, out = xp.zeros(a.size), xp.zeros(c.size)
+        for m in range(s.M):
+            p, f = psi[m], up_v @ self.omega[m]
+            J += s.w[m] * f * xp.where(f > 0.0, p[a], p[b])
+            out += s.w[m] * xp.maximum(bd_v @ self.omega[m], 0.0) * p[c]
+        return asnumpy(J), asnumpy(out)

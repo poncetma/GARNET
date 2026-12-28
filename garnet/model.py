@@ -47,7 +47,7 @@ import numpy as np
 from ._model_support import (box_range, checked_kinetics, checked_materials,
                              material_map as checked_map, replace_materials,
                              solver_options, transient_schedule)
-from .backend import asnumpy
+from .backend import asnumpy, device_name
 from .capabilities import METHODS as _REGISTRY_METHODS, Unsupported, refuse, require
 from .grid import Grid
 from .hexraster import hex_site_xy, rasterize_hex_sites
@@ -2394,7 +2394,7 @@ class MeshModel:
         Same signature as the other model classes. ``method``: ``"diffusion"``
         or an SP_N/SDP_N name (``"sp1"``..``"sp7"``, ``"sdp1"``..``"sdp3"``;
         coupled Marshak vacuum by default, as on the other models), or, on a
-        2-D mesh and the CPU, ``"sn"`` with the settings ``transport=SN(...)``
+        2-D mesh, ``"sn"`` with the settings ``transport=SN(...)``
         (:class:`~garnet.mesh_sn.MeshSNTransportSolver`: step or SCB, vacuum
         and reflective faces, isotropic scattering).
         Diffusion and SP_N/SDP_N carry the non-orthogonal correction, off with
@@ -2421,7 +2421,8 @@ class MeshModel:
             _check_keywords(solve_kw, MeshSNTransportSolver.solve, "steady()")
             solver = _transport.mesh_solver(self, device, adjoint, transport, solver_kwargs)
             raw = solver.solve(tol_k=tol_k, tol_source=tol_source, **solve_kw)
-            res = _transport.sn_result(raw, (self.mesh.n_cells,), "cpu", "sn")
+            res = _transport.sn_result(raw, (self.mesh.n_cells,),
+                                       device_name(solver.xp), "sn")
             return _keep(self._wrap_result(res, "sn", adjoint=adjoint), solver, keep_solver,
                          solver_kwargs)
         if transport is not None:

@@ -1,4 +1,4 @@
-"""Discrete-ordinates (S_N) transport on 2-D unstructured meshes, CPU.
+"""Discrete-ordinates (S_N) transport on 2-D unstructured meshes, CPU and GPU.
 
 The S_N counterpart of :class:`garnet.solver.MeshDiffusionEigenSolver`: convex
 polygons that may meet at hanging nodes (``Model.refine``, Gmsh meshes). Step
@@ -24,7 +24,9 @@ and no interpolation is needed.
 
 In two dimensions convex cells can always be ordered along a direction, so each
 ordinate's operator is block lower triangular; it is factorized once per group
-in that order, without fill, and a sweep is a triangular solve. Reflective
+in that order, without fill, and a sweep is a triangular solve
+(``engine="lu"``, CPU), or the cells of one depth are solved together over all
+ordinates (``engine="levels"``, :mod:`garnet._mesh_sweep`, GPU). Reflective
 faces, whose incoming flux another ordinate supplies, join the within-group
 GMRES as unknowns.
 """
@@ -37,8 +39,9 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.sparse.linalg import LinearOperator, gmres, splu
 
-from .backend import resolve_device
-from .capabilities import refuse
+from ._coarse_cmfd import HOST_MAX_CELLS, CoarseOuterMixer
+from ._mesh_sweep import LevelSweep
+from .backend import get_backend, resolve_device
 from .materials import Material
 from .mesh import Mesh, MeshGrid
 from .sn import DEFAULT_N_POLAR, SNResult, _anderson, _cmfd_power, quadrature_2d
@@ -89,13 +92,19 @@ class MeshSNTransportSolver:
         preconditioned by the mesh's two-point diffusion)
         or ``"gmres"``.
     outer_acceleration : ``"cmfd"`` (default: a drift-corrected diffusion
-        eigenproblem on the mesh cells after every outer) or ``"power"``
+        eigenproblem after every outer) or ``"power"``
         (Anderson-accelerated power iteration).
+    cmfd_cells : the CMFD runs on at most this many cells: on the mesh cells
+        while they are no more, else on square blocks of them ("auto":
+        5000). Changes the cost, not the answer.
+    engine : ``"lu"`` (CPU) or ``"levels"`` (NumPy or CuPy); None: lu on the
+        CPU, levels on the GPU. ``graphs=False`` turns the GPU sweep's CUDA
+        graphs off.
     adjoint : solve the adjoint problem (transposed transfers, fission spectrum
         and production swapped); its flux is that of the reversed directions.
     mix_material, mix_weight : per-cell volume mixing, as everywhere.
 
-    Isotropic scattering, CPU. ``flux`` has shape ``(G, n_cells)``, cell
+    Isotropic scattering. ``flux`` has shape ``(G, n_cells)``, cell
     averages; after ``solve()``, ``point_flux`` holds the flux of each source
     point (corner or cell).
     """
@@ -111,7 +120,8 @@ class MeshSNTransportSolver:
                  tri_engine_scb: bool = False,
                  acceleration: str = "dsa-gmres", outer_acceleration: str = "cmfd",
                  mix_material=None, mix_weight=None, adjoint: bool = False,
-                 device: str = "auto"):
+                 device: str = "auto", engine: str | None = None, graphs: bool = True,
+                 cmfd_cells: int | str = "auto"):
         if boundary_conditions is not None and bc is not None:
             raise ValueError("pass boundary_conditions or bc, not both")
         specs = boundary_conditions if boundary_conditions is not None else bc
@@ -134,8 +144,15 @@ class MeshSNTransportSolver:
         if unknown:
             raise ValueError("mesh S_N boundary faces are 'vacuum' or 'reflective', not "
                              + ", ".join(unknown))
-        if resolve_device(device, cpu_only=True) != "cpu":
-            refuse("MeshModel", "sn", "gpu")
+        if engine not in (None, "lu", "levels"):
+            raise ValueError("engine must be 'lu' or 'levels'")
+        self.xp = get_backend(resolve_device(device, cpu_only=engine == "lu"))
+        self.engine = engine or ("lu" if self.xp is np else "levels")
+        if self.engine == "lu" and self.xp is not np:
+            raise ValueError("engine='lu' is CPU-only; use engine='levels'")
+        cmfd_cells = HOST_MAX_CELLS if cmfd_cells == "auto" else int(cmfd_cells)
+        if cmfd_cells < 1:
+            raise ValueError("cmfd_cells must be 'auto' or a positive integer")
         self.grid, self.mesh, self.scheme = grid, grid.mesh, scheme
         self.acceleration, self.outer_acceleration = acceleration, outer_acceleration
         materials = [materials] if isinstance(materials, Material) else list(materials)
@@ -165,6 +182,9 @@ class MeshSNTransportSolver:
         self._dsa = [None] * self.G
         self._incoming = [np.zeros(self._ref_link.size) for _ in range(self.G)]
         self._sweep_count = 0
+        self._levels = LevelSweep(self, self.xp, graphs) if self.engine == "levels" else None
+        self._block = self._cmfd_blocks(cmfd_cells)
+        self.cmfd_cells = self.N if self._block is None else int(self._block.max()) + 1
 
     # ---- geometry ------------------------------------------------------------
     def _build_links(self):
@@ -261,6 +281,7 @@ class MeshSNTransportSolver:
         level = _topological_sweep_levels(
             [[np.where(s, a, b)] for s in ahead], [[np.where(s, b, a)] for s in ahead],
             self.active.reshape(-1), keys=[s.tobytes() for s in ahead])
+        self._level = level
         return [np.lexsort([self.cell, lv[self.cell]]) for lv in level]
 
     # ---- the sweep -----------------------------------------------------------
@@ -312,8 +333,10 @@ class MeshSNTransportSolver:
         ``currents`` the net currents of the interior (owner to neighbour) and
         boundary (outward) faces."""
         self._sweep_count += 1
-        lus = self._factors(g)
         base = q[self.point] * self.volume
+        if self.engine == "levels":
+            return self._sweep_levels(g, base, incoming, currents)
+        lus = self._factors(g)
         phi = np.zeros(self.home.size)
         back = np.empty_like(incoming)
         J, Jb = np.zeros(len(self.mesh.faces)), np.zeros(len(self.mesh.bfaces))
@@ -343,6 +366,22 @@ class MeshSNTransportSolver:
                                               minlength=Jb.size)
         phi /= self.point_volume
         return (phi, back, J, Jb) if currents else (phi, back)
+
+    def _sweep_levels(self, g, base, incoming, currents):
+        """``_sweep`` on the level engine."""
+        levels, nb = self._levels, len(self.mesh.bfaces)
+        gain = self._ref_gain / self.w[self._ref_m] * incoming
+        psi = levels.sweep(g, base, gain)
+        phi = np.bincount(self.point, weights=levels.scalar(psi) * self.volume,
+                          minlength=self.home.size) / self.point_volume
+        back = levels.outgoing(psi)
+        if not currents:
+            return phi, back
+        J, out = levels.currents(psi)
+        Jb = np.bincount(self.bd_face, weights=out, minlength=nb)
+        Jb -= np.bincount(self.bd_face[self._ref_link], weights=self._ref_gain * incoming,
+                          minlength=nb)
+        return phi, back, np.bincount(self.up_face, weights=J, minlength=len(self.mesh.faces)), Jb
 
     # ---- diffusion operators: DSA and CMFD ------------------------------------
     def _diffusion_weight(self, g, thick=False):
@@ -389,6 +428,77 @@ class MeshSNTransportSolver:
         solve = self._cell_solver(g, weight, drift,
                                   Jb / np.maximum(phi[self.grid.boundary_owner], 1e-30))
         return lambda q: solve(np.asarray(q, float) * self.grid.cell_volume)
+
+    def _cmfd_blocks(self, limit):
+        """The CMFD block of every cell: None (each cell its own) while there
+        are at most ``limit``, else the finest square lattice whose occupied
+        blocks are no more."""
+        if self.N <= limit:
+            return None
+        x = self.grid.centroid - self.grid.centroid.min(axis=0)
+        extent = x.max(axis=0) * (1.0 + 1e-9) + 1e-300
+
+        def blocks(n):
+            cell = np.floor(x / extent.max() * n).astype(np.int64)
+            return np.unique(cell[:, 0] * (n + 1) + cell[:, 1], return_inverse=True)[1]
+        low, high = 1, int(np.sqrt(self.N)) + 2
+        while high - low > 1:
+            n = (low + high) // 2
+            low, high = (n, high) if blocks(n).max() < limit else (low, n)
+        return blocks(low)
+
+    def _cmfd(self, swept, currents, k, order):
+        """The CMFD eigenproblem of the swept cell fluxes and face currents:
+        (new cell fluxes, k, accepted)."""
+        G, grid, block = self.G, self.grid, self._block
+        nsf, chi = (list(np.asarray(x).reshape(G, -1)) for x in (self.nsf, self.chi))
+        if block is None:
+            solvers = [self._cmfd_solver(g, swept[g], *currents[g]) for g in range(G)]
+            return _cmfd_power(solvers, nsf, chi, self.scatter, swept, k, group_order=order)
+        n, V = self.cmfd_cells, grid.cell_volume
+        add = lambda x: np.bincount(block, weights=x, minlength=n)
+        volume = add(V)
+        rate = [add(p * V) for p in swept]                  # flux integrals
+        phi = [r / volume for r in rate]
+        # flux-weighted cross sections, the spectrum by fission source, so that
+        # the blocks have the cells' reaction rates
+        weigh = lambda x, g: add(x * swept[g] * V) / rate[g]
+        made = sum(nsf[g] * swept[g] for g in range(G)) * V
+        total = add(made)
+        fissile = np.where(total > 0.0, total, 1.0)
+        c_nsf = [weigh(nsf[g], g) for g in range(G)]
+        c_chi = [add(chi[g] * made) / fissile for g in range(G)]
+        c_scat = [[None if s is None else weigh(s.reshape(-1), gf) for s in row]
+                  for gf, row in enumerate(self.scatter)]
+        # one coarse face per pair of blocks that touch
+        a, b = block[grid.face_owner], block[grid.face_neighbor]
+        across = a != b
+        low, high = np.minimum(a, b)[across], np.maximum(a, b)[across]
+        pair, face = np.unique(low * n + high, return_inverse=True)
+        low_c, high_c = pair // n, pair % n
+        area = np.bincount(face, weights=grid.face_measure[across], minlength=pair.size)
+        sign = np.where(a < b, 1.0, -1.0)[across]
+        solvers = []
+        for g in range(G):
+            J, Jb = currents[g]
+            st = np.maximum(weigh(self.st[g].reshape(-1), g), 1e-6)
+            removal = weigh((self.st[g] - self.ss_self[g]).reshape(-1), g)
+            width = (volume[low_c] + volume[high_c]) / (2.0 * area)
+            mean = 0.5 * (st[low_c] + st[high_c])
+            weight = area / (3.0 * mean * width) + 0.25 * area * np.maximum(
+                0.0, 1.0 - 1.0 / (np.maximum(st[low_c], st[high_c]) * width))
+            net = np.bincount(face, weights=sign * J[across], minlength=pair.size)
+            p = phi[g]
+            drift = (net - weight * (p[low_c] - p[high_c])) / (p[low_c] + p[high_c])
+            leak = np.bincount(block[grid.boundary_owner], weights=Jb, minlength=n) / p
+            c = np.arange(n)
+            out, inc = weight + drift, -weight + drift
+            A = sp.csc_matrix((np.concatenate([removal * volume + leak, out, inc, -out, -inc]),
+                               (np.concatenate([c, low_c, low_c, high_c, high_c]),
+                                np.concatenate([c, low_c, high_c, low_c, high_c]))), shape=(n, n))
+            solvers.append(lambda q, solve=splu(A).solve: solve(q * volume))
+        new, k, ok = _cmfd_power(solvers, c_nsf, c_chi, c_scat, phi, k, group_order=order)
+        return [s * (new[g] / phi[g])[block] for g, s in enumerate(swept)], k, ok
 
     # ---- iterations ------------------------------------------------------------
     def _error_estimate(self, g, r):
@@ -449,8 +559,7 @@ class MeshSNTransportSolver:
         home, volume = self.home, self.point_volume
         phi = ([np.ones(home.size) for _ in range(G)] if phi0 is None
                else [np.array(p, float).reshape(-1)[home] for p in phi0])
-        cell_nsf, cell_chi = (list(np.asarray(x).reshape(G, -1)) for x in (self.nsf, self.chi))
-        nsf, chi = [x[home] for x in cell_nsf], [x[home] for x in cell_chi]
+        nsf, chi = ([x.reshape(-1)[home] for x in field] for field in (self.nsf, self.chi))
         ss = [x.reshape(-1)[home] for x in self.ss_self]
         scat = [[None if s is None else s.reshape(-1)[home] for s in row]
                 for row in self.scatter]
@@ -465,6 +574,9 @@ class MeshSNTransportSolver:
         source = sum(nsf[g] * phi[g] for g in range(G))
         source *= volume.sum() / (source @ volume)
         k, history, mixed = 1.0, [], []
+        # a block CMFD leaves the shape inside a block to the outers: mix those
+        mixer = None if self._block is None else CoarseOuterMixer(
+            [x * volume for x in nsf])
         converged, outer, previous, last_change = False, 0, 1.0, np.inf
         for outer in range(1, max_outer + 1):
             tol = min(1e-3, max(0.05 * previous, 0.01 * tol_k, 1e-10))
@@ -475,16 +587,16 @@ class MeshSNTransportSolver:
             ok = False
             if self.outer_acceleration == "cmfd":
                 # one more sweep per group gives a flux and currents in balance
-                swept, solvers = [], []
+                swept, face_currents = [], []
                 for g in range(G):
                     q = external(g, source / k, new) + ss[g] * new[g]
                     p, _, J, Jb = self._sweep(g, q, self._incoming[g], currents=True)
                     swept.append(p)
-                    solvers.append(self._cmfd_solver(g, self._cell_average(p), J, Jb))
+                    face_currents.append((J, Jb))
                 average = [self._cell_average(p) for p in swept]
-                coarse, k_new, ok = _cmfd_power(solvers, cell_nsf, cell_chi, self.scatter,
-                                                average, k, group_order=order)
-                ok = ok and min(p.min() for p in average) > 0.0
+                ok = min(p.min() for p in average) > 0.0
+                if ok:
+                    coarse, k_new, ok = self._cmfd(average, face_currents, k, order)
                 if ok:                     # corners keep their shape within a cell
                     new = [p * (c / a)[home] for p, c, a in zip(swept, coarse, average)]
             raw = sum(nsf[g] * new[g] for g in range(G))
@@ -494,7 +606,7 @@ class MeshSNTransportSolver:
             dk = abs(k_new - k)
             change = max(np.max(np.abs(new[g] - phi[g])) / max(np.max(np.abs(new[g])), 1e-30)
                          for g in range(G))
-            phi, k = new, float(k_new)
+            before, phi, k = phi, new, float(k_new)
             history.append(k)
             if verbose:
                 print(f"  outer {outer:3d}  k = {k:.7f}  dk = {dk:.2e}  rel = {change:.2e}")
@@ -503,7 +615,14 @@ class MeshSNTransportSolver:
                 break
             if ok:
                 mixed, source = [], raw
+                if mixer is not None and outer < max_outer:
+                    phi, _ = mixer(before, phi, change)
+                    phi = list(phi)
+                    source = sum(nsf[g] * phi[g] for g in range(G))
+                    source = source * (volume.sum() / (source @ volume))
             else:
+                if mixer is not None:
+                    mixer.reset()
                 if change > 1.1 * last_change:
                     mixed = []
                 mixed = (mixed + [(source, raw)])[-6:]

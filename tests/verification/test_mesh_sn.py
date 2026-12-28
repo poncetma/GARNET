@@ -185,6 +185,79 @@ def test_iterations_reach_one_answer():
     assert runs[0].n_sweeps < runs[1].n_sweeps      # 285 and 307; 1.5 cm cells are thick
 
 
+def _refined(name):
+    return (_model(8).refine(lambda c: c[0] > 6 and c[1] > 6, levels=2) if name == "squares"
+            else _lattice(3).refine_mesh("drums", levels=1))
+
+
+def _solve(model, device="cpu", **kw):
+    return MeshSNTransportSolver(model._mesh_grid()[0], model.materials, model.material_map,
+                                 mix_material=model._mix_material, mix_weight=model._mix_weight,
+                                 device=device, **kw).solve(**TIGHT)
+
+
+@pytest.mark.parametrize("adjoint", [False, True])
+@pytest.mark.parametrize("scheme", SCHEMES)
+@pytest.mark.parametrize("name", ["squares", "drum"])
+def test_level_engine_equals_lu(name, scheme, adjoint):
+    """Cells of 4 and 5 corners with mirrors, triangles with hanging nodes."""
+    model = _refined(name)
+    a, b = (_solve(model, scheme=scheme, adjoint=adjoint, engine=e) for e in ("levels", "lu"))
+    assert a.converged and a.outer_iterations == b.outer_iterations
+    assert a.k_eff == pytest.approx(b.k_eff, rel=1e-11)
+    np.testing.assert_allclose(a.flux, b.flux, rtol=1e-8)
+
+
+@pytest.mark.parametrize("part", ["upwind", "wall", "current"])
+def test_broken_levels_miss(part, monkeypatch):
+    """A wrong upwind corner, no mirrored inflow; wrong currents only cost outers."""
+    from garnet._mesh_sweep import LevelSweep
+    model = _refined("squares")
+    good = _solve(model, scheme="scb", engine="levels")
+    init, outgoing, currents = LevelSweep.__init__, LevelSweep.outgoing, LevelSweep.currents
+    if part == "upwind":
+        def broken(self, *args):
+            init(self, *args)
+            for upwind, *_ in self.levels:
+                upwind[:, :2] = upwind[:, 1::-1].copy()
+        monkeypatch.setattr(LevelSweep, "__init__", broken)
+    elif part == "wall":
+        monkeypatch.setattr(LevelSweep, "outgoing", lambda self, psi: 0.0 * outgoing(self, psi))
+    else:
+        monkeypatch.setattr(LevelSweep, "currents", lambda self, psi: tuple(
+            1.02 * x for x in currents(self, psi)))
+    bad = MeshSNTransportSolver(model._mesh_grid()[0], model.materials, model.material_map,
+                                scheme="scb", engine="levels").solve(max_outer=40, **TIGHT)
+    assert abs(bad.k_eff / good.k_eff - 1) > 1e-4 or not bad.converged
+
+
+@pytest.mark.parametrize("cells", [150, 30, 1])
+@pytest.mark.parametrize("name", ["squares", "drum"])
+def test_the_cmfd_blocks_do_not_change_the_answer(name, cells):
+    model = _refined(name)
+    solver = MeshSNTransportSolver(model._mesh_grid()[0], model.materials, model.material_map,
+                                   mix_material=model._mix_material,
+                                   mix_weight=model._mix_weight, scheme="scb", cmfd_cells=cells)
+    assert cells / 3 <= solver.cmfd_cells <= cells < solver.N
+    a, b = solver.solve(**TIGHT), _solve(model, scheme="scb")
+    assert a.converged and a.k_eff == pytest.approx(b.k_eff, rel=1e-9)
+    np.testing.assert_allclose(a.flux / a.flux.sum(), b.flux / b.flux.sum(), rtol=1e-6)
+
+
+@pytest.mark.parametrize("graphs", [True, False])
+@pytest.mark.parametrize("scheme", SCHEMES)
+@pytest.mark.parametrize("name", ["squares", "drum"])
+def test_gpu(name, scheme, graphs):
+    cp = pytest.importorskip("cupy")
+    if not cp.cuda.is_available():
+        pytest.skip("no GPU")
+    model = _refined(name)
+    a = _solve(model, device="gpu", scheme=scheme, graphs=graphs)
+    b = _solve(model, scheme=scheme)
+    assert a.k_eff == pytest.approx(b.k_eff, rel=1e-10)
+    np.testing.assert_allclose(a.flux, b.flux, rtol=1e-7)
+
+
 def test_polygon_faces_go_round_the_cell():
     mesh = _model(4).refine(lambda c: c[0] > 6 and c[1] > 6).mesh
     cell, face, sign, start = polygon_faces(mesh)
@@ -257,9 +330,8 @@ def test_settings_and_refusals():
     model = _model(4).refine(levels=0)
     for bad, match in ((dict(transport=SN(scheme="diamond")), "diamond"),
                        (dict(transport=SN(scattering_order=1)), "isotropic"),
-                       (dict(transport=SN(engine="lu")), "engine"),
-                       (dict(device="gpu"), "CPU")):
-        with pytest.raises(ValueError, match=match):
+                       (dict(device="gpu", transport=SN(engine="lu")), "CPU|CuPy|cupy|GPU")):
+        with pytest.raises((ValueError, RuntimeError, ImportError), match=match):
             model.steady("sn", **dict(dict(device="cpu"), **bad))
     with pytest.raises(Unsupported, match="albedo"):
         _model(4).refine(levels=0).set_boundary(0.3).steady("sn", device="cpu")

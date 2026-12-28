@@ -30,6 +30,11 @@ The work plan and its rationale are in
   ([docs](docs/mesh_solvers.md#mesh-spn-and-sdpn),
   tests/verification/test_mesh_moment_correction.py).
 
+- **Mesh S_N on the GPU, and its CMFD on blocks of cells:** `engine="levels"`
+  (the GPU's sweep, also on NumPy) and `cmfd_cells` (default: at most 5000
+  blocks). Same k as before ([docs](docs/mesh_solvers.md#mesh-s_n),
+  tests/verification/test_mesh_sn.py).
+
 - **`TriSNTransportSolver(scb_form="corner")`:** a more accurate simple corner
   balance on triangles and prisms, with the source by corner and the mean of the
   triangle's corners on its internal faces: second order, where the default

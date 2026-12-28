@@ -4,7 +4,7 @@
 
 Generated from the capability registry (`garnet/capabilities.py`), which follows the code: a `yes` cell runs in `tests/verification/test_capability_matrix.py`, a `no` cell is a refusal the code raises (`garnet.Unsupported`, a NotImplementedError, with the note's reason as its message). `partial`: a restricted form runs (see the note). `*`: GPU cell, to confirm on the GPU run after 2026-12-26. Numbers in brackets refer to the notes under each table.
 
-Registry: 3234 cells (1555 yes, 1669 no, 10 partial) over 6 model kinds, 11 methods and 49 features.
+Registry: 3234 cells (1556 yes, 1668 no, 10 partial) over 6 model kinds, 11 methods and 49 features.
 
 ## Model-2d
 
@@ -435,12 +435,12 @@ Registry: 3234 cells (1555 yes, 1669 no, 10 partial) over 6 model kinds, 11 meth
 | SPH (coarse model solved by the method) (`sph`) | no [15] | no [15] | no [15] | no [15] | no [15] | no [15] | no [15] |
 | SPH-DF (boundary factors) (`sph_df`) | no [15] | no [15] | no [15] | no [15] | no [15] | no [15] | no [15] |
 | frequency-domain noise (not a core solver) (`noise`) | no [15] | no [15] | no [15] | no [15] | no [15] | no [15] | no [15] |
-| GPU (device='gpu'): steady and a null transient (`gpu`) | yes* | yes* | yes* | yes* | no [4]* | no [1]* | no [1]* |
+| GPU (device='gpu'): steady and a null transient (`gpu`) | yes* | yes* | yes* | yes* | yes* | no [1]* | no [1]* |
 
 1. 2D/1D and hybrid S_N are not available on unstructured meshes (method='sn' in 2-D)
 2. MeshModel.set_boundary takes one boundary law, for every face (a mesh made by Model.refine keeps its model's laws, side by side)
 3. transport= applies to the S_N methods (its SN settings, scattering_order among them); diffusion and SP_N/SDP_N take transport-corrected isotropic data
-4. S_N on unstructured meshes is a 2-D steady solver (forward and adjoint) on the CPU, with isotropic scattering: no transient
+4. S_N on unstructured meshes is a 2-D steady solver (forward and adjoint) with isotropic scattering: no transient
 5. MeshModel.transient solves its own initial state (initial_steady is not reused on meshes)
 6. per-material kinetics (velocities, beta per material) are diffusion only
 7. precursor drift needs a Grid or a TriGrid (unstructured meshes: not yet)

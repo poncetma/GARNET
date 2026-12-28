@@ -37,7 +37,7 @@ class SN:
                        ``"gmres"`` or ``"si"`` (``None``: engine default).
     outer            : fission-source iteration, ``"cmfd"`` or ``"power"``
                        (``None``: engine default).
-    engine           : triangular sweep engine, ``"lu"`` (CPU) or
+    engine           : triangular and mesh sweep engine, ``"lu"`` (CPU) or
                        ``"levels"`` (``None``: lu on CPU, levels on GPU).
     """
 

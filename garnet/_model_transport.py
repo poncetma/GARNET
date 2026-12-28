@@ -253,7 +253,7 @@ def tri_solver(reactor, method, device, adjoint, transport, region, solver_kwarg
 
 
 def mesh_solver(model, device, adjoint, transport, solver_kwargs):
-    """MeshSNTransportSolver for a 2-D MeshModel (steady, CPU)."""
+    """MeshSNTransportSolver for a 2-D MeshModel (steady)."""
     from .mesh_sn import MeshSNTransportSolver
     from ._model_support import solver_options
 
@@ -264,8 +264,6 @@ def mesh_solver(model, device, adjoint, transport, solver_kwargs):
         refuse(model, "sn", "anisotropic_scattering")
     if sn.scheme == "diamond":
         raise ValueError("mesh S_N schemes are 'step' and 'scb', not 'diamond'")
-    if sn.engine is not None:
-        raise ValueError("SN.engine applies to triangular S_N only")
     law = model._bc if model._face_bc is None else model._face_bc
     unknown = sorted({str(f) for f in ([law] if np.ndim(law) == 0 else law)}
                      - {"vacuum", "reflective"})
@@ -274,7 +272,7 @@ def mesh_solver(model, device, adjoint, transport, solver_kwargs):
                           f"{', '.join(unknown)} (no zero-flux or albedo law in S_N)")
     kw = dict(n_polar=_n_polar(sn, False), n_azi=sn.n_azi, device=device)
     for field, key in (("scheme", "scheme"), ("acceleration", "acceleration"),
-                       ("outer", "outer_acceleration")):
+                       ("outer", "outer_acceleration"), ("engine", "engine")):
         if getattr(sn, field) is not None:
             kw[key] = getattr(sn, field)
     _no_overlap(kw, solver_kwargs)
