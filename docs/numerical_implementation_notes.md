@@ -623,8 +623,8 @@ The drum-band refined mesh is the default SPH-DF node, so drum transients must r
 
 Point-kinetics parameters of an S_N state (`garnet.tri_sn.sn_effective_kinetics`):
 - **β_eff** uses the forward and adjoint scalar fluxes, which is exact because emission is isotropic.
-- **Λ** uses ⟨ψ†, ψ/v⟩ from the flux moments the anisotropic solve carries: ⟨ψ†, ψ⟩ = φ†φ/W + Σ_j (2l_j+1) m†_j m_j, with the adjoint's odd moments sign-flipped (ψ†(Ω) = ψ̃(−Ω)).
-- **Accuracy of Λ on a three-group P2 test core:** against the 1/v insertion (Σ_t + ε/v), which is the exact first-order Λ, the moment Λ is within 1.2e-4 (step) and 2.7e-3 (SCB). The scalar-flux Λ is 4 % off.
+- **Λ** uses ⟨ψ†, ψ/v⟩ from the angular fluxes, W Σ_m w_m ψ†_m ψ_m per cell (per corner for SCB) with ψ†(Ω) = ψ̃(−Ω). One more sweep of each converged solve rebuilds them, a group at a time. The quasi-static S_N projection uses the same product. (Until 28 December 2026: the P_L flux moments, which reduce to the scalar product for isotropic scattering.)
+- **Accuracy of Λ on a three-group P2 test core:** against the 1/v insertion (Σ_t + ε/v), which is the exact first-order Λ, Λ agrees to 1e-8 for step and SCB (the former moment Λ: 1.2e-4 and 2.7e-3). The scalar-flux Λ is 4 % off, and 2–3 % off with isotropic scattering.
 - **The quasi-static reference march.** `garnet.quasistatic.adiabatic_point_kinetics` marches ρ(t) = 1 − k0/k(θ(t)) with these parameters, using the backward-Euler convention of `TransientSolver`. On a bare homogeneous one-group core it reproduces the space-time transient to 6e-8.
 
 The tabulated SPH-DF model is `garnet.equivalence.SphDfTable`:

@@ -251,6 +251,14 @@ The work plan and its rationale are in
   transient. It keeps the adjoint angular flux and one per-ordinate time
   derivative in memory, and refuses a user ordinate set that lacks the
   reverse of a direction (tests/verification/test_qs_shapes.py).
+- **`effective_kinetics` of S_N results takes Λ from the angular fluxes.**
+  `result.effective_kinetics` and `sn_effective_kinetics` integrate ψ†ψ/v over
+  the ordinates, the same product as the quasi-static march, instead of using
+  the P_L flux moments. **Λ changes, most for isotropic scattering**, where
+  the moments reduced it to the scalar product (2 to 3 % high on the test
+  cores). It now matches the 1/v insertion to 1e-8 (steps, SCB, prisms, P0
+  and P2). It costs one more sweep of each solve; `angular=False` keeps the
+  scalar product (tests/verification/test_tri_sn_adjoint.py).
 
 - **`n_polar` counts polar levels per hemisphere on prisms too.** For S_N on
   extruded prisms (`SN(n_polar=)`, `TriSNTransportSolver`,

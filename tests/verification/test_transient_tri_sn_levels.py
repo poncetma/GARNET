@@ -192,9 +192,10 @@ def _p2_against_point_kinetics(dt, accel="auto"):
 
 
 def test_p2_transient_follows_exact_point_kinetics():
-    moments, scalar = _p2_against_point_kinetics(0.01)
-    assert moments < 2e-3                                    # 1.27e-3
-    assert moments < scalar                                  # 1.82e-3
+    angular, scalar = _p2_against_point_kinetics(0.01)
+    print("P2 point kinetics", angular, scalar)
+    assert angular < 2e-3                                    # 1.27e-3
+    assert angular < scalar                                  # 1.82e-3
 
 
 def test_broken_isotropic_time_source_misses_point_kinetics(monkeypatch):

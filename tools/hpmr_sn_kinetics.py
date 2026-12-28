@@ -4,7 +4,7 @@ For each angle: forward and adjoint (``adjoint=True``) solves of the
 pin-resolved 2-D core with the reference recipe (tools/hpmr_pin_reference.py),
 then :func:`garnet.tri_sn.sn_effective_kinetics` with the library kinetics
 (:func:`garnet.benchmarks.hpmr_thermal.hpmr_kinetics_11g`): beta_eff per
-family and Lambda from the P_L flux moments (and the scalar-flux Lambda for
+family and Lambda from the angular fluxes (and the scalar-flux Lambda for
 comparison). With ``insertion`` it also solves the core with Sigma_t + eps/v
 (one-sided +eps, +2 eps, Richardson) for the exact first-order Lambda.
 
@@ -89,6 +89,6 @@ for a in angles:
         exact = rf.k_eff * (2.0 * d[0] - d[1])
         out["generation_time_insertion"] = exact
         print(f"angle {a:g}: 1/v insertion Lambda {exact:.4e} s (one-sided {rf.k_eff * d[0]:.4e}); "
-              f"moments {par.generation_time / exact - 1:+.2e}, scalar-flux "
+              f"angular {par.generation_time / exact - 1:+.2e}, scalar-flux "
               f"{p0.generation_time / exact - 1:+.2e} [{time.perf_counter() - t0:.0f} s]", flush=True)
         np.savez(path, **out)

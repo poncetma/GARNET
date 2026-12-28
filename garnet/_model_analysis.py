@@ -217,10 +217,10 @@ def effective_kinetics(forward, adjoint, kinetics=None):
     if forward.method == "sn":
         from .tri_sn import TriSNTransportSolver, sn_effective_kinetics
         if forward.solver is None or adjoint.solver is None:
-            raise ValueError("S_N effective kinetics reads the angular moments of both "
+            raise ValueError("S_N effective kinetics rebuilds the angular flux of both "
                              "solves: run them with steady(..., keep_solver=True)")
         if not isinstance(forward.solver, TriSNTransportSolver):
-            # the triangular engine's angular moments (a Cartesian S_N
+            # the triangular engine's angular adjoint (a Cartesian S_N
             # result has no adjoint to pair with)
             refuse(model, "sn", "effective_kinetics",
                    otherwise="S_N effective kinetics needs the triangular engine")

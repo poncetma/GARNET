@@ -145,7 +145,8 @@ R.table("selfadjoint.tex", "|l|l|l|r|r|", ["scheme", "engine", "scatt.", "$|k^\\
 rows = [[b["kind"], vv.sf(b["dk_pcm"], 0)] for b in ADJ["broken"]]
 R.table("adj_broken.tex", "|l|r|", ["adjoint broken on purpose", "$k^\\dagger-k$ (pcm)"], rows)
 kin = ADJ["kinetics"]
-rows = [["$\\Lambda$ from P$_2$ moments", f"{kin['Lambda_P2']:.5e}", vv.sf((kin["Lambda_P2"] / kin["Lambda_direct"] - 1) * 100, 3) + "\\%"],
+rows = [["$\\Lambda$ from angular fluxes", f"{kin['Lambda_angular']:.5e}", 
+         "$" + vv.e(abs(kin["Lambda_angular"] / kin["Lambda_direct"] - 1) * 100, 0).strip("$") + "$\\%"],
         ["$\\Lambda$ from scalar flux only (P$_0$)", f"{kin['Lambda_P0']:.5e}",
          vv.sf((kin["Lambda_P0"] / kin["Lambda_direct"] - 1) * 100, 2) + "\\%"],
         ["$\\Lambda$ direct ($1/v$ insertion, central diff.)", f"{kin['Lambda_direct']:.5e}", "ref."],

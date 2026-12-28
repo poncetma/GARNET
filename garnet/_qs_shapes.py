@@ -408,7 +408,7 @@ class SNAdjoint:
         return self.phi[g]
 
 
-def _reversed_ordinates(eng):
+def reversed_ordinates(eng):
     """Index of -O_m for every ordinate m (2-D sets keep one hemisphere: the
     axial cosine enters no equation there, only (mu, eta) reverses)."""
     axes = [np.asarray(asnumpy(eng.mu), float), np.asarray(asnumpy(eng.eta), float)]
@@ -421,7 +421,7 @@ def _reversed_ordinates(eng):
     distance = distance + np.abs(w[:, None] - w[None, :])
     partner = distance.argmin(axis=1)
     if distance[np.arange(len(w)), partner].max() > 1e-10:
-        raise ValueError("quasi-static S_N needs an ordinate set that contains the reverse "
+        raise ValueError("the angular adjoint needs an ordinate set that contains the reverse "
                          "of every direction, with the same weight")
     return partner
 
@@ -448,6 +448,41 @@ def _angular_integral(xp, eng, field):
     return out
 
 
+def angular_product(xp, eng, plus, psi):
+    """<<psi+, psi>> = W sum_m w_m psi+_m psi_m per cell (W the weight sum, so
+    that isotropic fields pair as the product of their scalar fluxes)."""
+    return float(np.sum(asnumpy(eng.w))) * _angular_integral(xp, eng, plus * psi)
+
+
+def _isotropic_sources(xp, eng, phi, k):
+    """Per group, flat over the cells: the fission emission chi F phi / k and
+    the whole isotropic source (with the P0 scattering) of an eigen solve."""
+    def f(a):
+        return xp.asarray(a).reshape(-1)
+    phi = [f(phi[g]) for g in range(eng.G)]
+    fission = sum(f(eng.nsf[g]) * phi[g] for g in range(eng.G)) / k
+    for g in range(eng.G):
+        emission = f(eng.chi[g]) * fission
+        source = emission + f(eng.ss_self[g]) * phi[g]
+        for gf in range(eng.G):
+            if gf != g and eng.scatter[gf][g] is not None:
+                source = source + f(eng.scatter[gf][g]) * phi[gf]
+        yield emission, source
+
+
+def eigen_psi(xp, eng, phi, k):
+    """The angular flux of an eigen solve, one group after the other: one
+    sweep of its converged source (P_L part included), in the layout of the
+    engine. An adjoint engine gives psi~(O) = psi+(-O)."""
+    seed = getattr(eng, "steady_psi", None)             # the triangular engines
+    state = None if seed is not None else eng.t_state0()
+    for g, (_, source) in enumerate(_isotropic_sources(xp, eng, phi, k)):
+        if seed is not None:
+            yield seed(g, source if eng.engine == "levels" else asnumpy(source))
+        else:
+            yield eng.t_seed_psi(g, source.reshape(np.shape(eng.st[0])), state[g])[0]
+
+
 class SNPairing:
     """The angular products of one forward shape with one adjoint, reduced to
     cell fields once so that every fine step's projection is a cell sum.
@@ -462,23 +497,23 @@ class SNPairing:
       for a change of the anisotropic scattering (None when isotropic)."""
 
     def __init__(self, xp, eng, forward, adjoint):
-        G, W = eng.G, float(np.sum(asnumpy(eng.w)))
+        G = eng.G
         self.product, self.excess, self.rate_excess = [], [], 0.0
         for g in range(G):
             plus = adjoint.psi[g]
             scalar = xp.asarray(adjoint.phi[g]).reshape(-1)
-            product = W * _angular_integral(xp, eng, plus * forward.psi[g])
+            product = angular_product(xp, eng, plus, forward.psi[g])
             self.product.append(product)
             self.excess.append(product
                                - scalar * _angular_integral(xp, eng, forward.psi[g]))
             if forward.rate is not None:
                 rate = forward.rate[g]
                 self.rate_excess += float(
-                    xp.sum(W * _angular_integral(xp, eng, plus * rate)
+                    xp.sum(angular_product(xp, eng, plus, rate)
                            - scalar * _angular_integral(xp, eng, rate)))
         self.moments = None
         if getattr(eng, "_aniso", False):
-            factor = W * (2.0 * np.asarray(eng._mom_l) + 1.0)
+            factor = float(np.sum(asnumpy(eng.w))) * (2.0 * np.asarray(eng._mom_l) + 1.0)
             self.moments = ([factor[:, None] * self._moments(xp, eng, p) for p in adjoint.psi],
                             [self._moments(xp, eng, p) for p in forward.psi])
 
@@ -674,43 +709,20 @@ class SNShapeFamily:
             out.append(r)
         return self.transient.xp.stack(out)
 
-    def _eigen_psi(self, eng, phi, k):
-        """(psi, isotropic emission chi F phi / k) of an eigen solve: psi from
-        one sweep of the converged source (as the S_N stepper seeds its
-        march), per group in the engine's layout."""
-        xp, G = self.transient.xp, eng.G
-        layout = np.shape(eng.st[0])
-        F = self._fields_of(eng, layout)
-        ph = [xp.asarray(phi[g]).reshape(layout) for g in range(G)]
-        S = sum(F["nsf"][g] * ph[g] for g in range(G)) / k
-        # the P_L moments come from the solve, not from the (empty) state
-        state = ([{"mom": [None] * G}] * G if getattr(eng, "_aniso", False)
-                 else [None] * G if getattr(eng, "adjoint", False) else eng.t_state0())
-        psi = []
-        for g in range(G):
-            q = F["chi"][g] * S
-            for gf in range(G):
-                sc = F["scatter"][gf][g]
-                if gf != g and sc is not None:
-                    q = q + sc * ph[gf]
-            psi_g, state[g] = eng.t_seed_psi(g, F["ss"][g] * ph[g] + q, state[g])
-            psi.append(psi_g)
-        return psi, [F["chi"][g] * S for g in range(G)]
-
     def eigen_shape(self, eng, phi, k, prob):
         """The shape of an eigen solve; its loss is chi F phi / k."""
-        psi, emission = self._eigen_psi(eng, phi, k)
-        grid = phi.shape[1:]
-        return SNShape(phi, psi, self.transient.xp.stack([e.reshape(grid) for e in emission]),
-                       prob)
+        xp, grid = self.transient.xp, phi.shape[1:]
+        loss = xp.stack([emission.reshape(grid)
+                         for emission, _ in _isotropic_sources(xp, eng, phi, k)])
+        return SNShape(phi, eigen_psi(xp, eng, phi, k), loss, prob)
 
     def angular_adjoint(self, eng, phi, k):
         """The :class:`SNAdjoint` of an eigen solve of the adjoint engine. Its
         scalar flux is the integral of psi+ itself, so that isotropic fields
         are weighted alike in every term."""
         xp = self.transient.xp
-        reverse = xp.asarray(_reversed_ordinates(eng))
-        psi = [p[reverse] for p in self._eigen_psi(eng, phi, k)[0]]
+        reverse = xp.asarray(reversed_ordinates(eng))
+        psi = [p[reverse] for p in eigen_psi(xp, eng, phi, k)]
         return SNAdjoint(xp.stack([_angular_integral(xp, eng, p).reshape(phi.shape[1:])
                                    for p in psi]), psi)
 

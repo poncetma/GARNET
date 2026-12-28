@@ -439,7 +439,7 @@ eps = 10.0
 k_up, k_dn = (tadj._solve([tadj._with(mq, eps_v=sg * eps) for mq in (tadj._fuel(), tadj.REFL, tadj.ABS)],
                           False)[1].k_eff for sg in (1.0, -1.0))
 exact = rf.k_eff * (1.0 / k_up - 1.0 / k_dn) / (2.0 * eps)
-adj["kinetics"] = dict(beta_eff=p.beta_total, beta=float(tadj.BETA.sum()), Lambda_P2=p.generation_time,
+adj["kinetics"] = dict(beta_eff=p.beta_total, beta=float(tadj.BETA.sum()), Lambda_angular=p.generation_time,
                        Lambda_P0=p0.generation_time, Lambda_direct=exact)
 log("kinetics", adj["kinetics"])
 R.save_json("adjoint.json", dict(provenance=PROV, **adj))

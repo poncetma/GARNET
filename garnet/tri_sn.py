@@ -2356,12 +2356,11 @@ class TriSNTransportSolver:
         if self.engine != "lu":
             raise Unsupported("this transient path needs engine='lu'")
 
-    def _t_check(self, adjoint=False):
+    def _t_check(self):
         """Which transient path this engine takes: the host LU engine
         (isotropic, 2-D and prisms) or the level-scheduled sweep (2-D and
-        prisms, step and SCB, isotropic or P_L, numpy or cupy). An adjoint
-        engine cannot march; ``adjoint=True`` lets it seed an angular flux."""
-        if self.adjoint and not adjoint:
+        prisms, step and SCB, isotropic or P_L, numpy or cupy)."""
+        if self.adjoint:
             raise Unsupported("adjoint transients are not implemented")
         if self.engine == "levels":
             return "levels"
@@ -2380,6 +2379,9 @@ class TriSNTransportSolver:
         triangles and 3D prisms (``_measure`` is the cell area or prism volume).
         """
         self._t_require_lu()
+        return self._lu_sweep_ang(g, src_flat, q_ang)
+
+    def _lu_sweep_ang(self, g, src_flat, q_ang):
         self._sweep_count += 1
         meas = self._measure
         if self.scheme == "scb":
@@ -2467,22 +2469,34 @@ class TriSNTransportSolver:
         marching instance afterwards), so these sweeps use the true steady
         Sigma_t; only the psi layout is shared between the two instances. With
         P_L scattering the steady solve's moments supply the anisotropic part
-        of the source and seed the moment registry. Also on an adjoint engine
-        (the quasi-static driver's angular weight)."""
-        if self._t_check(adjoint=True) == "lu":
-            _, psi = self._sweep_ang(g, np.asarray(src).reshape(-1))
-            return psi, state
-        xp = self.xp
-        ang = None
+        of the source and seed the moment registry."""
+        self._t_check()
+        psi = self.steady_psi(g, src)
         if self._aniso:
-            mom = self._last_moments
-            if mom is None:
-                raise RuntimeError("seed the transient from a converged steady solve")
-            ang = self._expand(xp.asarray(self._moment_source(g, mom, exclude_self=False)))
-            state["mom"][g] = xp.asarray(np.asarray(mom[g], float))
+            state["mom"][g] = self.xp.asarray(np.asarray(self._last_moments[g], float))
+        return psi, state
+
+    def steady_psi(self, g, src):
+        """Angular flux of group g from one sweep of its converged steady
+        source: ``src`` (N,) isotropic, plus the P_L scattering of the last
+        solve's moments. Every steady engine, forward or adjoint (then
+        psi~(O) = psi+(-O)), in the engine's layout: (M, N) for step, (M,
+        active cells, corners) for SCB."""
+        S = None
+        if self._aniso:
+            if self._last_moments is None:
+                raise RuntimeError("the angular flux needs a converged steady solve")
+            S = self._moment_source(g, self._last_moments, exclude_self=False)
+        if self.engine == "lu":
+            ang = None if S is None else self._expand(S)
+            if ang is not None and self.scheme == "scb":     # flat over the corners
+                ang = ang[:, self._scb["ac"], None]
+            return self._lu_sweep_ang(g, np.asarray(src).reshape(-1), ang)[1]
+        xp = self.xp
+        ang = None if S is None else self._expand(xp.asarray(S))
         _, psi = self._t_sweep(g, xp.asarray(src, dtype=float).reshape(-1), ang,
                                time_source=False)
-        return psi.copy(), state
+        return psi.copy()
 
     # -- levels path --------------------------------------------------------
     def _scat_l_dev(self):
@@ -4343,13 +4357,14 @@ def sn_effective_kinetics(forward_solver, forward, adjoint_solver, adjoint, kine
       the scalar fluxes (fission and delayed emission are isotropic, so this
       is the exact discrete bilinear form);
     * Lambda = k0 <psi+, psi / v> / <psi+, chi nuSf psi>, where the angular
-      product is taken from the flux moments the solve carries:
-      <psi+, psi> = phi+ phi / W + sum_j (2 l_j + 1) m+_j m_j per cell and
-      group, W the quadrature weight sum, with the adjoint's moments
-      m+_j = (-1)^l_j mt_j (psi+(O) = psit(-O)). This is exact for angular
-      fluxes within the P_L span of ``scattering_order``; ``angular=False``
-      keeps the scalar (P0) term only. The 1/v insertion (Sigma_t + eps/v)
-      gives the exact first-order Lambda for comparison.
+      product is the exact ordinate sum of the discrete solution, W sum_m w_m
+      psi+(O_m) psi(O_m) per cell (corner by corner for SCB), psi+(O) =
+      psi~(-O) and W the weight sum -- the product of the quasi-static S_N
+      projection, isotropic scattering included. One more sweep of each
+      solve rebuilds the angular fluxes, one group at a time. It equals the
+      1/v insertion (Sigma_t + eps/v). ``angular=False`` keeps the scalar
+      product phi+ phi. (Until 2026-12-28 the P_L flux moments, hence the
+      scalar product for isotropic scattering.)
 
     ``k0`` defaults to the forward k; ``rho`` is stored as given (for a
     quasi-static march, 1 - k0 / k(theta)). Global (G,) speeds only.
@@ -4371,17 +4386,16 @@ def sn_effective_kinetics(forward_solver, forward, adjoint_solver, adjoint, kine
     fission = (nsf * phi).sum(axis=0)
     fission_importance = V * float((adj * chi * fission[None]).sum())
     time_importance = V * float(((adj * phi).sum(axis=1) / v).sum())
-    if angular and getattr(forward_solver, "_aniso", False):
-        mf, ma = forward_solver._last_moments, adjoint_solver._last_moments
-        if mf is None or ma is None:
-            raise ValueError("the solves carry no flux moments")
-        W = float(np.sum(forward_solver.w))
-        l = np.asarray(forward_solver._mom_l)
-        c = (2.0 * l + 1.0) * np.where(l % 2 == 0, 1.0, -1.0)
-        for g in range(G):
-            mfg = np.asarray(asnumpy(mf[g]), dtype=float).reshape(len(l), -1)
-            mag = np.asarray(asnumpy(ma[g]), dtype=float).reshape(len(l), -1)
-            time_importance += V * W * float((c[:, None] * mfg * mag).sum()) / v[g]
+    if angular:
+        from ._qs_shapes import angular_product, eigen_psi, reversed_ordinates
+        xp = forward_solver.xp
+        reverse = xp.asarray(reversed_ordinates(adjoint_solver))
+        pairs = zip(eigen_psi(xp, forward_solver, phi, float(forward.k_eff)),
+                    eigen_psi(xp, adjoint_solver, adj, float(adjoint.k_eff)))
+        time_importance = V * sum(
+            float(xp.sum(angular_product(xp, forward_solver, xp.asarray(plus)[reverse],
+                                         xp.asarray(psi)))) / v[g]
+            for g, (psi, plus) in enumerate(pairs))
     if fission_importance <= 0.0 or time_importance <= 0.0:
         raise ValueError("forward/adjoint shapes have non-positive importance")
     beta = np.asarray(kinetics.beta, dtype=float)

@@ -25,10 +25,10 @@ production swapped, at reversed direction. Checks:
   2.1e-3 with a first-order error ratio of 5: both criteria are needed.
 * point-kinetics parameters (``sn_effective_kinetics``): beta_eff against a
   shift of the fission spectrum toward the delayed spectra (second order,
-  ratio 10.000); Lambda from the P2 flux moments against the 1/v insertion
-  (Sigma_t + eps/v, central difference: the exact first-order Lambda):
-  step 1.2e-4, while the scalar-flux (P0) Lambda misses by 4.1 %. Broken on
-  purpose (adjoint odd moments not sign-flipped) Lambda misses by 8.5 %.
+  ratio 10.000); Lambda from the angular fluxes against the 1/v insertion
+  (Sigma_t + eps/v, central difference: the exact first-order Lambda) on
+  both engines and schemes, P0 and P2, triangles and prisms; the scalar-flux
+  Lambda misses by 4 %. Broken on purpose: psi+ not reversed.
 * cost: the adjoint sweeps the groups thermal to fast (its transfers are
   transposed), in the outer loop and in the CMFD power iteration, so it
   needs about the forward's CMFD passes per outer (7.3 against 6.3). Broken on
@@ -38,6 +38,7 @@ production swapped, at reversed direction. Checks:
 """
 
 import functools
+import os
 
 import numpy as np
 import pytest
@@ -263,17 +264,53 @@ def test_beta_eff_matches_a_delayed_spectrum_perturbation():
     assert errors[0] / errors[1] == pytest.approx(10.0, rel=0.05)
 
 
-def test_generation_time_from_moments_matches_the_inverse_velocity_insertion():
-    sf, rf = _base("step", False)
-    sa, ra = _base("step", True)
-    p = sn_effective_kinetics(sf, rf, sa, ra, KIN)
-    p0 = sn_effective_kinetics(sf, rf, sa, ra, KIN, angular=False)
-    eps = 10.0
-    k_up, k_down = (_solve([_with(m, eps_v=s * eps) for m in (_fuel(), REFL, ABS)],
-                           False)[1].k_eff for s in (1.0, -1.0))
+#: the Lambda cases of the levels engine run on GARNET_TEST_DEVICE ("gpu" in a GH200 job)
+DEVICE = os.environ.get("GARNET_TEST_DEVICE", "cpu")
+
+
+def _insertion_case(engine, scheme, order, nz):
+    """(forward, adjoint) solves and the exact Lambda from the central
+    difference of 1/k under Sigma_t +- eps/v (error of second order in eps)."""
+    grid, mmap, mix_m, mix_w, active = _geometry()
+    if nz:                                         # the same plane, nz layers
+        grid = TriGrid(tuple(grid.shape) + (nz,), grid.side, 4.0 * nz)
+        mmap, active = (np.repeat(a[..., None], nz, axis=-1) for a in (mmap, active))
+        mix_m, mix_w = (None if a is None else np.repeat(a[..., None], nz, axis=-1)
+                        for a in (mix_m, mix_w))
+
+    def solve(materials, adjoint=False):
+        s = TriSNTransportSolver(grid, materials, mmap, active=active, n_polar=2, n_azi=8,
+                                 scheme=scheme, engine=engine, scattering_order=order,
+                                 mix_material=mix_m, mix_weight=mix_w, adjoint=adjoint,
+                                 device=DEVICE if engine == "levels" else "cpu")
+        return s, s.solve(**TIGHT)
+    materials, eps = (_fuel(), REFL, ABS), 10.0
+    sf, rf = solve(list(materials))
+    k_up, k_down = (solve([_with(m, eps_v=sign * eps) for m in materials])[1].k_eff
+                    for sign in (1.0, -1.0))
     exact = rf.k_eff * (1.0 / k_up - 1.0 / k_down) / (2.0 * eps)
-    assert p.generation_time == pytest.approx(exact, rel=1e-3)          # 1.2e-4
-    assert abs(p0.generation_time / exact - 1.0) > 1e-2                 # 4.1 %: moments matter
+    return (sf, rf) + solve(list(materials), adjoint=True), exact
+
+
+@pytest.mark.parametrize("engine, scheme, order, nz", [
+    ("levels", "step", 2, 0), ("levels", "scb", 2, 0), ("lu", "step", 2, 0), ("lu", "scb", 2, 0),
+    ("levels", "step", 0, 0), ("lu", "scb", 0, 0), ("levels", "scb", 0, 2),
+    ("levels", "scb", 2, 2)])
+def test_generation_time_matches_the_inverse_velocity_insertion(engine, scheme, order, nz,
+                                                                monkeypatch):
+    """The exact ordinate product, isotropic scattering included. Broken: the
+    scalar fluxes (angular=False), and psi+ read at O instead of -O."""
+    from garnet import _qs_shapes
+    solves, exact = _insertion_case(engine, scheme, order, nz)
+
+    def error(**kw):
+        return sn_effective_kinetics(*solves, KIN, **kw).generation_time / exact - 1.0
+    good, scalar = error(), error(angular=False)
+    monkeypatch.setattr(_qs_shapes, "reversed_ordinates", lambda eng: np.arange(len(eng.w)))
+    unreversed = error()
+    print("Lambda", engine, scheme, order, nz, good, scalar, unreversed)
+    assert abs(good) < 1e-5
+    assert abs(scalar) > 1e-2 and abs(unreversed) > 1e-2
 
 
 def _cmfd_passes(adjoint, monkeypatch=None):

@@ -404,7 +404,7 @@ def test_sn_angular_projection_breaks(case, broken, monkeypatch):
             self.moments = None
         monkeypatch.setattr(_qs_shapes.SNPairing, "__init__", scalar)
     else:
-        monkeypatch.setattr(_qs_shapes, "_reversed_ordinates",
+        monkeypatch.setattr(_qs_shapes, "reversed_ordinates",
                             lambda eng: np.arange(len(eng.w)))
     errors, _ = _angular_projection_errors(case)
     print(case, broken, errors)
