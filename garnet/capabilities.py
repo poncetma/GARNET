@@ -288,9 +288,9 @@ STEADY_FIRST = ("steady", "adjoint", "volume_mix", "anisotropic_scattering", "in
 #: comes first); STEADY_FIRST features excepted
 TRANSIENT_GATED = tuple(f for f in MARCH if f not in STEADY_FIRST)
 
-_MESH_NO_SN = "2D/1D and hybrid S_N are not available on unstructured meshes (method='sn' in 2-D)"
-_MESH_SN = ("S_N on unstructured meshes is a 2-D steady solver (forward and adjoint) "
-            "with isotropic scattering: no transient")
+_MESH_NO_SN = "2D/1D and hybrid S_N are not available on unstructured meshes (method='sn' is)"
+_MESH_SN = ("S_N on unstructured meshes (2-D, or 3-D in whole layers) has isotropic scattering: "
+            "steady (forward and adjoint) and transient, no effective kinetics")
 _HYBRID_STEADY = ("hybrid-sn is steady only: no transient, stepper or quasi-static march "
                   "(transient methods: diffusion, sp1-sp7, sdp1-sdp3, sn, sn-2d1d)")
 _RZ_SN = "S_N is not available on r-z (CylindricalModel) grids"
@@ -323,7 +323,9 @@ RULES = [
     _no("MeshModel", ("sn-2d1d", "hybrid-sn"), STEADY_FIRST, _MESH_NO_SN, _MESH),
     _no("MeshModel", "sn", tuple(f for f in STEADY_FIRST
                                  if f not in ("steady", "adjoint", "volume_mix",
-                                              "reactivity_worth", "gpu")), _MESH_SN,
+                                              "reactivity_worth", "gpu", "initial_steady",
+                                              "quasistatic_initial_steady")),
+        _MESH_SN,
         _MESH),
     _no("MeshModel", "*", _features("stepper"),
         "MeshModel.stepper() is not available: no coupling-host stepper on unstructured "
@@ -342,7 +344,7 @@ RULES = [
         "precursor drift needs a Grid or a TriGrid (unstructured meshes: not yet)", _DRIFT),
     # MeshModel.transient(): the method first, then its other refusals
     _no("MeshModel", ("sn-2d1d", "hybrid-sn"), "*", _MESH_NO_SN, _MESH),
-    _no("MeshModel", "sn", TRANSIENT_GATED, _MESH_SN, _MESH),
+    _no("MeshModel", "sn", "anisotropic_transient", _MESH_SN, _MESH),
     _no("MeshModel", "*", _features("quasistatic"),
         "quasi-static marching is not available on MeshModel", _MESH),
     _no("MeshModel", "*", "state_at",

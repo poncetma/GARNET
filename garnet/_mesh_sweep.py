@@ -13,6 +13,8 @@ diagonal, and an angular flux has the layout (M, N S).
 
 from __future__ import annotations
 
+import copy
+
 import numpy as np
 
 from . import kernels
@@ -75,7 +77,7 @@ class LevelSweep:
         place = s._ref_m * N * S + self.pad[s.bd_a[s._ref_link]]
         self.wall, where = np.unique(place, return_inverse=True)
         self.wall_of = where
-        self.walls = None
+        self.walls, self.time_source = None, False
         if self.wall.size:
             self.walls = xp.zeros((M * N, S))
             self.wall_dev = xp.asarray(self.wall)
@@ -84,6 +86,17 @@ class LevelSweep:
         self.graphs = {} if graphs and xp is not np else None
         self.graph_error = None
         self._current_maps = None
+
+    def share(self, solver, time_source=False):
+        """This sweep for another solver of the same mesh and ordinates (its own
+        inverse blocks); ``time_source``: with a source per ordinate."""
+        out = copy.copy(self)
+        out.s, out.tables = solver, [None] * solver.G
+        out.graphs = None if self.graphs is None else {}
+        if time_source and not self.time_source:
+            out.time_source = True
+            out.walls = self.xp.zeros((solver.M * solver.N, self.S))
+        return out
 
     def _table(self, g):
         """The inverse corner blocks of group g, in level order."""
@@ -148,17 +161,21 @@ class LevelSweep:
                 return
         self.graphs[g].launch()
 
-    def sweep(self, g, base, inflow):
+    def sweep(self, g, base, inflow, angular=None):
         """Angular flux (M, N S) for the source ``base`` per unknown and the
-        ``inflow`` of the reflective (ordinate, link) pairs, both integrated.
-        A reused buffer."""
+        ``inflow`` of the reflective (ordinate, link) pairs, both integrated,
+        and ``angular`` (M, N S), a source per ordinate. A reused buffer."""
         xp, s = self.xp, self.s
         source = np.zeros(s.N * self.S)
         source[self.pad] = base
         self.source[...] = xp.asarray(source.reshape(s.N, self.S))
-        if self.walls is not None:
-            self.walls.reshape(-1)[self.wall_dev] = xp.asarray(
-                np.bincount(self.wall_of, weights=inflow, minlength=self.wall.size))
+        if self.time_source:
+            self.walls[...] = 0.0 if angular is None else angular.reshape(self.walls.shape)
+        if self.wall.size:
+            into = xp.asarray(np.bincount(self.wall_of, weights=inflow, minlength=self.wall.size))
+            if self.time_source:
+                into = into + self.walls.reshape(-1)[self.wall_dev]
+            self.walls.reshape(-1)[self.wall_dev] = into
         self._execute(g)
         return self.psi.reshape(s.M, -1)
 
@@ -168,7 +185,7 @@ class LevelSweep:
 
     def outgoing(self, psi):
         """The angular flux that each reflective pair sends back (host)."""
-        return np.zeros(0) if self.walls is None else asnumpy(psi.reshape(-1)[self.back])
+        return np.zeros(0) if not self.wall.size else asnumpy(psi.reshape(-1)[self.back])
 
     def currents(self, psi):
         """Per upwind link the net current, per boundary link the outgoing one."""

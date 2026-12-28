@@ -30,6 +30,15 @@ The work plan and its rationale are in
   ([docs](docs/mesh_solvers.md#mesh-spn-and-sdpn),
   tests/verification/test_mesh_moment_correction.py).
 
+- **Mesh S_N transients, and mesh S_N in 3-D:** `MeshModel.transient(method="sn")`,
+  and steady and transient S_N on 3-D meshes of whole layers
+  ([docs](docs/mesh_solvers.md#mesh-s_n), tests/verification/test_mesh_sn_transient.py,
+  test_mesh_sn_3d.py).
+
+- **Fixed: a converged S_N or 2D/1D time step could run to `max_sweeps` and raise
+  `StepNotConverged`** when its step CMFD was rejected after a large accepted
+  correction.
+
 - **Mesh S_N on the GPU, and its CMFD on blocks of cells:** `engine="levels"`
   (the GPU's sweep, also on NumPy) and `cmfd_cells` (default: at most 5000
   blocks). Same k as before ([docs](docs/mesh_solvers.md#mesh-s_n),

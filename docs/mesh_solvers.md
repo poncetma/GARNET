@@ -163,8 +163,9 @@ and theta run as on the structured grids.
 ## Mesh S_N
 
 `MeshSNTransportSolver` (`MeshModel.steady(method="sn", transport=SN(...))`)
-is a 2-D, steady discrete-ordinates solver on convex polygons, hanging nodes
-included, on the CPU and the GPU. Scattering is isotropic; forward and adjoint.
+is a discrete-ordinates solver on convex polygons, hanging nodes included, and
+on 3-D meshes made of whole layers of them (`Model.refine` and
+`HexLattice.refine_mesh` without `axial=True`), on the CPU and the GPU. Scattering is isotropic; forward and adjoint.
 
 - **`scheme="step"`** (default): one unknown per cell, upwind, first order.
 - **`scheme="scb"`**: simple corner balance, one unknown per polygon corner,
@@ -225,7 +226,21 @@ them, else on square blocks of cells (`solver_kwargs={"cmfd_cells": n}`: at most
 n blocks); the outers are then Anderson-mixed. The block size changes the
 cost, not the answer. DSA and CMFD run on the host.
 
-Tests: `tests/verification/test_mesh_sn.py`.
+**3-D.** Each prism has the corners of its polygon, twice along the axis
+(`axial_corners=2`, default) or once. The quadrature then covers both
+hemispheres. A refined triangle-prism core has the k of `TriSNTransportSolver` with
+`scb_form="corner"` when no cell is split. Meshes with split layers and general
+tetrahedral or hexahedral meshes raise `ValueError`. The sweep tables hold, per
+group, (corners per cell)^2 numbers for every cell and ordinate: 36 for a triangular
+prism, 64 for a box, more with hanging nodes.
+
+**Transients.** `MeshModel.transient(method="sn", transport=SN(...))` marches with
+every S_N time scheme (not FTM), event and step control. Fission source and
+precursors are kept corner by corner with SCB. A step CMFD on the steady
+solver's CMFD cells accelerates each step.
+
+Tests: `tests/verification/test_mesh_sn.py`, `test_mesh_sn_3d.py`,
+`test_mesh_sn_transient.py`.
 
 ## Volume-weighted power iteration
 

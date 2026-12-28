@@ -335,6 +335,10 @@ class FixedPointDriver:
                 hist = []      # stale pairs: the map just changed
                 change_prev = change
                 continue
+            # no coarse correction this sweep: an earlier one no longer says how
+            # far off the iterate is (a rejected coarse step after a large
+            # correction kept a converged step going to max_sweeps, 2026-12-28)
+            move, move_prev = 0.0, np.inf
             if watch:
                 # Picard (depth 1) caught in a 2-cycle: each update reverses
                 # the last. On a small leaky prism core (2D/1D, the clamped

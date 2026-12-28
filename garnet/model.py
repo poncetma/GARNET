@@ -313,13 +313,12 @@ def _diffusion_only(model, method, feature, what):
 
 def _mesh_method(model, method, feature):
     """MeshModel's method check: the name in lower case for diffusion,
-    SP_N/SDP_N and, steady, S_N; another registry method refuses through the registry, an
+    SP_N/SDP_N and S_N; another registry method refuses through the registry, an
     unknown name is a ValueError."""
     if not isinstance(method, str):
         raise TypeError(f"method must be a string, got {type(method).__name__}")
     name = method.lower()
-    if (name == "diffusion" or name in _transport.SPN_TRANSIENTS
-            or (name == "sn" and feature == "steady")):
+    if name in ("diffusion", "sn") or name in _transport.SPN_TRANSIENTS:
         return name
     if name in _REGISTRY_METHODS:
         refuse(model, name, feature)
@@ -709,7 +708,8 @@ class TransientModelResult:
         if method == "sn" and not hasattr(steady, "sn"):
             # an SNResult: adapt its fields (a quasi-static S_N steady state,
             # garnet._qs_shapes, comes adapted, its engine result as .sn)
-            steady = _transport.sn_result(steady, model.grid.shape, tres.device, "sn")
+            steady = _transport.sn_result(steady, np.shape(steady.flux)[1:] if isinstance(
+                model, MeshModel) else model.grid.shape, tres.device, "sn")
         elif method == _transport.SN2D1D_METHOD:   # the 2D/1D solver's own result
             steady = _transport.sn_result(steady.raw, model.grid.shape, tres.device, method)
         self.steady = model._wrap_result(steady, method, problem=steady_problem)
@@ -2394,7 +2394,7 @@ class MeshModel:
         Same signature as the other model classes. ``method``: ``"diffusion"``
         or an SP_N/SDP_N name (``"sp1"``..``"sp7"``, ``"sdp1"``..``"sdp3"``;
         coupled Marshak vacuum by default, as on the other models), or, on a
-        2-D mesh, ``"sn"`` with the settings ``transport=SN(...)``
+        2-D mesh or a 3-D one of whole layers, ``"sn"`` with the settings ``transport=SN(...)``
         (:class:`~garnet.mesh_sn.MeshSNTransportSolver`: step or SCB, vacuum
         and reflective faces, isotropic scattering).
         Diffusion and SP_N/SDP_N carry the non-orthogonal correction, off with
@@ -2534,10 +2534,12 @@ class MeshModel:
                   **solve_kwargs) -> "TransientModelResult":
         """Kinetics on the mesh from a time-zero critical equilibrium.
 
-        ``method`` is ``"diffusion"`` or an SP_N/SDP_N name, as for
+        ``method`` is ``"diffusion"``, an SP_N/SDP_N name or, on a 2-D
+        mesh or a 3-D one of whole layers, ``"sn"`` with ``transport=SN(...)``, as for
         :meth:`steady`; ``linear_solver`` defaults to GMRES for diffusion and to
-        the solver's own choice for SP_N/SDP_N. S_N, ``transport`` settings, ``state_at`` (cached models), quasi-static marching
-        (``TimeControl.quasistatic``) and ``initial_steady`` raise
+        the solver's own choice for SP_N/SDP_N. ``state_at`` (cached models),
+        quasi-static marching (``TimeControl.quasistatic``) and, except with S_N,
+        ``transport`` and ``initial_steady`` raise
         :class:`~garnet.capabilities.Unsupported` (the capability registry's
         MeshModel cells).
 
@@ -2554,14 +2556,16 @@ class MeshModel:
         from . import transient as _tr
 
         method = _mesh_method(self, method, "transient")
+        sn = method == "sn"
         moments = method != "diffusion"
-        _Transient = (getattr(_tr, _transport.SPN_TRANSIENTS[method][0]) if moments
+        _Transient = (_tr.TransientSNSolver if sn else
+                      getattr(_tr, _transport.SPN_TRANSIENTS[method][0]) if moments
                       else _tr.TransientSolver)
         if getattr(time, "quasistatic", None) is not None:
             refuse(self, method, "quasistatic")
         if state_at is not None:
             refuse(self, method, "state_at")
-        if transport is not None:
+        if transport is not None and not sn:
             refuse(self, method, "anisotropic_transient")
         solve_kwargs = _time_options("MeshModel", time, solve_kwargs)
         if moments and any(k in solve_kwargs for k in ("adaptive_ftm", "ftm_kwargs")):
@@ -2569,7 +2573,7 @@ class MeshModel:
         _check_keywords(solve_kwargs, _Transient.solve, "transient()")
         if self._kinetics is None:
             raise ValueError("no kinetics: call set_kinetics() first")
-        if solve_kwargs.get("initial_steady") is not None:
+        if solve_kwargs.get("initial_steady") is not None and not sn:
             refuse(self, method, "initial_steady")
         if materials_at is not None and at is not None:
             raise ValueError("use materials_at or at, not both")
@@ -2587,7 +2591,12 @@ class MeshModel:
         elif not callable(at):
             raise TypeError("at must be callable")
         grid, options = self._mesh_grid(_with_on_step(solver_kwargs, on_step))
-        if moments:
+        if sn:
+            if linear_solver is not None:
+                raise ValueError("linear_solver is a diffusion and SP_N/SDP_N setting")
+            solver = _transport.mesh_transient_solver(self, at, device, transport, options)
+            initial = solver._problem(at(0.0))
+        elif moments:
             from .spn_stepper import problem_arrays
             solver = _Transient(grid, at, self._kinetics,
                                 order=_transport.SPN_TRANSIENTS[method][1],

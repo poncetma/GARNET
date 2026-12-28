@@ -253,13 +253,34 @@ def tri_solver(reactor, method, device, adjoint, transport, region, solver_kwarg
 
 
 def mesh_solver(model, device, adjoint, transport, solver_kwargs):
-    """MeshSNTransportSolver for a 2-D MeshModel (steady)."""
+    """MeshSNTransportSolver for a MeshModel (steady)."""
     from .mesh_sn import MeshSNTransportSolver
     from ._model_support import solver_options
 
+    law, kw = _mesh_sn_kw(model, device, transport)
+    _no_overlap(kw, solver_kwargs)
+    options = solver_options(dict(kw, boundary_conditions=law, adjoint=bool(adjoint),
+                                  mix_material=model._mix_material,
+                                  mix_weight=model._mix_weight), solver_kwargs)
+    return MeshSNTransportSolver(model.mesh, model._materials, model._cellmat, **options)
+
+
+def mesh_transient_solver(model, at, device, transport, solver_kwargs):
+    """TransientMeshSNSolver for a MeshModel; materials, map and volume
+    blend come from ``at`` at every step."""
+    from .mesh import MeshGrid
+    from .mesh_sn_transient import TransientMeshSNSolver
+    from ._model_support import solver_options
+
+    law, kw = _mesh_sn_kw(model, device, transport)
+    _no_overlap(kw, solver_kwargs)
+    return TransientMeshSNSolver(MeshGrid(model.mesh, law), at, model._kinetics,
+                                 **solver_options(kw, solver_kwargs))
+
+
+def _mesh_sn_kw(model, device, transport):
+    """(boundary law, solver options) of S_N on a MeshModel."""
     sn = checked_sn(transport)
-    if model._dim != 2:
-        raise Unsupported("S_N on unstructured meshes is 2-D; this mesh is 3-D")
     if sn.scattering_order:
         refuse(model, "sn", "anisotropic_scattering")
     if sn.scheme == "diamond":
@@ -270,16 +291,12 @@ def mesh_solver(model, device, adjoint, transport, solver_kwargs):
     if unknown:
         raise Unsupported("S_N faces on a mesh must be 'vacuum' or 'reflective', not "
                           f"{', '.join(unknown)} (no zero-flux or albedo law in S_N)")
-    kw = dict(n_polar=_n_polar(sn, False), n_azi=sn.n_azi, device=device)
+    kw = dict(n_polar=_n_polar(sn, model._dim == 3), n_azi=sn.n_azi, device=device)
     for field, key in (("scheme", "scheme"), ("acceleration", "acceleration"),
                        ("outer", "outer_acceleration"), ("engine", "engine")):
         if getattr(sn, field) is not None:
             kw[key] = getattr(sn, field)
-    _no_overlap(kw, solver_kwargs)
-    options = solver_options(dict(kw, boundary_conditions=law, adjoint=bool(adjoint),
-                                  mix_material=model._mix_material,
-                                  mix_weight=model._mix_weight), solver_kwargs)
-    return MeshSNTransportSolver(model.mesh, model._materials, model._cellmat, **options)
+    return law, kw
 
 
 # ------------------------------------------------------------ 2D/1D (P5)

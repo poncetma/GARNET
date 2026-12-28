@@ -335,10 +335,6 @@ def test_settings_and_refusals():
             model.steady("sn", **dict(dict(device="cpu"), **bad))
     with pytest.raises(Unsupported, match="albedo"):
         _model(4).refine(levels=0).set_boundary(0.3).steady("sn", device="cpu")
-    with pytest.raises(Unsupported, match="no transient"):
-        model.transient(0.1, 0.1, method="sn")
-    with pytest.raises(Unsupported, match="3-D"):
-        _lattice(2, 2).refine_mesh(levels=0).steady("sn", device="cpu")
     # a wall at 45 degrees maps 12 azimuths onto themselves, one at 40 does not
     for angle, fine in ((45.0, True), (40.0, False)):
         c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))

@@ -3285,6 +3285,8 @@ class TransientSNSolver:
     STEP_ACCELERATIONS = ("auto", "none", "cmfd")
     #: the capability-registry method (garnet.capabilities)
     _capability_method = "sn"
+    #: the stepper solve() marches with (None: garnet.sn_stepper's)
+    _stepper_cls = None
 
     def __init__(self, grid: Grid, problem_at, kinetics: Kinetics,
                  engine_cls=SNTransportSolver, bc: str = "vacuum",
@@ -3617,7 +3619,7 @@ class TransientSNSolver:
         # The march itself lives in garnet.sn_stepper.SNTransientStepper, which
         # an external coupling driver can also step, checkpoint and roll back.
         from .sn_stepper import SNTransientStepper
-        stepper = SNTransientStepper(
+        stepper = (self._stepper_cls or SNTransientStepper)(
             self, tol_step=tol_step, max_sweeps=max_sweeps,
             anderson_depth=anderson_depth, steady_kwargs=steady_kwargs,
             time_scheme=time_scheme, time_weight=time_weight, verbose=verbose,
