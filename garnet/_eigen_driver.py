@@ -210,8 +210,13 @@ class EigenEngine:
     """What a method provides to :class:`EigenDriver`."""
 
     has_coarse = False
-    #: integral of 1: the driver scales the sources to mean one
+    #: integral of 1: the driver scales the sources to mean one. None: it
+    #: leaves them as they are (read at every outer)
     measure = None
+    #: a condition of the method for stopping, besides the StoppingTest
+    settled = True
+    #: added to the line of every outer (verbose)
+    note = ""
 
     def integral(self, field):
         raise NotImplementedError
@@ -241,7 +246,8 @@ class EigenEngine:
         """Scale the fluxes, as the driver scales the source."""
 
     def mix_coarse(self, source, error):
-        """The next source after an accepted coarse correction (mean one)."""
+        """The next source after an accepted coarse correction, on the scale
+        of ``source``."""
         return source
 
     def coarse_rejected(self):
@@ -315,7 +321,8 @@ class EigenDriver:
                     raw, k_new = corrected
                     new_total = engine.integral(raw)
 
-            factor = engine.measure / new_total     # mean source 1: no drift
+            # mean source 1: no drift
+            factor = 1.0 if engine.measure is None else engine.measure / new_total
             dk, k = abs(k_new - k), k_new
             error = engine.change(factor)
             if error is None:
@@ -328,8 +335,9 @@ class EigenDriver:
             k_history.append(k)
             errors.append(error)
             if self.verbose:
-                print(f"  outer {outer:4d}  k = {k:.8f}  dk = {dk:.2e}  src_err = {error:.2e}")
-            if self.stopping(dk, errors, tol, self.mixing.active):
+                print(f"  outer {outer:4d}  k = {k:.8f}  dk = {dk:.2e}  src_err = {error:.2e}"
+                      + engine.note, flush=True)
+            if self.stopping(dk, errors, tol, self.mixing.active) and engine.settled:
                 source, converged = raw, True
                 break
             if corrected is not None and self.stall is not None and self.stall(error):

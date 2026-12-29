@@ -57,7 +57,9 @@ import scipy.sparse as sp
 from scipy.sparse.linalg import LinearOperator, factorized, gmres, splu
 
 from . import kernels
-from ._coarse_cmfd import CoarseGroupFactor
+from ._coarse_cmfd import CoarseGroupFactor, CoarseOuterMixer
+from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnderson,
+                            StoppingTest, coarse_tolerance)
 from .backend import asnumpy, get_backend, resolve_device
 from .capabilities import Unsupported, refuse
 from .materials import Material
@@ -228,6 +230,187 @@ def _check_user_quadrature(q):
     if any(tuple(p) not in neg for p in pts):
         raise ValueError("quadrature must be closed under Omega -> -Omega")
     return mu, eta, xi, w / w.sum()
+
+
+class _TriSNEngine(EigenEngine):
+    """:class:`TriSNTransportSolver` under the shared outer iteration, and the
+    parts of it that 2D/1D shares. ``p`` holds the cell data and the corner
+    state (2D/1D: the stacked planes).
+
+    The state is the cell fluxes ``phi`` (host, flat), with the higher moments
+    ``mom`` (cell form, P_L) or the corner fluxes and moments, which ``p``
+    keeps and which follow the cell fluxes. Nothing is scaled: an accepted
+    CMFD sets the scale of flux and source together (``measure`` None), and
+    after the other outers the source alone has mean one."""
+
+    def __init__(self, solver, planar, phi):
+        s, p = solver, planar
+        self.solver, self.p, self.groups = s, p, range(s.G)
+        self.nsf, self.chi, self.ss = (
+            [x[g].reshape(-1) for g in self.groups] for x in (p.nsf, p.chi, p.ss_self))
+        self.scatter = [[None if x is None else x.reshape(-1) for x in row] for row in p.scatter]
+        self.phi = self.before = phi
+        self.corner = getattr(p, "_corner", False)
+        self.aniso = p._aniso and not self.corner
+        self.mom = [np.zeros((len(p._mom_l), p.N)) for _ in self.groups] if self.aniso else None
+        if self.corner:
+            p._corner_start(phi)
+        self.mixer = None
+
+    def integral(self, field):
+        return field.sum()
+
+    def source(self):
+        return sum(self.nsf[g] * self.phi[g] for g in self.groups)
+
+    def external(self, g, phi, extra=None):
+        """Source of group g without its own scattering."""
+        q = self.chi[g] * self.fission
+        if extra is not None:
+            q = q + extra
+        for gf in self.groups:
+            if gf != g and self.scatter[gf][g] is not None:
+                q = q + self.scatter[gf][g] * phi[gf]
+        return q
+
+    def begin(self, source, k):
+        """What the outer starts from; the fluxes become lists to update
+        group by group (Gauss-Seidel)."""
+        self.k, self.fission = k, source / k
+        self.before, self.phi = self.phi, list(self.phi)
+        if self.aniso:
+            self.mom = list(self.mom)
+
+    def begin_corners(self):
+        self.corners_before = list(self.p._cphi)
+        self.corner_fission = self.p._corner_fission(self.fission, self.nsf)
+
+    def follow(self, new, old):
+        """The higher moments follow the scalar flux, cell by cell."""
+        for g in self.groups if self.aniso else ():
+            a, b = asnumpy(new[g]), asnumpy(old[g])
+            ratio = np.divide(a, b, out=np.ones_like(b), where=np.abs(b) > 1e-300)
+            self.mom[g] = self.mom[g] * ratio[None, :]
+
+    def change(self, factor):
+        """Largest change of a group flux over the largest flux of the group,
+        of the cells and of the corners."""
+        pairs = [(np, self.phi, self.before)]
+        if self.corner:
+            self.p._corner_follow([asnumpy(x) for x in self.phi])
+            pairs.append((self.p._cxp, self.p._cphi, self.corners_before))
+        return max(float(xp.max(xp.abs(a - b))) / max(float(xp.max(xp.abs(a))), 1e-30)
+                   for xp, new, old in pairs for a, b in zip(new, old))
+
+    def mix_coarse(self, source, error):
+        if self.mixer is None:
+            return source
+        if self.corner:
+            self.phi = self.p._corner_mix(self.mixer, self.corners_before, error)
+            return self.source()
+        raw = [asnumpy(x) for x in self.phi]
+        self.phi, source = self.mixer(self.before, raw, error)
+        self.follow(self.phi, raw)
+        return source
+
+    def coarse_rejected(self):
+        if self.mixer is not None:
+            self.mixer.reset()
+
+
+class _TriSNSolveEngine(_TriSNEngine):
+    """The steady solve of :class:`TriSNTransportSolver`."""
+
+    def __init__(self, solver, phi, drift):
+        super().__init__(solver, solver, phi)
+        s = solver
+        self.drift, self.active = drift, float(s._act_flat.sum())
+        self.has_coarse = s.outer_acceleration == "cmfd"
+        # thermal to fast for the adjoint (transposed transfers)
+        self.order = list(self.groups)[::-1] if s.adjoint else list(self.groups)
+        # accepted outers are mixed when their CMFD leaves a shape inside its
+        # cells: the coarse one, and on corner fluxes any
+        self.blocks = s.cmfd_steady_blocks > 1 or s.cmfd_coarsening_z > 1
+        if self.has_coarse and self.corner:
+            self.mixer = s._corner_mixer(self.nsf)
+        elif self.has_coarse and self.blocks:
+            self.mixer = CoarseOuterMixer(self.nsf)
+
+    def sweep(self, source, k, tol):
+        s, t0 = self.solver, time.perf_counter()
+        self.begin(source, k)
+        self.measure = self.active
+        extra = [None] * s.G
+        if self.drift is not None:
+            extra = [np.asarray(asnumpy(x), dtype=float).reshape(-1) if np.ndim(x) else None
+                     for x in self.drift(self.fission)]
+        if self.corner:
+            self.begin_corners()
+        for g in self.order:
+            if self.corner:
+                more = None if extra[g] is None else s._corner_fission(extra[g], self.nsf)
+                self.phi[g] = s._solve_group_corner(g, self.corner_fission, self.chi,
+                                                    self.scatter, tol, more)
+                continue
+            q = self.external(g, self.phi, extra[g])
+            if self.aniso:
+                S = s._moment_source(g, self.mom, exclude_self=True)
+                self.phi[g], self.mom[g] = s._solve_group_aniso(
+                    g, q, S, self.phi[g], self.mom[g], tol)
+            else:
+                self.phi[g] = s._solve_group(g, q, self.phi[g], tol)
+        s._sync()
+        s.t_groups += time.perf_counter() - t0
+        return self.source()
+
+    def currents(self, g):
+        """One more sweep at the group's converged source: a flux and face
+        currents in balance."""
+        s = self.solver
+        src = self.ss[g] * self.phi[g] + self.external(g, self.phi)
+        ang = ()
+        if self.aniso:
+            ang = (s._expand(s._moment_source(g, self.mom, exclude_self=False)),)
+        if s.is3d:
+            sweep = s._sweep_currents_scb_3d if s.scheme == "scb" else s._sweep_currents_3d
+        else:
+            sweep = s._sweep_currents_aniso if self.aniso else s._sweep_currents
+        return sweep(g, src, *ang)[:2]
+
+    def coarse(self, k, error):
+        s, t0 = self.solver, time.perf_counter()
+        wielandt = s.cmfd_eigen == "wielandt"
+        if self.corner:
+            swept, operators = s._corner_currents(self.corner_fission, self.chi, self.scatter)
+        else:
+            swept, operators = map(list, zip(*(self.currents(g) for g in self.groups)))
+        if not self.blocks:
+            matrix = (s._wielandt_cmfd().matrix if wielandt
+                      else s._cmfd_factor_3d if s.is3d else s._cmfd_factor)
+            operators = [matrix(g, swept[g], operators[g]) for g in self.groups]
+        s._sync()
+        t1 = time.perf_counter()
+        if self.blocks:
+            phi, k, ok = s._coarse_cmfd().update(swept, operators, self.k,
+                                                 coarse_tolerance(error), s.cmfd_shift)
+        elif wielandt:
+            guess = [asnumpy(x) for x in swept]
+            for retry, shift in enumerate((s.cmfd_shift, 10.0 * s.cmfd_shift)):
+                s.cmfd_retries += retry
+                phi, k, ok, _ = s._wielandt_cmfd().eigensolve(
+                    operators, guess, self.k, coarse_tolerance(error), shift)
+                if ok:
+                    break
+        else:
+            phi, k, ok = _cmfd_power(operators, self.nsf, self.chi, self.scatter, swept, self.k,
+                                     xp=s.xp, group_order=self.order)
+        s.t_power += time.perf_counter() - t1
+        s.t_cmfd += time.perf_counter() - t0
+        if not ok:
+            return None
+        self.follow(phi, swept)
+        self.phi, self.measure = list(phi), None
+        return self.source(), k
 
 
 class TriSNTransportSolver:
@@ -4688,6 +4871,33 @@ class TriSNTransportSolver:
         if self.xp is not np:
             self.xp.cuda.Stream.null.synchronize()
 
+    # garnet._eigen_driver in place of the loop of ``solve``: the same iterates
+    # to rounding. Private and temporary, until every method has moved.
+    _shared_eigen_driver = False
+
+    def _solve_shared(self, t0, phi, tol_k, tol_source, max_outer, verbose, drift):
+        sweeps0 = self._sweep_count
+        engine = _TriSNSolveEngine(self, phi, drift)
+        out = EigenDriver(
+            engine, np,
+            tolerance=InnerTolerance(
+                share=self.CORNER_SHARE if engine.corner and engine.has_coarse else 0.05,
+                floor=max(0.01 * tol_k, 1e-10), with_k=True),
+            stopping=StoppingTest(tol_k, tol_source,
+                                  inner_limit=np.nextafter(max(1e-8, tol_k), 0.0)),
+            # Anderson on the outers without an accepted CMFD
+            mixing=SourceAnderson(6, np, guard="restart"),
+            max_outer=max_outer, verbose=verbose).solve(engine.source(), 1.0)
+        if engine.aniso:
+            self._last_moments = engine.mom
+        if engine.corner:
+            self._cfield_cache.clear()
+        return SNResult(
+            k_eff=out.k, flux=np.stack([x.reshape(self.grid.shape) for x in engine.phi]),
+            converged=out.converged, outer_iterations=out.outers,
+            solve_seconds=time.perf_counter() - t0, n_ordinates=self.M,
+            k_history=out.k_history, n_sweeps=self._sweep_count - sweeps0)
+
     def solve(self, tol_k: float = 1e-7, tol_source: float = 1e-6,
               max_outer: int = 500, verbose: bool = False, phi0=None) -> SNResult:
         """k-eigenvalue solve. ``phi0`` (G, *grid.shape), optional: the
@@ -4712,6 +4922,8 @@ class TriSNTransportSolver:
             phi = [np.where(self._act_flat,
                             np.asarray(asnumpy(phi0[g]), dtype=float).reshape(-1), 0.0)
                    for g in range(G)]
+        if self._shared_eigen_driver:
+            return self._solve_shared(t0, phi, tol_k, tol_source, max_outer, verbose, drift)
         nsf = [self.nsf[g].reshape(-1) for g in range(G)]
         chi = [self.chi[g].reshape(-1) for g in range(G)]
         ss = [self.ss_self[g].reshape(-1) for g in range(G)]

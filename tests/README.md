@@ -175,7 +175,7 @@ data. No external data is needed except where marked `ext`.
 |---|---|---|
 | `test_solver_convergence.py` | SDP3 outer iterations on vacuum (BIBLIS) and albedo (IAEA-3D, FEMFFUSION layout) cores; power iteration stops on an error bound; excised cells carry no source | |
 | `test_wielandt.py` | Wielandt-shifted outer iteration (fixed and adaptive) leaves the eigenpair unchanged: diffusion, SP3/SP5/SDP3, triangular prisms, r-z, forward and adjoint; converges on an upscatter core where plain power iteration stops early | |
-| `test_eigen_driver.py` | the shared outer iteration (`garnet._eigen_driver`) against each solver's own loop on the cases of `tools/eigen_reference.py`: diffusion, SP_N and SDP_N bit for bit, Gmsh-mesh diffusion, Cartesian and mesh S_N to rounding; its parts alone (Anderson safeguard, Wielandt shift, stopping test, stall guard) | gpu |
+| `test_eigen_driver.py` | the shared outer iteration (`garnet._eigen_driver`) against each solver's own loop on the cases of `tools/eigen_reference.py`: diffusion, SP_N and SDP_N bit for bit, Gmsh-mesh diffusion, Cartesian and mesh S_N to rounding, triangular S_N and 2D/1D bit for bit while every CMFD is accepted; its parts alone (Anderson safeguard, Wielandt shift, stopping test, stall guard) | gpu |
 | `test_diffusion_cmfd.py` | coarse-mesh CMFD on the Cartesian diffusion eigen solver keeps the fine eigenpair | gpu |
 | `test_linalg_krylov.py` | GMRES/BiCGStab options: match CG on SPD systems through every solver entry point; solve a convection-dominated non-symmetric system where CG provably diverges; the non-symmetric cylindrical stencil equals the SPD-weighted one | |
 | `test_preconditioner.py` | the Neumann-polynomial preconditioner changes the CG path, not the solution | |

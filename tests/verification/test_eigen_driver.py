@@ -6,24 +6,30 @@
 * Gmsh-mesh diffusion, Cartesian S_N and mesh S_N reproduce theirs to
   rounding (they normalized in another order): the same outers, inner
   iterations and sweeps, every k to 1e-10, the flux to 1e-8.
+* Triangular S_N and 2D/1D: bit for bit while every CMFD is accepted, to
+  rounding otherwise (k of a power step is multiplied in another order).
 * The parts on their own: safeguard of the Anderson mixing, Wielandt shift,
   stopping test.
 
 Broken on purpose, one at a time (2026-12-29): 23 changes of the driver and
 the diffusion engine (each tolerance, limit, reset, weight and fallback
-dropped or changed); every one alters at least one case.
+dropped or changed); every one alters at least one case. The same for 39
+changes of the triangular and 2D/1D engines: all but one, which only drops a
+cache nobody reads again.
 """
 
 import os
 import sys
 import warnings
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from garnet import _eigen_driver as driver
 from garnet.backend import asnumpy
+from garnet.sn_2d1d import _LayeredEngine
 from garnet.solver import _PowerIterationSolver
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
@@ -73,6 +79,41 @@ def test_gmsh_and_sn_to_rounding(name, monkeypatch):
     assert shared[3] == own[3]
     np.testing.assert_allclose(shared[0], own[0], rtol=0, atol=1e-10)
     np.testing.assert_allclose(shared[2], own[2], rtol=0, atol=1e-8 * np.abs(own[2]).max())
+
+
+# without an accepted CMFD at some outer
+POWER_STEPS = ("power", "drift", "rejected")
+TRI = [n for n in eigen_reference.CASES if n.startswith(("tri_sn", "prism"))]
+
+
+@pytest.mark.parametrize("name", TRI)
+def test_triangular_sn_and_2d1d(name, monkeypatch):
+    own = _answer(name, DEVICE)
+    for solver in eigen_reference.SHARED:
+        monkeypatch.setattr(solver, "_shared_eigen_driver", True)
+    shared = _answer(name, DEVICE)
+    if DEVICE == "cpu" and (name.startswith("prism_drift")
+                            or not any(x in name for x in POWER_STEPS)):
+        return _assert_same(own, shared)
+    assert shared[3] == own[3]
+    np.testing.assert_allclose(shared[0], own[0], rtol=0, atol=1e-10)
+    np.testing.assert_allclose(shared[2], own[2], rtol=0, atol=1e-8 * np.abs(own[2]).max())
+
+
+def test_axial_drift_is_relaxed_from_the_second_alternation():
+    """Counted on the k of the outers: the start's k takes no part."""
+    def steer(ks):
+        s = SimpleNamespace(drift_relaxation_switches=0)
+        e = SimpleNamespace(solver=s, auto=True, drift_weight=1.0, alternations=0, k_history=[])
+        weights = []
+        for k in ks:
+            _LayeredEngine._steer_drift(e, k)
+            weights.append(e.drift_weight)
+        assert s.drift_relaxation_switches == (weights[-1] < 1.0)
+        return weights
+    assert steer([0.9, 1.0, 1.1, 1.0, 1.1, 1.0]) == [1.0] * 4 + [0.65] * 2
+    assert steer([1.1, 1.0, 1.1, 1.0, 1.1]) == [1.0] * 4 + [0.65]
+    assert steer([0.9, 1.0, 1.1, 1.08, 1.085, 1.084]) == [1.0] * 6        # it settles
 
 
 def test_the_comparison_sees_a_changed_driver(monkeypatch):

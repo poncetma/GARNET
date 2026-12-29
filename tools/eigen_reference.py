@@ -41,7 +41,7 @@ from garnet.tri_sn import TriSNTransportSolver  # noqa: E402
 
 # the solvers that can run on the shared driver
 SHARED = (_PowerIterationSolver, UnstructuredDiffusionSolver, SNTransportSolver,
-          MeshSNTransportSolver)
+          MeshSNTransportSolver, TriSNTransportSolver, TriSN2D1DSolver)
 CASES = {}
 
 
@@ -677,6 +677,12 @@ _prism_family("prism_cell_sweep_p1", scb_form="cell", inner="sweep", scattering_
 _prism_family("prism_drift", drift=True)
 _prism_family("prism_coarse", cmfd_coarsening=2)
 _prism_family("prism_rejected", reject=(2, 3, 5))
+_prism_family("prism_sweep_rejected", inner="sweep", reject=(2, 3, 5))
+# call 2 is the second nodal pass of outer 1, call 5 the first one of outer 3
+_prism_family("prism_nodal_updates_rejected", axial_solver="sp3", axial_discretization="nodal",
+              nodal_updates=2, reject=(2, 5))
+_prism_family("prism_nodal_updates_relaxed", axial_solver="sp3", axial_discretization="nodal",
+              nodal_updates=2, axial_drift_relaxation=0.65)
 _prism_family("prism_always_rejected", scb_form="cell", reject=tuple(range(1, 41)),
               solve=dict(max_outer=40))
 _prism_family("prism_max_outer", solve=dict(max_outer=3))
