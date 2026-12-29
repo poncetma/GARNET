@@ -62,7 +62,7 @@ and accepts `--device cpu`, `--device gpu`, and `--adaptive`.
 The time settings go in one typed argument, `time=TimeControl(...)`: the
 scheme, a graded start, adaptive BDF or FTM, and quasi-static marching. They
 mean the same for every method (diffusion, SP_N/SDP_N, S_N, 2D/1D); the FTM
-schemes and adaptive FTM are diffusion only. `dt` is a fixed width, a list
+schemes and adaptive FTM run for diffusion and SP_N/SDP_N. `dt` is a fixed width, a list
 of widths (any widths under BDF, Crank-Nicolson and theta), or an adaptive
 march's first width. `scheme="theta"` needs `weight`; `startup="graded"` is
 for BDF3/BDF4 with a scalar `dt` and does not combine with adaptive control.

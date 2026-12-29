@@ -8,6 +8,17 @@ The work plan and its rationale are in
 
 ### Added
 
+- **FTM schemes and adaptive FTM for SP_N and SDP_N transients:** `"ftm"`,
+  `"ftm2"`, `"ftm-bdf2"` with `FTM(...)` settings and
+  `TimeControl(adaptive=AdaptiveFTM(...))`, in `transient()` and in coupling
+  windows, with either `step_solver`. S_N and 2D/1D still refuse them, and so
+  does moving fuel (tests/verification/test_spn_ftm.py).
+- **`step_solver="monolithic"` for SP_N and SDP_N transients:** the time step
+  solved as one linear system by GMRES, as diffusion has it, with
+  `multigroup_kwargs` for its settings. The default stays the fixed point on
+  the fission source. 8-13 iterations a step instead of 11-24 sweeps on small
+  3-group cores.
+
 - **SPH-DF with factors between zones:** `sph_bcf_correct(...,
   reference_interface_current=)` adds discontinuity factors on surfaces
   between zones to the boundary ones, and `SphDfNode.raster(...,
@@ -345,6 +356,13 @@ The work plan and its rationale are in
   layers); it was refused there before.
 
 ### Changed
+
+- **Diffusion time steps use the shared step driver** of the other methods:
+  same results; a step that cycled or overshot under `rebalance` now switches
+  to Anderson mixing or relaxes instead of failing. Adaptive FTM uses the
+  shared step-doubling controller, also with the same steps.
+  `step_driver="own"` keeps the former iteration for one release (it refuses
+  `"ftm2"` with events).
 
 - **Corner SCB is the default S_N scheme on triangles and unstructured meshes**
   (`method="sn"` and `"sn-2d1d"`, steady and transient; the step scheme
@@ -831,6 +849,12 @@ The work plan and its rationale are in
   each legacy module had a same-named module in the main suite.
 
 ### Fixed
+
+- **FTM2 was first order after an event:** its derivative and precursor
+  production were taken from the cross sections before the jump. They are now
+  taken just after it (diffusion and SP_N/SDP_N). Results of `"ftm2"` with
+  `event_times` or `bdf_restart_times` at a jump change; a restart on a smooth
+  path does not matter.
 
 - **Cartesian S_N with a few negative fluxes lost its CMFD:** one undefined
   per-cell drift (diamond difference on coarse reflector cells) rejected every

@@ -301,8 +301,8 @@ _CART_SN_3D = "Cartesian S_N is 2-D; a 3-D Model takes method='sn-2d1d' (2D/1D t
 _TRI_HYBRID_3D = "the triangular hybrid S_N/diffusion solver is 2-D"
 _COUPLED = ("thermal coupling (configure_thermal, coupled_steady, coupled_transient, full or "
             "quasi-static) is diffusion only: method='diffusion'")
-_FTM = ("the FTM schemes and adaptive FTM are diffusion only (the frozen diffusion loop "
-        "garnet.reference.diffusion_loop runs them)")
+_FTM = ("the FTM schemes and adaptive FTM run for diffusion and SP_N/SDP_N, not for S_N or "
+        "2D/1D")
 _QS_2D1D = "quasi-static shapes are not available for sn-2d1d (diffusion, sp1-sp7, sdp1-sdp3, sn)"
 _ISOTROPIC_DATA = ("transport= applies to the S_N methods (its SN settings, scattering_order "
                    "among them); diffusion and SP_N/SDP_N take transport-corrected isotropic "
@@ -365,7 +365,7 @@ RULES = [
     _no("*", NOT_DIFFUSION, COUPLED, _COUPLED, _COUPLING),
     _no("*", "sn-2d1d", ("quasistatic", "quasistatic_adiabatic", "quasistatic_scheme",
                          "quasistatic_events", "quasistatic_width_list"), _QS_2D1D, _TM),
-    _no("*", TRANSPORT, ("adaptive_ftm", "stepper_adaptive_ftm"), _FTM, _TI),
+    _no("*", ("sn", "sn-2d1d"), ("adaptive_ftm", "stepper_adaptive_ftm"), _FTM, _TI),
     _no("*", "hybrid-sn", TRANSIENT_GATED, _HYBRID_STEADY, _TM),
     _no("*", ("diffusion",) + TRANSPORT, "stepper_graded",
         "a graded start-up sets the step widths, which a stepper's host chooses: it "
@@ -421,7 +421,7 @@ RULES = [
     # ---- time control ------------------------------------------------------------
     _no("*", "hybrid-sn", ("initial_steady", "quasistatic_initial_steady"), _HYBRID_STEADY,
         _TM),
-    _no("*", TRANSPORT, "scheme_ftm", _FTM, _TI),
+    _no("*", ("sn", "sn-2d1d"), "scheme_ftm", _FTM, _TI),
     _no("*", "*", "graded_adaptive",
         "a graded start-up (startup='graded') does not combine with adaptive control "
         "(adaptive=AdaptiveBDF(...): the controller chooses the widths)", _TI),

@@ -21,12 +21,16 @@ start -- is the same for every method and lives here:
 The rules are those of :meth:`garnet.transient.TransientSolver.solve`, whose
 helpers are used directly, so a schedule means the same thing for every
 method. The diffusion transient marches here too, over its loop's step body
-(:class:`garnet.diffusion_stepper.DiffusionDriverStepper`); only the FTM
-family still runs on the frozen loop, :mod:`garnet.reference.diffusion_loop`,
-the reference this march was checked against.
+(:class:`garnet.diffusion_stepper.DiffusionDriverStepper`); its
+former loop is kept frozen as :mod:`garnet.reference.diffusion_loop`, the
+reference this march was checked against. Two controllers choose the widths
+of an adaptive march: :class:`AdaptiveMarch` (BDF, a predictor's defect) and
+:class:`AdaptiveDoublingMarch` (step doubling, the FTM family's).
 """
 
 from __future__ import annotations
+
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -231,6 +235,24 @@ def adaptive_march(stepper, t_end, dt, adaptive, *, restart_times=None, align_ti
     return march.result()
 
 
+def _adaptive_stops(t_end, restart_times, align_times):
+    """``(restarts, stops)`` of an adaptive march: the restart times, and
+    those with the alignment times (stops without a restart)."""
+    restarts = (np.empty(0) if restart_times is None
+                else np.unique(np.asarray(restart_times, dtype=float)))
+    if restarts.ndim != 1 or not np.all(np.isfinite(restarts)):
+        raise ValueError("restart times must be a finite 1D sequence")
+    if np.any(restarts <= 0.0) or np.any(restarts >= t_end):
+        raise ValueError("adaptive BDF restart times must lie inside (0, t_end)")
+    aligns = (np.empty(0) if align_times is None
+              else np.unique(np.asarray(align_times, dtype=float)))
+    if aligns.ndim != 1 or not np.all(np.isfinite(aligns)):
+        raise ValueError("step alignment times must be a finite 1D sequence")
+    if np.any(aligns <= 0.0) or np.any(aligns >= t_end):
+        raise ValueError("step alignment times must lie inside (0, t_end)")
+    return restarts, np.unique(np.concatenate((restarts, aligns)))
+
+
 class AdaptiveMarch:
     """The adaptive BDF march of :func:`adaptive_march` as an object: it
     stops at any time (:meth:`advance_to`, the time becomes one more stop,
@@ -245,6 +267,7 @@ class AdaptiveMarch:
     S_N steppers build their schemes' per-field copies in ``initialize``).
     """
 
+    _NAME, _CONTROLS = "adaptive BDF", "AdaptiveBDF"
     # min_dt / max_dt: their defaults follow the initial width, so a restore
     # onto a march initialized at another width keeps the saved ones
     _STATE = ("flux_hist", "prec_hist", "diag", "restarted", "streak", "startup",
@@ -294,18 +317,7 @@ class AdaptiveMarch:
         self.hysteresis = float(adaptive.get("order_hysteresis", 1.05))
         if not np.isfinite(self.hysteresis) or self.hysteresis < 1.0:
             raise ValueError("adaptive_bdf order_hysteresis must be finite and >= 1")
-        restarts = (np.empty(0) if restart_times is None
-                    else np.unique(np.asarray(restart_times, dtype=float)))
-        if restarts.ndim != 1 or not np.all(np.isfinite(restarts)):
-            raise ValueError("restart times must be a finite 1D sequence")
-        if np.any(restarts <= 0.0) or np.any(restarts >= t_end):
-            raise ValueError("adaptive BDF restart times must lie inside (0, t_end)")
-        aligns = (np.empty(0) if align_times is None
-                  else np.unique(np.asarray(align_times, dtype=float)))
-        if aligns.ndim != 1 or not np.all(np.isfinite(aligns)):
-            raise ValueError("step alignment times must be a finite 1D sequence")
-        if np.any(aligns <= 0.0) or np.any(aligns >= t_end):
-            raise ValueError("step alignment times must lie inside (0, t_end)")
+        restarts, stops = _adaptive_stops(t_end, restart_times, align_times)
         # the coupled-driver hooks (the diffusion transient's), when offered
         self._ext_error = getattr(stepper, "external_error_state", None)
         self._ext_order_error = getattr(stepper, "external_order_error_state", None)
@@ -315,7 +327,7 @@ class AdaptiveMarch:
                              "requires adaptive_order_error_state")
         self.restarts, self.t_end, self.stepper = restarts, t_end, stepper
         # every stop: the restart times and the alignment times (no restart)
-        self._stops = np.unique(np.concatenate((restarts, aligns)))
+        self._stops = stops
         self._horizon = None                 # advance_to's target: one more stop
 
         if hasattr(stepper, "variable_dt"):
@@ -562,13 +574,13 @@ class AdaptiveMarch:
                 int(failure.feedback_iterations))
         self.streak += 1
         if self.streak > self.max_rejections:
-            raise RuntimeError(f"adaptive BDF exceeded {self.max_rejections} consecutive "
+            raise RuntimeError(f"{self._NAME} exceeded {self.max_rejections} consecutive "
                                f"rejections at t={t_start:g} s; the last trial did not "
                                f"converge: {failure}") from failure
         if h <= self.min_dt * (1.0 + 1e-12):
-            raise RuntimeError(f"adaptive BDF: the step from t={t_start:g} s did not converge "
+            raise RuntimeError(f"{self._NAME}: the step from t={t_start:g} s did not converge "
                                f"even at min_dt={self.min_dt:g} s ({failure}); lower "
-                               "AdaptiveBDF(min_dt=) or loosen the step tolerances") from failure
+                               f"{self._CONTROLS}(min_dt=) or loosen the step tolerances") from failure
         self.stepper.restore_state(snapshot)
         held.clear()                      # the failed trial never reaches on_step
         self.next_width = max(self.min_dt, 0.5 * h)
@@ -604,6 +616,390 @@ class AdaptiveMarch:
             setattr(self, k, v)
 
 
+# ---- step doubling -------------------------------------------------------------------
+_ADAPTIVE_DOUBLING_CONTROLS = {
+    "rtol", "atol", "min_dt", "max_dt", "safety", "floor", "min_factor", "max_factor",
+    "max_rejections", "rejection_strategy", "reject_max_factor", "output_rtol", "output_atol",
+    "estimator", "error_norm",
+}
+
+
+@dataclass
+class _DoublingAttempt:
+    """One macro step: the accepted state it starts from and its trials."""
+
+    width: float
+    accepted_state: list
+    trials: list = field(default_factory=list)
+    iterations: int = 0
+    solves: int = 0
+    active_trial_offset: int = 0
+    estimator: str = "step-doubling"
+    estimator_reason: str = ""
+    history_eligible: bool = False
+    coarse: list | None = None
+    midpoint: list | None = None
+    midpoint_power: float | None = None
+
+
+@dataclass
+class _TrialError:
+    state: float
+    output: float
+    maximum: float
+    state_blocks: list
+    output_blocks: list
+    diagnostic: dict
+
+
+@dataclass
+class _DoublingErrorControl:
+    """State and output defects of a macro step against its two half steps."""
+
+    rtol: float
+    atol: float
+    weights: object
+    output_rtol: float | None
+    output_atol: float
+
+    def estimate(self, attempt, fine_state, history, *, current_power,
+                 previous_power, valid_population):
+        from .timescheme import physical_history_prediction, physical_state_errors
+
+        active_trials = attempt.trials[attempt.active_trial_offset:]
+        history_blocks = None
+        if (attempt.history_eligible and attempt.midpoint is not None
+                and all(trial["order"] == 2 for trial in active_trials)):
+            prediction = physical_history_prediction(
+                history["state"], attempt.accepted_state,
+                attempt.midpoint, half_width=0.5 * attempt.width,
+                previous_half_width=history["half_width"])
+            history_blocks = physical_state_errors(
+                fine_state, prediction, attempt.accepted_state,
+                rtol=self.rtol, atol=self.atol, weights=self.weights)
+        if attempt.estimator == "history":
+            block_errors = history_blocks if history_blocks is not None else [np.inf] * (len(fine_state))
+        else:
+            block_errors = physical_state_errors(
+                fine_state, attempt.coarse,
+                attempt.accepted_state,
+                rtol=self.rtol, atol=self.atol, weights=self.weights)
+        estimator_diagnostic = dict(method=attempt.estimator,
+            reason=attempt.estimator_reason, history_error_blocks=history_blocks)
+        state_error = max(block_errors) if valid_population else np.inf
+        output_blocks = []
+        if self.output_rtol is not None:
+            if attempt.midpoint is not None:
+                chord = [0.5 * (start + end) for start, end in zip(
+                    attempt.accepted_state, fine_state)]
+                output_blocks = physical_state_errors(
+                    attempt.midpoint, chord, attempt.midpoint,
+                    rtol=self.output_rtol, atol=self.output_atol,
+                    weights=self.weights)
+                # Power can curve even for constant flux when the
+                # fission coefficients change. Check its own chord.
+                midpoint_power = attempt.midpoint_power
+                power_defect = abs(midpoint_power - 0.5 * (previous_power + current_power))
+                power_scale = self.output_atol + self.output_rtol * abs(midpoint_power)
+                power_error = (power_defect / power_scale if power_scale > 0.0
+                               else 0.0 if power_defect == 0.0 else np.inf)
+                output_blocks.append(power_error if np.isfinite(power_error) else np.inf)
+            else:
+                output_blocks = [np.inf] * (len(fine_state) + 1)
+        output_error = max(output_blocks, default=0.0)
+        local_error = max(state_error, output_error)
+        return _TrialError(state_error, output_error, local_error,
+                           block_errors, output_blocks, estimator_diagnostic)
+
+
+def adaptive_doubling_march(stepper, t_end, dt, adaptive, *, restart_times=None,
+                            align_times=None):
+    """March ``stepper`` with the step-doubling controller (``adaptive_ftm``,
+    the controls of :class:`garnet.AdaptiveFTM`): :class:`AdaptiveDoublingMarch`
+    run to ``t_end``."""
+    march = AdaptiveDoublingMarch(stepper, t_end, dt, adaptive, restart_times=restart_times,
+                                  align_times=align_times)
+    march.advance_to(march.t_end)
+    return march.result()
+
+
+class AdaptiveDoublingMarch(AdaptiveMarch):
+    """Error control by step doubling: one full step, restored, then two half
+    steps; their difference per physical block (each flux group, each
+    precursor family) is the error, and the two half steps are what is
+    accepted, as ONE step. It asks nothing of the time scheme but its order
+    (2, or 1 for a step that fell back or starts up), so it is the FTM
+    family's controller; it was the diffusion loop's own until 2026-12-29 and
+    takes the same steps bit for bit (:mod:`garnet.reference.diffusion_loop`).
+    The controls, the ``estimator`` variants and the output test: ``adaptive_ftm``
+    in :meth:`garnet.transient.TransientSolver.solve`.
+
+    The stepper: that of :class:`AdaptiveMarch` (``initialize``, ``advance(h,
+    to=)``, ``restart``, ``scheme``, ``error_state``, ``save_state`` /
+    ``restore_state``, ``time``, ``power``, ``step_count``, ``result``) and
+
+    * ``merge_steps(count, width)``: the last ``count`` recorded steps are one
+      accepted step of ``width``;
+    * ``step_order``: the order of the last step;
+    * optional ``population()``: must be positive for a step to be accepted
+      (without it, ``power``);
+    * optional ``error_weights()``: cell weights of the error norm;
+    * optional ``set_provisional(on)``: trials are then not refused for a
+      non-positive end state -- this controller rejects them. A stepper that
+      raises :class:`~garnet.transient.StepNotConverged` on a trial has it
+      rejected and retried at half the width.
+    """
+
+    _NAME, _CONTROLS = "adaptive FTM", "AdaptiveFTM"
+    _STATE = ("diag", "restarted", "streak", "next_width", "min_dt", "max_dt", "width_cap",
+              "history")
+    _TRIAL_FIELDS = (("frequency", "frequency"),
+                     ("frequency_refinements", "frequency_refinements"),
+                     ("frequency_log_defect", "frequency_log_defect"),
+                     ("precursor_production", "step_production"),
+                     ("fallback_reason", "fallback_reason"))
+
+    def __init__(self, stepper, t_end, dt, adaptive, *, restart_times=None, align_times=None):
+        from .timescheme import BDF, BDFStepController
+
+        adaptive = dict(adaptive)
+        unknown = sorted(set(adaptive) - _ADAPTIVE_DOUBLING_CONTROLS)
+        if unknown:
+            raise ValueError(f"unknown adaptive_ftm controls: {unknown}")
+        if np.ndim(dt) != 0:
+            raise ValueError("adaptive_ftm requires a scalar initial dt")
+        self.estimator = adaptive.get("estimator", "step-doubling")
+        if self.estimator not in ("step-doubling", "history", "history-audit"):
+            raise ValueError("adaptive_ftm estimator must be step-doubling, history or "
+                             "history-audit")
+        solver = stepper.solver
+        if any(getattr(solver, hook, None) is not None for hook in (
+                "feedback_iteration", "adaptive_error_state", "adaptive_order_error_state",
+                "adaptive_order_callback")):
+            raise ValueError("adaptive_ftm does not yet support external feedback/state")
+        t_end, initial_dt = float(t_end), float(dt)
+        if (not np.isfinite(t_end) or t_end < 0.0 or not np.isfinite(initial_dt)
+                or initial_dt <= 0.0):
+            raise ValueError("adaptive t_end/dt must be finite and positive")
+        rtol, atol = float(adaptive.get("rtol", 1e-3)), float(adaptive.get("atol", 0.0))
+        if adaptive.get("error_norm", "blockwise") not in BDF.error_norms:
+            raise ValueError(f"adaptive_ftm error_norm must be one of {BDF.error_norms}")
+        if not np.isfinite(rtol) or rtol <= 0.0:
+            raise ValueError("adaptive_ftm rtol must be finite and positive")
+        if not np.isfinite(atol) or atol < 0.0:
+            raise ValueError("adaptive_ftm atol must be finite and non-negative")
+        output_rtol, output_atol = adaptive.get("output_rtol"), 0.0
+        if "output_atol" in adaptive and output_rtol is None:
+            raise ValueError("adaptive_ftm output_atol requires output_rtol")
+        if output_rtol is not None:
+            output_rtol = float(output_rtol)
+            output_atol = float(adaptive.get("output_atol", 0.0))
+            if not np.isfinite(output_rtol) or output_rtol <= 0.0:
+                raise ValueError("adaptive_ftm output_rtol must be finite and positive")
+            if not np.isfinite(output_atol) or output_atol < 0.0:
+                raise ValueError("adaptive_ftm output_atol must be finite and non-negative")
+        self.min_dt = float(adaptive.get("min_dt", max(1e-12, initial_dt * 1e-4)))
+        self.max_dt = float(adaptive.get("max_dt", max(initial_dt,
+                                                       t_end if t_end > 0.0 else initial_dt)))
+        if (not np.isfinite(self.min_dt) or self.min_dt <= 0.0
+                or not np.isfinite(self.max_dt) or self.max_dt < self.min_dt):
+            raise ValueError("adaptive_ftm min_dt/max_dt are invalid")
+        self.max_rejections = int(adaptive.get("max_rejections", 20))
+        if self.max_rejections < 1:
+            raise ValueError("adaptive_ftm max_rejections must be positive")
+        self.controller = BDFStepController(
+            safety=adaptive.get("safety", 1.25), floor=adaptive.get("floor", 1e-6),
+            min_factor=adaptive.get("min_factor", 0.2),
+            max_factor=adaptive.get("max_factor", 1.2),
+            rejection_strategy=adaptive.get("rejection_strategy", "error"),
+            reject_max_factor=adaptive.get("reject_max_factor", 0.5))
+        self.restarts, self._stops = _adaptive_stops(t_end, restart_times, align_times)
+        self.t_end, self.stepper, self._horizon = t_end, stepper, None
+        if hasattr(stepper, "variable_dt"):
+            stepper.variable_dt = True
+        width = min(initial_dt, self.max_dt, t_end if t_end > 0.0 else initial_dt)
+        stepper.initialize(width)
+        weights = getattr(stepper, "error_weights", None)
+        self.control = _DoublingErrorControl(rtol, atol, None if weights is None else weights(),
+                                             output_rtol, output_atol)
+        self.diag = dict(time_orders=[], step_widths=[], local_errors=[], local_error_blocks=[],
+                         step_iterations=[], feedback_iterations=[],
+                         step_frequency_refinements=[], output_error_blocks=[],
+                         ftm_trial_diagnostics=[], ftm_estimator_diagnostics=[],
+                         rejected_errors=[], rejected_error_blocks=[], rejected_times=[],
+                         rejected_step_widths=[], rejected_time_orders=[],
+                         rejected_step_iterations=[], rejected_feedback_iterations=[],
+                         rejected_output_error_blocks=[], rejected_ftm_trial_diagnostics=[],
+                         rejected_ftm_estimator_diagnostics=[])
+        self.restarted, self.streak, self.width_cap = set(), 0, None
+        self.next_width = width
+        self.history = None        # the last macro step's midpoint (the history estimator)
+
+    def restart_now(self):
+        """Discard the scheme's and the estimator's history (an event)."""
+        self.stepper.restart()
+        self.history = None
+
+    def _trial(self, attempt, h, to):
+        """One provisional step, recorded in ``attempt``; its end state."""
+        info = self.stepper.advance(h, to=to)
+        scheme = self.stepper.scheme
+        attempt.iterations += info.sweeps
+        attempt.solves += info.feedback_iterations or 1
+        attempt.trials.append(dict(
+            width=h, order=int(self.stepper.step_order),
+            **{key: getattr(scheme, name, None) for key, name in self._TRIAL_FIELDS}))
+        return self._copies(self.stepper.error_state())
+
+    def _step(self, observer, held):
+        """One macro step, accepted or rejected."""
+        from .transient import StepNotConverged
+
+        stepper = self.stepper
+        t_start = stepper.time
+        for event in self.restarts:
+            if event not in self.restarted and np.isclose(t_start, event, rtol=1e-12,
+                                                          atol=1e-14 * max(1.0, abs(event))):
+                self.restart_now()
+                self.restarted.add(float(event))
+        limit = self._next_stop(t_start)
+        width = min(self.next_width, self.max_dt, limit - t_start)
+        if width <= 0.0 or t_start + width == t_start:
+            raise RuntimeError("adaptive integration produced a non-positive step")
+        end = min(t_start + width, limit)
+        attempt = _DoublingAttempt(width, self._copies(stepper.error_state()))
+        self._choose_estimator(attempt)
+        snapshot, start_power = stepper.save_state(), stepper.power
+        provisional = getattr(stepper, "set_provisional", lambda on: None)
+        provisional(True)
+        try:
+            fine = self._trajectory(attempt, snapshot, held, t_start, end)
+        except StepNotConverged as failure:
+            order = min([trial["order"] for trial in attempt.trials], default=1)
+            self._retry_unconverged(failure, snapshot, held, t_start, end, width, order)
+            # the lists that go with the rejected errors
+            self.diag["rejected_error_blocks"].append([np.inf])
+            self.diag["rejected_ftm_trial_diagnostics"].append(attempt.trials)
+            return
+        finally:
+            provisional(False)
+        self._decide(attempt, fine, snapshot, observer, held, t_start, end, start_power)
+
+    def _choose_estimator(self, attempt):
+        """Whether this macro step can be estimated from the previous one."""
+        import copy
+        if self.estimator == "step-doubling":
+            return
+        reason = "bootstrap"
+        if self.history is not None:
+            ratio = 0.5 * attempt.width / self.history["half_width"]
+            if not 0.25 <= ratio <= 2.0:
+                reason = "history-width-ratio"
+            else:
+                probe, step = copy.deepcopy(self.stepper.scheme), self.stepper.step_count + 1
+                probe.prepare_step(step, attempt.width)
+                reason = (getattr(probe, "fallback_reason", "") or "scheme-startup"
+                          if probe.order_at(step) != 2 else "")
+        attempt.history_eligible = not reason
+        attempt.estimator_reason = reason
+        if not reason and self.estimator == "history":
+            attempt.estimator = "history"
+        elif not reason:
+            attempt.estimator_reason = "audit"
+
+    def _valid(self):
+        """The current state's population is finite and positive."""
+        population = getattr(self.stepper, "population", None)
+        value = self.stepper.power if population is None else population()
+        return bool(np.isfinite(value) and value > 0.0)
+
+    def _trajectory(self, attempt, snapshot, held, t_start, end):
+        """The full step (unless the history estimates), then the half steps;
+        returns the fine end state and whether it is valid."""
+        stepper, half = self.stepper, 0.5 * attempt.width
+        while True:
+            if attempt.estimator == "step-doubling":
+                attempt.coarse = self._trial(attempt, attempt.width, end)
+                stepper.restore_state(snapshot)
+                held.clear()
+            for to in (t_start + half, end):
+                fine = self._trial(attempt, half, to)
+                last = attempt.trials[-1]
+                if attempt.estimator == "history" and (last["order"] != 2
+                                                       or last["fallback_reason"]):
+                    # A half step fell back, not visible at the start: charge
+                    # the discarded work, take the full step after all
+                    stepper.restore_state(snapshot)
+                    held.clear()
+                    attempt.estimator, attempt.estimator_reason = "step-doubling", "trial-fallback"
+                    attempt.history_eligible = False
+                    attempt.active_trial_offset = len(attempt.trials)
+                    break
+                valid = self._valid()
+                if not valid or to == end:
+                    return fine, valid
+                if self.control.output_rtol is not None or self.estimator != "step-doubling":
+                    attempt.midpoint, attempt.midpoint_power = fine, stepper.power
+
+    def _decide(self, attempt, fine, snapshot, observer, held, t_start, end, start_power):
+        stepper, controller, diag = self.stepper, self.controller, self.diag
+        state, valid = fine
+        estimate = self.control.estimate(attempt, state, self.history,
+                                         current_power=stepper.power,
+                                         previous_power=start_power, valid_population=valid)
+        error, width = estimate.maximum, attempt.width
+        # a fallback or a start-up reduces the estimator's order
+        order = min(trial["order"] for trial in attempt.trials[attempt.active_trial_offset:])
+        accepted = error <= 1.0
+        proposed = controller.propose(width, estimate.state, order, accepted=accepted)
+        output = self.control.output_rtol is not None
+        if output:
+            # a chord's defect is O(h**2) even where the local state error is
+            # O(h**3)
+            proposed = min(proposed, controller.propose(width, estimate.output, 1,
+                                                        accepted=accepted))
+        side = "" if accepted else "rejected_"
+        diag["local_error_blocks" if accepted else "rejected_error_blocks"].append(
+            estimate.state_blocks)
+        if self.estimator != "step-doubling":
+            diag[side + "ftm_estimator_diagnostics"].append(estimate.diagnostic)
+        if output:
+            diag[side + "output_error_blocks"].append(estimate.output_blocks)
+        diag[side + "ftm_trial_diagnostics"].append(attempt.trials)
+        diag["local_errors" if accepted else "rejected_errors"].append(error)
+        diag[side + "step_widths"].append(width)
+        diag[side + "time_orders"].append(order)
+        diag[side + "step_iterations"].append(attempt.iterations)
+        diag[side + "feedback_iterations"].append(attempt.solves)
+        if not accepted:
+            diag["rejected_times"].append(end)
+            stepper.restore_state(snapshot)
+            held.clear()
+            self.streak += 1
+            if self.streak > self.max_rejections:
+                raise RuntimeError(f"adaptive FTM exceeded {self.max_rejections} consecutive "
+                                   f"rejections at t={t_start:g} s")
+            if width <= self.min_dt * (1.0 + 1e-12):
+                raise RuntimeError(f"adaptive FTM error {error:.3e} exceeds one at "
+                                   f"min_dt={self.min_dt:g} s")
+            self.next_width = max(self.min_dt, proposed)
+            return
+        diag["step_frequency_refinements"].append(
+            sum(trial["frequency_refinements"] or 0 for trial in attempt.trials))
+        if self.estimator != "step-doubling":
+            self.history = (dict(state=attempt.midpoint, half_width=0.5 * width)
+                            if order == 2 else None)
+        self.next_width = min(self.max_dt, max(self.min_dt, proposed))
+        if self.width_cap is not None:             # a step did not converge
+            self.next_width = max(self.min_dt, min(self.next_width, self.width_cap))
+            self.width_cap *= _UNCONVERGED_CAP_GROWTH
+        self.streak = 0
+        stepper.merge_steps(2, width)
+        for call in held[-1:]:            # the macro step's end, not its middle
+            observer(*call)
+        held.clear()
+
+
 class AdaptiveWindowStepper:
     """A transport stepper (:class:`~garnet.spn_stepper.SDPNTransientStepper`,
     :class:`~garnet.sn_stepper.SNTransientStepper`, the 2D/1D one) under the
@@ -635,8 +1031,8 @@ class AdaptiveWindowStepper:
     exact_targets = False
 
     def __init__(self, stepper, *, t_end, adaptive, restart_windows=True, restart_times=None,
-                 align_times=None):
-        self.inner = stepper
+                 align_times=None, march=AdaptiveMarch):
+        self.inner, self._march_class = stepper, march
         self.t_end = float(t_end)
         self.adaptive = dict(adaptive)
         self.restart_windows = bool(restart_windows)
@@ -651,9 +1047,9 @@ class AdaptiveWindowStepper:
         return getattr(self.inner, name)
 
     def initialize(self, dt: float) -> None:
-        self._march = AdaptiveMarch(self.inner, self.t_end, dt, self.adaptive,
-                                    restart_times=self.restart_times,
-                                    align_times=self.align_times)
+        self._march = self._march_class(self.inner, self.t_end, dt, self.adaptive,
+                                        restart_times=self.restart_times,
+                                        align_times=self.align_times)
         self._t_anchor, self._n_anchor, self._dt_anchor = 0.0, 0, float(dt)
         self._windows = 0
 

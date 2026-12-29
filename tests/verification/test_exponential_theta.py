@@ -11,7 +11,7 @@ from garnet.timescheme import ExponentialTheta
 
 def _solve(*, dt, frequency=None, beta=0.0, precursor_fraction=None,
            scheme="ftm2", restarts=None, ftm_kwargs=None, step_solver="monolithic",
-           rate_degree=1):
+           rate_degree=1, step_driver=None):
     velocity, absorption, decay = 2.2e5, 0.03, 0.08
     grid = Grid((1, 1, 1), (1.0, 1.0, 1.0))
     base = Material(diffusion=[1.3], sigma_a=[absorption], nu_sigma_f=[0.035])
@@ -31,7 +31,7 @@ def _solve(*, dt, frequency=None, beta=0.0, precursor_fraction=None,
         options["initial_precursors"] = np.full((1, 1, 1, 1),
                                                 precursor_fraction*beta/decay)
     return TransientSolver(grid, problem, kinetics, bc="reflective", device="cpu").solve(
-        t_end=0.2, dt=dt, time_scheme=scheme, bdf_restart_times=restarts,
+        t_end=0.2, dt=dt, time_scheme=scheme, step_driver=step_driver, bdf_restart_times=restarts,
         tol_step=1e-12, step_solver=step_solver, multigroup_kwargs={"rtol": 1e-13},
         steady_kwargs={"tol_k": 1e-12, "tol_source": 1e-12}, **options)
 
@@ -100,8 +100,9 @@ def test_nonuniform_steps_use_accepted_frequency_and_endpoint_heat_weight():
 def test_restart_reseeds_the_accepted_physical_rhs():
     original = _solve(dt=0.02, frequency=0.7, beta=0.0065)
     restarted = _solve(dt=0.02, frequency=0.7, beta=0.0065, restarts=[0.1])
-    np.testing.assert_allclose(restarted.power, original.power, rtol=3e-11)
-    np.testing.assert_allclose(restarted.precursors, original.precursors, rtol=3e-11)
+    # the derivative of the restart is probed 1e-6 of a step after it
+    np.testing.assert_allclose(restarted.power, original.power, rtol=2e-9)
+    np.testing.assert_allclose(restarted.precursors, original.precursors, rtol=2e-9)
 
 
 def test_precursor_interpolation_uses_both_endpoint_production_products():
@@ -246,9 +247,16 @@ def test_invalid_startup_and_refinement_controls_are_refused(options):
         ExponentialTheta(**options)
 
 
-def test_frequency_refinement_requires_monolithic_steps():
+def test_frequency_refinement_needs_monolithic_steps_or_the_shared_driver():
+    """The fixed-point step refines on the shared driver (its default since
+    2026-12-29; test_diffusion_shared_driver.py), not on the loop's own."""
+    refine = dict(dt=0.02, ftm_kwargs={"frequency_iterations": 1})
     with pytest.raises(ValueError, match="requires monolithic"):
-        _solve(dt=0.02, step_solver="fixed-point", ftm_kwargs={"frequency_iterations": 1})
+        _solve(step_solver="fixed-point", step_driver="own", **refine)
+    fixed, monolithic = _solve(step_solver="fixed-point", **refine), _solve(**refine)
+    assert sum(fixed.step_frequency_refinements) > 0
+    assert fixed.step_frequency_refinements == monolithic.step_frequency_refinements
+    np.testing.assert_allclose(fixed.power, monolithic.power, rtol=1e-7)
 
 
 def test_implicit_feedback_with_frequency_refinement_is_explicitly_refused():

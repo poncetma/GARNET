@@ -4,7 +4,7 @@
 
 Generated from the capability registry (`garnet/capabilities.py`), which follows the code: a `yes` cell runs in `tests/verification/test_capability_matrix.py`, a `no` cell is a refusal the code raises (`garnet.Unsupported`, a NotImplementedError, with the note's reason as its message). `partial`: a restricted form runs (see the note). `*`: GPU cell, to confirm on the GPU run after 2026-12-26. Numbers in brackets refer to the notes under each table.
 
-Registry: 3234 cells (1571 yes, 1635 no, 28 partial) over 6 model kinds, 11 methods and 49 features.
+Registry: 3234 cells (1690 yes, 1516 no, 28 partial) over 6 model kinds, 11 methods and 49 features.
 
 ## Model-2d
 
@@ -28,19 +28,19 @@ Registry: 3234 cells (1571 yes, 1635 no, 28 partial) over 6 model kinds, 11 meth
 | BDF2-BDF6 (`scheme_bdf`) | yes | yes | yes | yes | yes | no [1] | no [8] |
 | Crank-Nicolson (`scheme_cn`) | yes | yes | yes | yes | yes | no [1] | no [8] |
 | theta-method (`scheme_theta`) | yes | yes | yes | yes | yes | no [1] | no [8] |
-| FTM schemes (`scheme_ftm`) | yes | no [10] | no [10] | no [10] | no [10] | no [1] | no [8] |
+| FTM schemes (`scheme_ftm`) | yes | yes | yes | yes | no [10] | no [1] | no [8] |
 | explicit list of step widths (`width_list`) | yes | yes | yes | yes | yes | no [1] | no [8] |
 | graded BDF3/BDF4 start (`graded_start`) | yes | yes | yes | yes | yes | no [1] | no [8] |
 | event_times (exact step end, history restart) (`events`) | yes | yes | yes | yes | yes | no [1] | no [8] |
 | graded start after each event (`events_graded`) | yes | yes | yes | yes | yes | no [1] | no [8] |
 | adaptive BDF, automatic order (`adaptive_bdf`) | yes | yes | yes | yes | yes | no [1] | no [8] |
 | adaptive BDF with events (`adaptive_events`) | yes | yes | yes | yes | yes | no [1] | no [8] |
-| adaptive FTM (`adaptive_ftm`) | yes | no [10] | no [10] | no [10] | no [10] | no [10] | no [8] |
+| adaptive FTM (`adaptive_ftm`) | yes | yes | yes | yes | no [10] | no [10] | no [8] |
 | graded start under adaptive control (`graded_adaptive`) | no [11] | no [11] | no [11] | no [11] | no [11] | no [1] | no [8] |
 | stepper(): fixed steps (`stepper`) | yes | yes | yes | yes | yes | no [1] | no [8] |
 | host width changes (`stepper_widths`) | yes | yes | yes | yes | yes | no [1] | no [8] |
 | adaptive BDF windows (`stepper_adaptive`) | yes | yes | yes | yes | yes | no [1] | no [8] |
-| adaptive FTM windows (`stepper_adaptive_ftm`) | yes | no [10] | no [10] | no [10] | no [10] | no [10] | no [8] |
+| adaptive FTM windows (`stepper_adaptive_ftm`) | yes | yes | yes | yes | no [10] | no [10] | no [8] |
 | restart() at a discontinuity (`stepper_restart`) | yes | yes | yes | yes | yes | no [1] | no [8] |
 | checkpoints (state_to_bytes round trip) (`checkpoint`) | yes | yes | yes | yes | yes | no [1] | no [8] |
 | graded start in a stepper (`stepper_graded`) | no [12] | no [12] | no [12] | no [12] | no [12] | no [12] | no [8] |
@@ -69,7 +69,7 @@ Registry: 3234 cells (1571 yes, 1635 no, 28 partial) over 6 model kinds, 11 meth
 7. Cartesian S_N has isotropic scattering only
 8. hybrid-sn is steady only: no transient, stepper or quasi-static march (transient methods: diffusion, sp1-sp7, sdp1-sdp3, sn, sn-2d1d)
 9. per-material kinetics (velocities, beta per material) are diffusion only
-10. the FTM schemes and adaptive FTM are diffusion only (the frozen diffusion loop garnet.reference.diffusion_loop runs them)
+10. the FTM schemes and adaptive FTM run for diffusion and SP_N/SDP_N, not for S_N or 2D/1D
 11. a graded start-up (startup='graded') does not combine with adaptive control (adaptive=AdaptiveBDF(...): the controller chooses the widths)
 12. a graded start-up sets the step widths, which a stepper's host chooses: it belongs to transient() (call stepper.restart() at an event)
 13. quasi-static shapes are not available for sn-2d1d (diffusion, sp1-sp7, sdp1-sdp3, sn)
@@ -105,19 +105,19 @@ Registry: 3234 cells (1571 yes, 1635 no, 28 partial) over 6 model kinds, 11 meth
 | BDF2-BDF6 (`scheme_bdf`) | yes | yes | yes | yes | no [1] | yes | no [6] |
 | Crank-Nicolson (`scheme_cn`) | yes | yes | yes | yes | no [1] | yes | no [6] |
 | theta-method (`scheme_theta`) | yes | yes | yes | yes | no [1] | yes | no [6] |
-| FTM schemes (`scheme_ftm`) | yes | no [8] | no [8] | no [8] | no [1] | no [8] | no [6] |
+| FTM schemes (`scheme_ftm`) | yes | yes | yes | yes | no [1] | no [8] | no [6] |
 | explicit list of step widths (`width_list`) | yes | yes | yes | yes | no [1] | yes | no [6] |
 | graded BDF3/BDF4 start (`graded_start`) | yes | yes | yes | yes | no [1] | yes | no [6] |
 | event_times (exact step end, history restart) (`events`) | yes | yes | yes | yes | no [1] | yes | no [6] |
 | graded start after each event (`events_graded`) | yes | yes | yes | yes | no [1] | yes | no [6] |
 | adaptive BDF, automatic order (`adaptive_bdf`) | yes | yes | yes | yes | no [1] | yes | no [6] |
 | adaptive BDF with events (`adaptive_events`) | yes | yes | yes | yes | no [1] | yes | no [6] |
-| adaptive FTM (`adaptive_ftm`) | yes | no [8] | no [8] | no [8] | no [8] | no [8] | no [6] |
+| adaptive FTM (`adaptive_ftm`) | yes | yes | yes | yes | no [8] | no [8] | no [6] |
 | graded start under adaptive control (`graded_adaptive`) | no [9] | no [9] | no [9] | no [9] | no [1] | no [9] | no [6] |
 | stepper(): fixed steps (`stepper`) | yes | yes | yes | yes | no [1] | yes | no [6] |
 | host width changes (`stepper_widths`) | yes | yes | yes | yes | no [1] | yes | no [6] |
 | adaptive BDF windows (`stepper_adaptive`) | yes | yes | yes | yes | no [1] | yes | no [6] |
-| adaptive FTM windows (`stepper_adaptive_ftm`) | yes | no [8] | no [8] | no [8] | no [8] | no [8] | no [6] |
+| adaptive FTM windows (`stepper_adaptive_ftm`) | yes | yes | yes | yes | no [8] | no [8] | no [6] |
 | restart() at a discontinuity (`stepper_restart`) | yes | yes | yes | yes | no [1] | yes | no [6] |
 | checkpoints (state_to_bytes round trip) (`checkpoint`) | yes | yes | yes | yes | no [1] | yes | no [6] |
 | graded start in a stepper (`stepper_graded`) | no [10] | no [10] | no [10] | no [10] | no [10] | no [10] | no [6] |
@@ -144,7 +144,7 @@ Registry: 3234 cells (1571 yes, 1635 no, 28 partial) over 6 model kinds, 11 meth
 5. Cartesian 2D/1D planes have isotropic scattering only
 6. hybrid-sn is steady only: no transient, stepper or quasi-static march (transient methods: diffusion, sp1-sp7, sdp1-sdp3, sn, sn-2d1d)
 7. per-material kinetics (velocities, beta per material) are diffusion only
-8. the FTM schemes and adaptive FTM are diffusion only (the frozen diffusion loop garnet.reference.diffusion_loop runs them)
+8. the FTM schemes and adaptive FTM run for diffusion and SP_N/SDP_N, not for S_N or 2D/1D
 9. a graded start-up (startup='graded') does not combine with adaptive control (adaptive=AdaptiveBDF(...): the controller chooses the widths)
 10. a graded start-up sets the step widths, which a stepper's host chooses: it belongs to transient() (call stepper.restart() at an event)
 11. quasi-static shapes are not available for sn-2d1d (diffusion, sp1-sp7, sdp1-sdp3, sn)
@@ -180,19 +180,19 @@ Registry: 3234 cells (1571 yes, 1635 no, 28 partial) over 6 model kinds, 11 meth
 | BDF2-BDF6 (`scheme_bdf`) | yes | yes | yes | yes | no [1] | no [2] | no [4] |
 | Crank-Nicolson (`scheme_cn`) | yes | yes | yes | yes | no [1] | no [2] | no [4] |
 | theta-method (`scheme_theta`) | yes | yes | yes | yes | no [1] | no [2] | no [4] |
-| FTM schemes (`scheme_ftm`) | yes | no [6] | no [6] | no [6] | no [1] | no [2] | no [4] |
+| FTM schemes (`scheme_ftm`) | yes | yes | yes | yes | no [1] | no [2] | no [4] |
 | explicit list of step widths (`width_list`) | yes | yes | yes | yes | no [1] | no [2] | no [4] |
 | graded BDF3/BDF4 start (`graded_start`) | yes | yes | yes | yes | no [1] | no [2] | no [4] |
 | event_times (exact step end, history restart) (`events`) | yes | yes | yes | yes | no [1] | no [2] | no [4] |
 | graded start after each event (`events_graded`) | yes | yes | yes | yes | no [1] | no [2] | no [4] |
 | adaptive BDF, automatic order (`adaptive_bdf`) | yes | yes | yes | yes | no [1] | no [2] | no [4] |
 | adaptive BDF with events (`adaptive_events`) | yes | yes | yes | yes | no [1] | no [2] | no [4] |
-| adaptive FTM (`adaptive_ftm`) | yes | no [6] | no [6] | no [6] | no [6] | no [6] | no [4] |
+| adaptive FTM (`adaptive_ftm`) | yes | yes | yes | yes | no [6] | no [6] | no [4] |
 | graded start under adaptive control (`graded_adaptive`) | no [7] | no [7] | no [7] | no [7] | no [1] | no [2] | no [4] |
 | stepper(): fixed steps (`stepper`) | yes | yes | yes | yes | no [1] | no [2] | no [4] |
 | host width changes (`stepper_widths`) | yes | yes | yes | yes | no [1] | no [2] | no [4] |
 | adaptive BDF windows (`stepper_adaptive`) | yes | yes | yes | yes | no [1] | no [2] | no [4] |
-| adaptive FTM windows (`stepper_adaptive_ftm`) | yes | no [6] | no [6] | no [6] | no [6] | no [6] | no [4] |
+| adaptive FTM windows (`stepper_adaptive_ftm`) | yes | yes | yes | yes | no [6] | no [6] | no [4] |
 | restart() at a discontinuity (`stepper_restart`) | yes | yes | yes | yes | no [1] | no [2] | no [4] |
 | checkpoints (state_to_bytes round trip) (`checkpoint`) | yes | yes | yes | yes | no [1] | no [2] | no [4] |
 | graded start in a stepper (`stepper_graded`) | no [8] | no [8] | no [8] | no [8] | no [8] | no [8] | no [4] |
@@ -217,7 +217,7 @@ Registry: 3234 cells (1571 yes, 1635 no, 28 partial) over 6 model kinds, 11 meth
 3. transport= applies to the S_N methods (its SN settings, scattering_order among them); diffusion and SP_N/SDP_N take transport-corrected isotropic data
 4. hybrid-sn is steady only: no transient, stepper or quasi-static march (transient methods: diffusion, sp1-sp7, sdp1-sdp3, sn, sn-2d1d)
 5. per-material kinetics (velocities, beta per material) are diffusion only
-6. the FTM schemes and adaptive FTM are diffusion only (the frozen diffusion loop garnet.reference.diffusion_loop runs them)
+6. the FTM schemes and adaptive FTM run for diffusion and SP_N/SDP_N, not for S_N or 2D/1D
 7. a graded start-up (startup='graded') does not combine with adaptive control (adaptive=AdaptiveBDF(...): the controller chooses the widths)
 8. a graded start-up sets the step widths, which a stepper's host chooses: it belongs to transient() (call stepper.restart() at an event)
 9. quasi-static shapes are not available for sn-2d1d (diffusion, sp1-sp7, sdp1-sdp3, sn)
@@ -253,19 +253,19 @@ Registry: 3234 cells (1571 yes, 1635 no, 28 partial) over 6 model kinds, 11 meth
 | BDF2-BDF6 (`scheme_bdf`) | yes | yes | yes | yes | yes | no [1] | no [6] |
 | Crank-Nicolson (`scheme_cn`) | yes | yes | yes | yes | yes | no [1] | no [6] |
 | theta-method (`scheme_theta`) | yes | yes | yes | yes | yes | no [1] | no [6] |
-| FTM schemes (`scheme_ftm`) | yes | no [9] | no [9] | no [9] | no [9] | no [1] | no [6] |
+| FTM schemes (`scheme_ftm`) | yes | yes | yes | yes | no [9] | no [1] | no [6] |
 | explicit list of step widths (`width_list`) | yes | yes | yes | yes | yes | no [1] | no [6] |
 | graded BDF3/BDF4 start (`graded_start`) | yes | yes | yes | yes | yes | no [1] | no [6] |
 | event_times (exact step end, history restart) (`events`) | yes | yes | yes | yes | yes | no [1] | no [6] |
 | graded start after each event (`events_graded`) | yes | yes | yes | yes | yes | no [1] | no [6] |
 | adaptive BDF, automatic order (`adaptive_bdf`) | yes | yes | yes | yes | yes | no [1] | no [6] |
 | adaptive BDF with events (`adaptive_events`) | yes | yes | yes | yes | yes | no [1] | no [6] |
-| adaptive FTM (`adaptive_ftm`) | yes | no [9] | no [9] | no [9] | no [9] | no [9] | no [6] |
+| adaptive FTM (`adaptive_ftm`) | yes | yes | yes | yes | no [9] | no [9] | no [6] |
 | graded start under adaptive control (`graded_adaptive`) | no [10] | no [10] | no [10] | no [10] | no [10] | no [1] | no [6] |
 | stepper(): fixed steps (`stepper`) | yes | yes | yes | yes | yes | no [1] | no [6] |
 | host width changes (`stepper_widths`) | yes | yes | yes | yes | yes | no [1] | no [6] |
 | adaptive BDF windows (`stepper_adaptive`) | yes | yes | yes | yes | yes | no [1] | no [6] |
-| adaptive FTM windows (`stepper_adaptive_ftm`) | yes | no [9] | no [9] | no [9] | no [9] | no [9] | no [6] |
+| adaptive FTM windows (`stepper_adaptive_ftm`) | yes | yes | yes | yes | no [9] | no [9] | no [6] |
 | restart() at a discontinuity (`stepper_restart`) | yes | yes | yes | yes | yes | no [1] | no [6] |
 | checkpoints (state_to_bytes round trip) (`checkpoint`) | yes | yes | yes | yes | yes | no [1] | no [6] |
 | graded start in a stepper (`stepper_graded`) | no [11] | no [11] | no [11] | no [11] | no [11] | no [11] | no [6] |
@@ -293,7 +293,7 @@ Registry: 3234 cells (1571 yes, 1635 no, 28 partial) over 6 model kinds, 11 meth
 6. hybrid-sn is steady only: no transient, stepper or quasi-static march (transient methods: diffusion, sp1-sp7, sdp1-sdp3, sn, sn-2d1d)
 7. anisotropic S_N transients need engine='levels' (the GPU default; SN(engine='levels') on the CPU): the CPU default 'lu' engine's transient path is isotropic
 8. per-material kinetics (velocities, beta per material) are diffusion only
-9. the FTM schemes and adaptive FTM are diffusion only (the frozen diffusion loop garnet.reference.diffusion_loop runs them)
+9. the FTM schemes and adaptive FTM run for diffusion and SP_N/SDP_N, not for S_N or 2D/1D
 10. a graded start-up (startup='graded') does not combine with adaptive control (adaptive=AdaptiveBDF(...): the controller chooses the widths)
 11. a graded start-up sets the step widths, which a stepper's host chooses: it belongs to transient() (call stepper.restart() at an event)
 12. quasi-static shapes are not available for sn-2d1d (diffusion, sp1-sp7, sdp1-sdp3, sn)
@@ -328,19 +328,19 @@ Registry: 3234 cells (1571 yes, 1635 no, 28 partial) over 6 model kinds, 11 meth
 | BDF2-BDF6 (`scheme_bdf`) | yes | yes | yes | yes | yes | yes | no [6] |
 | Crank-Nicolson (`scheme_cn`) | yes | yes | yes | yes | yes | yes | no [6] |
 | theta-method (`scheme_theta`) | yes | yes | yes | yes | yes | yes | no [6] |
-| FTM schemes (`scheme_ftm`) | yes | no [10] | no [10] | no [10] | no [10] | no [10] | no [6] |
+| FTM schemes (`scheme_ftm`) | yes | yes | yes | yes | no [10] | no [10] | no [6] |
 | explicit list of step widths (`width_list`) | yes | yes | yes | yes | yes | yes | no [6] |
 | graded BDF3/BDF4 start (`graded_start`) | yes | yes | yes | yes | yes | yes | no [6] |
 | event_times (exact step end, history restart) (`events`) | yes | yes | yes | yes | yes | yes | no [6] |
 | graded start after each event (`events_graded`) | yes | yes | yes | yes | yes | yes | no [6] |
 | adaptive BDF, automatic order (`adaptive_bdf`) | yes | yes | yes | yes | yes | yes | no [6] |
 | adaptive BDF with events (`adaptive_events`) | yes | yes | yes | yes | yes | yes | no [6] |
-| adaptive FTM (`adaptive_ftm`) | yes | no [10] | no [10] | no [10] | no [10] | no [10] | no [6] |
+| adaptive FTM (`adaptive_ftm`) | yes | yes | yes | yes | no [10] | no [10] | no [6] |
 | graded start under adaptive control (`graded_adaptive`) | no [11] | no [11] | no [11] | no [11] | no [11] | no [11] | no [6] |
 | stepper(): fixed steps (`stepper`) | yes | yes | yes | yes | yes | yes | no [6] |
 | host width changes (`stepper_widths`) | yes | yes | yes | yes | yes | yes | no [6] |
 | adaptive BDF windows (`stepper_adaptive`) | yes | yes | yes | yes | yes | yes | no [6] |
-| adaptive FTM windows (`stepper_adaptive_ftm`) | yes | no [10] | no [10] | no [10] | no [10] | no [10] | no [6] |
+| adaptive FTM windows (`stepper_adaptive_ftm`) | yes | yes | yes | yes | no [10] | no [10] | no [6] |
 | restart() at a discontinuity (`stepper_restart`) | yes | yes | yes | yes | yes | yes | no [6] |
 | checkpoints (state_to_bytes round trip) (`checkpoint`) | yes | yes | yes | yes | yes | yes | no [6] |
 | graded start in a stepper (`stepper_graded`) | no [12] | no [12] | no [12] | no [12] | no [12] | no [12] | no [6] |
@@ -369,7 +369,7 @@ Registry: 3234 cells (1571 yes, 1635 no, 28 partial) over 6 model kinds, 11 meth
 7. anisotropic S_N transients need engine='levels' (the GPU default; SN(engine='levels') on the CPU): the CPU default 'lu' engine's transient path is isotropic
 8. the 2D/1D transient takes isotropic scattering only
 9. per-material kinetics (velocities, beta per material) are diffusion only
-10. the FTM schemes and adaptive FTM are diffusion only (the frozen diffusion loop garnet.reference.diffusion_loop runs them)
+10. the FTM schemes and adaptive FTM run for diffusion and SP_N/SDP_N, not for S_N or 2D/1D
 11. a graded start-up (startup='graded') does not combine with adaptive control (adaptive=AdaptiveBDF(...): the controller chooses the widths)
 12. a graded start-up sets the step widths, which a stepper's host chooses: it belongs to transient() (call stepper.restart() at an event)
 13. quasi-static shapes are not available for sn-2d1d (diffusion, sp1-sp7, sdp1-sdp3, sn)
@@ -405,14 +405,14 @@ Registry: 3234 cells (1571 yes, 1635 no, 28 partial) over 6 model kinds, 11 meth
 | BDF2-BDF6 (`scheme_bdf`) | yes | yes | yes | yes | yes | partial [1] | no [2] |
 | Crank-Nicolson (`scheme_cn`) | yes | yes | yes | yes | yes | partial [1] | no [2] |
 | theta-method (`scheme_theta`) | yes | yes | yes | yes | yes | partial [1] | no [2] |
-| FTM schemes (`scheme_ftm`) | yes | no [11] | no [11] | no [11] | no [11] | no [11] | no [2] |
+| FTM schemes (`scheme_ftm`) | yes | yes | yes | yes | no [11] | no [11] | no [2] |
 | explicit list of step widths (`width_list`) | yes | yes | yes | yes | yes | partial [1] | no [2] |
 | graded BDF3/BDF4 start (`graded_start`) | yes | yes | yes | yes | yes | partial [1] | no [2] |
 | event_times (exact step end, history restart) (`events`) | yes | yes | yes | yes | yes | partial [1] | no [2] |
 | graded start after each event (`events_graded`) | yes | yes | yes | yes | yes | partial [1] | no [2] |
 | adaptive BDF, automatic order (`adaptive_bdf`) | yes | yes | yes | yes | yes | partial [1] | no [2] |
 | adaptive BDF with events (`adaptive_events`) | yes | yes | yes | yes | yes | partial [1] | no [2] |
-| adaptive FTM (`adaptive_ftm`) | yes | no [11] | no [11] | no [11] | no [11] | no [11] | no [2] |
+| adaptive FTM (`adaptive_ftm`) | yes | yes | yes | yes | no [11] | no [11] | no [2] |
 | graded start under adaptive control (`graded_adaptive`) | no [12] | no [12] | no [12] | no [12] | no [12] | no [12] | no [2] |
 | stepper(): fixed steps (`stepper`) | no [13] | no [13] | no [13] | no [13] | no [13] | no [13] | no [13] |
 | host width changes (`stepper_widths`) | no [13] | no [13] | no [13] | no [13] | no [13] | no [13] | no [13] |
@@ -447,7 +447,7 @@ Registry: 3234 cells (1571 yes, 1635 no, 28 partial) over 6 model kinds, 11 meth
 8. per-material kinetics (velocities, beta per material) are diffusion only
 9. precursor drift needs a Grid or a TriGrid (unstructured meshes: not yet)
 10. MeshModel.transient takes materials_at or at, not state_at (cached models)
-11. the FTM schemes and adaptive FTM are diffusion only (the frozen diffusion loop garnet.reference.diffusion_loop runs them)
+11. the FTM schemes and adaptive FTM run for diffusion and SP_N/SDP_N, not for S_N or 2D/1D
 12. a graded start-up (startup='graded') does not combine with adaptive control (adaptive=AdaptiveBDF(...): the controller chooses the widths)
 13. MeshModel.stepper() is not available: no coupling-host stepper on unstructured meshes (MeshModel.transient() marches)
 14. quasi-static marching is not available on MeshModel

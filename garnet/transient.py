@@ -36,7 +36,6 @@ import copy
 import time
 from contextlib import nullcontext
 from dataclasses import dataclass, field
-from enum import Enum, auto
 
 import numpy as np
 
@@ -400,24 +399,42 @@ def _time_typed(*, deprecate_loose):
     return deco
 
 
-def _shared_step_driver(step_driver, step_solver, ftm_kwargs, adaptive_bdf, adaptive_ftm):
-    """Whether ``step_driver`` asks for the shared within-step driver
-    (:class:`garnet._step_kernel.FixedPointDriver`); refuses what has no
+def _shared_step_driver(step_driver, step_solver, adaptive_bdf, adaptive_ftm):
+    """Whether the steps run on the shared within-step driver
+    (:class:`garnet._step_kernel.FixedPointDriver`): every fixed-point step
+    unless ``step_driver="own"``. An explicit ``"shared"`` refuses what has no
     fixed-point step for it to run."""
-    if step_driver not in ("own", "shared"):
+    if step_driver not in (None, "own", "shared"):
         raise ValueError(f"step_driver must be 'own' or 'shared', not {step_driver!r}")
+    if step_driver is None:
+        return str(step_solver).lower() != "monolithic"
     if step_driver == "own":
         return False
     if str(step_solver).lower() == "monolithic":
         raise Unsupported("step_driver='shared' is the fixed-point step's: a monolithic step "
                           "(step_solver='monolithic') does not iterate on the fission source")
-    for name, given in (("adaptive_bdf", adaptive_bdf), ("adaptive_ftm", adaptive_ftm),
-                        ("FTM frequency_iterations",
-                         (ftm_kwargs or {}).get("frequency_iterations") or None)):
+    for name, given in (("adaptive_bdf", adaptive_bdf), ("adaptive_ftm", adaptive_ftm)):
         if given is not None:
             raise Unsupported(f"step_driver='shared' does not support {name}, which needs "
                               f"step_solver='monolithic'")
     return True
+
+
+def _check_adaptive_ftm(solver, step_solver, time_scheme, time_weight, ftm_kwargs,
+                        bdf_startup="uniform"):
+    """What the step-doubling controller needs of a diffusion solve."""
+    if str(step_solver).lower() != "monolithic":
+        raise ValueError("adaptive_ftm currently requires step_solver='monolithic'")
+    _check_doubling_scheme(solver, make_time_scheme(time_scheme, time_weight,
+                                                    ftm_kwargs=ftm_kwargs), bdf_startup)
+
+
+def _check_doubling_scheme(solver, scheme, bdf_startup="uniform"):
+    """The schemes the step-doubling controller takes (every method)."""
+    if not isinstance(scheme, (ExponentialTheta, ExponentialBDF2)):
+        raise ValueError("adaptive_ftm requires ftm2 or ftm-bdf2")
+    if bdf_startup != "uniform":
+        _refuse_graded_adaptive(solver)
 
 
 def _requests_ftm(time_scheme, time_weight, ftm_kwargs, adaptive_ftm):
@@ -433,13 +450,9 @@ class _DiffusionMarch:
     """The closures of one diffusion march (TransientSolver.solve with
     ``_march_only=True``): what :class:`DiffusionTransientStepper` drives."""
     step_once: object
-    running: object
     capture: object
     restore: object
     set_target: object
-    set_horizon: object
-    restart_now: object
-    adaptive: bool
     result: object
     step_count: object
     time: object
@@ -453,114 +466,11 @@ class _DiffusionMarch:
     step_iterations: object = None   # the accepted steps' iteration counts
     feedback_iterations: object = None  # ... and their feedback iteration counts
     startup_prediction: object = None  # startup_prediction(h): flux + precursors
-
-
-class _TrialPhase(Enum):
-    FULL_STEP = auto()
-    FIRST_HALF = auto()
-    SECOND_HALF = auto()
-
-
-@dataclass
-class _ExponentialAttempt:
-    """An accepted-state snapshot and the provisional step-doubling trajectory.
-
-    Flux arrays are copied at capture because group solves update them in
-    place. Precursor/source arrays are replaced by each solve, so their saved
-    references remain valid. Scheme history is copied separately on restore.
-    """
-
-    width: float
-    end: float
-    accepted_flux: list
-    accepted_precursors: list
-    accepted_precursor_history: list
-    accepted_source: object
-    previous_source: object
-    scheme_state: dict
-    phase: _TrialPhase = _TrialPhase.FULL_STEP
-    iterations: int = 0
-    solves: int = 0
-    trials: list = field(default_factory=list)
-    active_trial_offset: int = 0
-    estimator: str = "step-doubling"
-    estimator_reason: str = ""
-    history_eligible: bool = False
-    coarse: list | None = None
-    midpoint: list | None = None
-    midpoint_power: float | None = None
-
-    @property
-    def accepted_state(self):
-        return self.accepted_flux + self.accepted_precursors
-
-
-@dataclass
-class _TrialError:
-    state: float
-    output: float
-    maximum: float
-    state_blocks: list
-    output_blocks: list
-    diagnostic: dict
-
-
-@dataclass
-class _ExponentialErrorControl:
-    """State and output defects for a provisional exponential trajectory."""
-
-    rtol: float
-    atol: float
-    weights: object
-    output_rtol: float | None
-    output_atol: float
-
-    def estimate(self, attempt, fine_state, history, *, current_power,
-                 previous_power, valid_population):
-        active_trials = attempt.trials[attempt.active_trial_offset:]
-        history_blocks = None
-        if (attempt.history_eligible and attempt.midpoint is not None
-                and all(trial["order"] == 2 for trial in active_trials)):
-            prediction = physical_history_prediction(
-                history["state"], attempt.accepted_state,
-                attempt.midpoint, half_width=0.5 * attempt.width,
-                previous_half_width=history["half_width"])
-            history_blocks = physical_state_errors(
-                fine_state, prediction, attempt.accepted_state,
-                rtol=self.rtol, atol=self.atol, weights=self.weights)
-        if attempt.estimator == "history":
-            block_errors = history_blocks if history_blocks is not None else [np.inf] * (len(fine_state))
-        else:
-            block_errors = physical_state_errors(
-                fine_state, attempt.coarse,
-                attempt.accepted_state,
-                rtol=self.rtol, atol=self.atol, weights=self.weights)
-        estimator_diagnostic = dict(method=attempt.estimator,
-            reason=attempt.estimator_reason, history_error_blocks=history_blocks)
-        state_error = max(block_errors) if valid_population else np.inf
-        output_blocks = []
-        if self.output_rtol is not None:
-            if attempt.midpoint is not None:
-                chord = [0.5 * (start + end) for start, end in zip(
-                    attempt.accepted_state, fine_state)]
-                output_blocks = physical_state_errors(
-                    attempt.midpoint, chord, attempt.midpoint,
-                    rtol=self.output_rtol, atol=self.output_atol,
-                    weights=self.weights)
-                # Power can curve even for constant flux when the
-                # fission coefficients change. Check its own chord.
-                midpoint_power = attempt.midpoint_power
-                power_defect = abs(midpoint_power - 0.5 * (previous_power + current_power))
-                power_scale = self.output_atol + self.output_rtol * abs(midpoint_power)
-                power_error = (power_defect / power_scale if power_scale > 0.0
-                               else 0.0 if power_defect == 0.0 else np.inf)
-                output_blocks.append(power_error if np.isfinite(power_error) else np.inf)
-            else:
-                output_blocks = [np.inf] * (len(fine_state) + 1)
-        output_error = max(output_blocks, default=0.0)
-        local_error = max(state_error, output_error)
-        return _TrialError(state_error, output_error, local_error,
-                           block_errors, output_blocks, estimator_diagnostic)
+    set_provisional: object = None   # a controller's trial steps (no refusal)
+    merge_steps: object = None       # merge_steps(count, width): one record
+    population: object = None        # the neutron population of the current flux
+    volume_weights: object = None    # cell weights of an error norm
+    time_orders: object = None       # the accepted steps' orders
 
 
 @dataclass
@@ -636,8 +546,9 @@ class TransientResult:
     # (flow-weighted mean) concentrations at t = 0 and every accepted step.
     precursor_inlet: list = field(default_factory=list)
     precursor_outlet: list = field(default_factory=list)
-    # step_driver="shared": the driver's safeguards that acted (cycle_switches,
-    # rebalance_relaxations, anderson_restarts); empty with "own".
+    # Diffusion on the shared step driver (its default): the safeguards that acted (cycle_switches,
+    # rebalance_relaxations, rebalance_fallbacks, anderson_restarts); empty with
+    # step_driver="own" and with monolithic steps.
     step_driver_counts: dict = field(default_factory=dict)
 
     @property
@@ -952,7 +863,7 @@ class TransientSolver:
               max_feedback_iterations: int = 12,
               verbose: bool = False,
               adaptive_ftm: dict | None = None,
-              step_driver: str = "own",
+              step_driver: str | None = None,
               _march_only: bool = False) -> TransientResult:
         """March from the steady state at t=0 to ``t_end``.
 
@@ -1073,7 +984,7 @@ class TransientSolver:
             order 2.01 on widths alternating 0.6 h / 1.4 h).
         time_weight : legacy theta-method weight; it cannot be combined with a
             named BDF scheme.
-        ftm_kwargs : experimental diffusion-only frequency-transform controls:
+        ftm_kwargs : experimental frequency-transform controls (SP_N/SDP_N too):
             ``frequency=None`` estimates one shared rate from accepted neutron
             populations; a finite prescribed rate enables verification and
             zero-frequency controls. ``max_exponent=0.5`` bounds abs(omega*dt);
@@ -1208,28 +1119,18 @@ class TransientSolver:
             the C5G7-TD and TWIGL validations, which have not been re-measured;
             the HP-MR benchmark harness passes 6 explicitly. Raising the default
             is the right change once those are checked.
-        step_driver : ``"own"`` (default) iterates the fixed-point step in this
-            loop; ``"shared"`` hands it to the transport steppers' driver
-            (:class:`garnet._step_kernel.FixedPointDriver`), the same
-            iteration for ``anderson_depth >= 2``; with ``anderson_depth=1``
-            it also switches a Picard 2-cycle to Anderson over two pairs and
-            relaxes an overshooting rebalance (``result.step_driver_counts``).
-            The FTM schemes then march on :func:`garnet.time_march.march` too,
-            not on the frozen loop. A monolithic step, and what needs one
-            (the adaptive controllers, FTM frequency refinement), is refused.
-        initial_steady : optional compatible time-zero diffusion eigenpair.
-            Supplying it skips the repeated eigenvalue solve and starts from
-            its flux and k_eff. The caller owns physical compatibility: it must
-            have been solved on this grid with ``problem_at(0)`` and the same
-            state-dependent cross sections. Shape, group count, convergence,
-            and finiteness are validated here. This is primarily the hand-off
-            from a just-converged coupled hot equilibrium.
-        initial_precursors : optional normalized spatial precursor fields,
-            shape ``(n_families, *grid.shape)``. These must use the same
-            normalization as ``initial_steady.flux`` after its fission source
-            is normalized to ``P(0)=1``. Supplying them carries delayed-source
-            history across an IQS macro interval; omitting them initializes the
-            critical equilibrium fields.
+        step_driver : who iterates the fixed-point step. ``"shared"`` (the
+            default, 2026-12-29): the transport steppers' driver
+            (:class:`garnet._step_kernel.FixedPointDriver`). ``"own"``: this
+            loop's iteration, the default until then, kept for one release;
+            the FTM schemes then run on the frozen loop. The two are the same
+            iteration, except where the driver's safeguards act
+            (``result.step_driver_counts``): with ``anderson_depth=1`` it
+            switches a Picard 2-cycle to Anderson over two pairs and relaxes
+            an overshooting rebalance; with ``anderson_depth >= 2`` it gives
+            up, for the rest of the step, a rebalance that does not apply (a
+            prompt-supercritical step). A monolithic step has no such
+            iteration: naming ``"shared"`` with it is refused.
         """
         xp, kin = self.xp, self.kinetics
         beta, lam = kin.beta, kin.decay
@@ -1263,16 +1164,16 @@ class TransientSolver:
         # None: rebalance the steps whose field moves (precursor drift) only
         rebalance = None if rebalance is None else bool(rebalance)
         step_owner = step_iteration = None
-        if _shared_step_driver(step_driver, step_solver, ftm_kwargs, adaptive_bdf,
-                               adaptive_ftm):
+        if _shared_step_driver(step_driver, step_solver, adaptive_bdf, adaptive_ftm):
             from ._step_kernel import FixedPointDriver
             step_owner = FixedPointOwner()
             step_iteration = FixedPointDriver(step_owner, tol_step=tol_step,
                                               max_sweeps=max_sweeps,
                                               anderson_depth=anderson_depth)
         if is_ftm and scheme.frequency_iterations:
-            if step_solver != "monolithic":
-                raise ValueError("frequency refinement currently requires monolithic steps")
+            if step_solver != "monolithic" and step_iteration is None:
+                raise ValueError("frequency refinement currently requires monolithic steps "
+                                 "or step_driver='shared'")
             if self.feedback_iteration is not None:
                 raise ValueError("frequency refinement with implicit feedback is not yet supported")
         if step_solver == "monolithic" and not self.symmetric_operator:
@@ -1309,8 +1210,8 @@ class TransientSolver:
             raise ValueError(f"unknown multigroup_kwargs: {unknown_mg}")
         # The schedule and the adaptive BDF controller are garnet.time_march's
         # (2026-12-11: the loop's own were retired; TransientSolver.solve and
-        # DiffusionTransientStepper drive this step body from there). The
-        # loop keeps the FTM family's adaptive controller (adaptive_ftm).
+        # DiffusionTransientStepper drive this step body from there), and since
+        # 2026-12-29 the FTM family's step-doubling controller too.
         if adaptive_bdf is not None:
             raise ValueError("adaptive_bdf runs on garnet.time_march (TransientSolver.solve, "
                              "DiffusionTransientStepper): the loop's own BDF controller "
@@ -1318,125 +1219,39 @@ class TransientSolver:
         if bdf_startup != "uniform":
             raise ValueError("bdf_startup is garnet.time_march's schedule: this step body "
                              "takes the widths it is given")
-        ftm_adaptive = adaptive_ftm is not None
-        adaptive_name = "adaptive_ftm"
-        adaptive_kw = None if adaptive_ftm is None else dict(adaptive_ftm)
-        adaptive = adaptive_kw is not None
-        ftm_output_rtol = None
-        ftm_output_atol = 0.0
-        ftm_estimator = "step-doubling"
-        if adaptive:
-            allowed_adaptive = {
-                "rtol", "atol", "min_dt", "max_dt", "safety", "floor",
-                "min_factor", "max_factor", "max_rejections",
-                "rejection_strategy", "reject_max_factor",
-                "output_rtol", "output_atol", "estimator",
-            }
-            unknown = sorted(set(adaptive_kw) - allowed_adaptive)
-            if unknown:
-                raise ValueError(f"unknown {adaptive_name} controls: {unknown}")
-            if np.ndim(dt) != 0:
-                raise ValueError(f"{adaptive_name} requires a scalar initial dt")
-            if step_solver != "monolithic":
-                raise ValueError(f"{adaptive_name} currently requires "
-                                 "step_solver='monolithic'")
-            ftm_estimator = adaptive_kw.get("estimator", "step-doubling")
-            if ftm_estimator not in ("step-doubling", "history", "history-audit"):
-                raise ValueError("adaptive_ftm estimator must be step-doubling, history or history-audit")
-            if not isinstance(scheme, (ExponentialTheta, ExponentialBDF2)):
-                raise ValueError("adaptive_ftm requires ftm2 or ftm-bdf2")
-            if (self.feedback_iteration is not None
-                    or self.adaptive_error_state is not None
-                    or self.adaptive_order_error_state is not None
-                    or self.adaptive_order_callback is not None):
-                raise ValueError("adaptive_ftm does not yet support external feedback/state")
-            initial_dt = float(dt)
-            if (not np.isfinite(t_end) or t_end < 0.0
-                    or not np.isfinite(initial_dt) or initial_dt <= 0.0):
-                raise ValueError("adaptive t_end/dt must be finite and positive")
-            adaptive_rtol = float(adaptive_kw.get("rtol", 1e-3))
-            adaptive_atol = float(adaptive_kw.get("atol", 0.0))
-            adaptive_norm = adaptive_kw.get("error_norm", "blockwise")
-            if adaptive_norm not in BDF.error_norms:
-                raise ValueError(f"{adaptive_name} error_norm must be one of {BDF.error_norms}")
-            if not np.isfinite(adaptive_rtol) or adaptive_rtol <= 0.0:
-                raise ValueError(f"{adaptive_name} rtol must be finite and positive")
-            if not np.isfinite(adaptive_atol) or adaptive_atol < 0.0:
-                raise ValueError(f"{adaptive_name} atol must be finite and non-negative")
-            if ftm_adaptive:
-                if "output_atol" in adaptive_kw and adaptive_kw.get("output_rtol") is None:
-                    raise ValueError("adaptive_ftm output_atol requires output_rtol")
-                if adaptive_kw.get("output_rtol") is not None:
-                    ftm_output_rtol = float(adaptive_kw["output_rtol"])
-                    ftm_output_atol = float(adaptive_kw.get("output_atol", 0.0))
-                    if not np.isfinite(ftm_output_rtol) or ftm_output_rtol <= 0.0:
-                        raise ValueError("adaptive_ftm output_rtol must be finite and positive")
-                    if not np.isfinite(ftm_output_atol) or ftm_output_atol < 0.0:
-                        raise ValueError("adaptive_ftm output_atol must be finite and non-negative")
-            adaptive_min_dt = float(adaptive_kw.get(
-                "min_dt", max(1e-12, initial_dt * 1e-4)))
-            adaptive_max_dt = float(adaptive_kw.get(
-                "max_dt", max(initial_dt, t_end if t_end > 0.0 else initial_dt)))
-            if (not np.isfinite(adaptive_min_dt) or adaptive_min_dt <= 0.0
-                    or not np.isfinite(adaptive_max_dt)
-                    or adaptive_max_dt < adaptive_min_dt):
-                raise ValueError(f"{adaptive_name} min_dt/max_dt are invalid")
-            max_rejections = int(adaptive_kw.get("max_rejections", 20))
-            if max_rejections < 1:
-                raise ValueError(f"{adaptive_name} max_rejections must be positive")
-            controller = BDFStepController(
-                safety=adaptive_kw.get("safety", 1.25),
-                floor=adaptive_kw.get("floor", 1e-6),
-                min_factor=adaptive_kw.get("min_factor", 0.2),
-                max_factor=adaptive_kw.get("max_factor", 1.2 if ftm_adaptive else 5.0),
-                rejection_strategy=adaptive_kw.get(
-                    "rejection_strategy", "error" if ftm_adaptive else "half"),
-                reject_max_factor=adaptive_kw.get(
-                    "reject_max_factor", 0.5),
-            )
-            automatic_order = False      # FTM: no order selection
-            # Dynamic stepping owns its target sequence. Fixed schedules keep
-            # the old arrays bit-for-bit so the validated path is unchanged.
-            target_times = np.empty(0)
-            step_widths = np.empty(0)
-            n_steps = 0
-            dt_step = min(initial_dt, adaptive_max_dt,
-                          t_end if t_end > 0.0 else initial_dt)
-        else:
-            target_times, step_widths = _step_schedule(t_end, dt)
-            n_steps = len(step_widths)
-            dt_step = (float(step_widths[0]) if n_steps else float(dt))
+        if adaptive_ftm is not None:
+            raise ValueError("adaptive_ftm runs on garnet.time_march (TransientSolver.solve, "
+                             "DiffusionTransientStepper): AdaptiveDoublingMarch")
+        target_times, step_widths = _step_schedule(t_end, dt)
+        n_steps = len(step_widths)
+        dt_step = (float(step_widths[0]) if n_steps else float(dt))
         # (2026-12-16: no refusal of the theta-method on explicit widths here:
         # ThetaMethod.prepare_step rescales its carried explicit half to a new
         # width, as the SP_N and S_N steppers use it; one width rule for every
         # method, review 2026-12-15 section 5)
         restart_steps = set()
-        restart_times = np.empty(0)
+        # those whose history restart_next has restarted already: not again in
+        # the step, which after a restore would seed FTM2's derivative (and
+        # the FTM population) from the discarded trial's fields and width
+        history_restarted = set()
         if bdf_restart_times is not None:
             restart_times = np.asarray(bdf_restart_times, dtype=float)
             if restart_times.ndim != 1 or not np.all(np.isfinite(restart_times)):
                 raise ValueError("bdf_restart_times must be a finite 1D sequence")
-            if adaptive:
-                if np.any(restart_times <= 0.0) or np.any(restart_times >= t_end):
-                    raise ValueError("adaptive BDF restart times must lie inside "
-                                     "(0, t_end)")
-                restart_times = np.unique(np.sort(restart_times))
-            else:
-                for event in restart_times:
-                    matches = np.flatnonzero(np.isclose(
-                        target_times, event, rtol=1e-12,
-                        atol=1e-14 * max(1.0, abs(event))))
-                    if matches.size != 1:
-                        raise ValueError(
-                            f"BDF restart time {event:g} must coincide with a step end")
-                    # The event endpoint belongs to the old smooth segment
-                    # (problem_at(t_e) is its left limit), so history is
-                    # discarded before the step LEAVING it -- the adaptive
-                    # convention. Restarting the step that ends at the event
-                    # instead let the next BDF difference across the kink
-                    # (first order). Step numbers are one-based.
-                    restart_steps.add(int(matches[0]) + 2)
-        alignment_times = np.empty(0)
+            for event in restart_times:
+                matches = np.flatnonzero(np.isclose(
+                    target_times, event, rtol=1e-12,
+                    atol=1e-14 * max(1.0, abs(event))))
+                if matches.size != 1:
+                    raise ValueError(
+                        f"BDF restart time {event:g} must coincide with a step end")
+                # The event endpoint belongs to the old smooth segment
+                # (problem_at(t_e) is its left limit), so history is
+                # discarded before the step LEAVING it -- the adaptive
+                # convention. Restarting the step that ends at the event
+                # instead let the next BDF difference across the kink
+                # (first order). Step numbers are one-based.
+                restart_steps.add(int(matches[0]) + 2)
         if step_alignment_times is not None:
             alignment_times = np.asarray(step_alignment_times, dtype=float)
             if (alignment_times.ndim != 1
@@ -1447,16 +1262,13 @@ class TransientSolver:
                 raise ValueError(
                     "step_alignment_times must lie inside (0, t_end)")
             alignment_times = np.unique(np.sort(alignment_times))
-            if not adaptive:
-                for event in alignment_times:
-                    if not np.any(np.isclose(
-                            target_times, event, rtol=1e-12,
-                            atol=1e-14 * max(1.0, abs(event)))):
-                        raise ValueError(
-                            f"step alignment time {event:g} must coincide "
-                            "with a step end")
-        stop_times = np.unique(np.concatenate(
-            (restart_times, alignment_times)))
+            for event in alignment_times:
+                if not np.any(np.isclose(
+                        target_times, event, rtol=1e-12,
+                        atol=1e-14 * max(1.0, abs(event)))):
+                    raise ValueError(
+                        f"step alignment time {event:g} must coincide "
+                        "with a step end")
         scheme.prepare_step(1, dt_step)
         synchronize(xp)
         t0 = time.perf_counter()
@@ -1714,17 +1526,19 @@ class TransientSolver:
                 rates.append(rhs - loss + shift[g]*phi[g])
             return rates
 
+        def physical_derivative(rates, inverse_speed):
+            """du/dt per group from the neutron rates (1/v) du/dt."""
+            derivatives = [rate / inverse for rate, inverse in zip(rates, inverse_speed)]
+            if ftm_active is not None:
+                derivatives = [xp.where(ftm_active, d, 0.0) for d in derivatives]
+            return derivatives
+
         def seed_exponential_derivative():
             """Seed FTM2's physical neutron derivative from accepted fields."""
             if not isinstance(scheme, ExponentialTheta):
                 return
-            derivatives = []
-            for g, rate in enumerate(neutron_rates(fission_source)):
-                derivative = rate / population_mass[g]
-                if ftm_active is not None:
-                    derivative = xp.where(ftm_active, derivative, 0.0)
-                derivatives.append(derivative)
-            scheme.seed_derivative(derivatives, beta)
+            scheme.seed_derivative(physical_derivative(neutron_rates(fission_source),
+                                                       population_mass), beta)
 
         def startup_rates(t_start, step_width):
             """Right-limit rates at an accepted state with no BDF history.
@@ -1811,62 +1625,12 @@ class TransientSolver:
         time_orders: list[int] = []
         feedback_its: list[int] = []
         accepted_widths: list[float] = []
-        local_errors: list[float] = []
-        order_candidate_errors: list[dict[int, float]] = []
-        next_time_orders: list[int] = []
-        rejected_errors: list[float] = []
-        rejected_times: list[float] = []
-        rejected_widths: list[float] = []
-        rejected_orders: list[int] = []
-        rejected_step_its: list[int] = []
-        rejected_feedback_its: list[int] = []
-        rejection_streak = 0
-        next_adaptive_dt = dt_step
-        restarted_events: set[float] = set()
         source_weights: list[float] = []
         frequencies: list[float] = []
         frequency_refinements: list[int] = []
         frequency_log_defects: list[float | None] = []
         ftm_fallback_reasons: list[str] = []
         precursor_productions: list[str | None] = []
-        local_error_blocks = []
-        rejected_error_blocks = []
-        output_error_blocks = []
-        rejected_output_error_blocks = []
-        ftm_trial_diagnostics = []
-        rejected_ftm_trial_diagnostics = []
-        ftm_estimator_diagnostics = []
-        rejected_ftm_estimator_diagnostics = []
-        ftm_history = None
-        ftm_attempt = None
-        error_weights = None
-        if ftm_adaptive:
-            error_weights = xp.ones(self.grid.shape, dtype=self.dtype)
-            if vol_w is not None:
-                error_weights *= vol_w
-            if self.active is not None:
-                error_weights *= xp.asarray(self.active)
-
-        error_control = (_ExponentialErrorControl(
-            adaptive_rtol, adaptive_atol, error_weights, ftm_output_rtol, ftm_output_atol)
-            if ftm_adaptive else None)
-
-        def restore_ftm_attempt(attempt):
-            """Restore accepted physical and temporal history after a trial.
-
-            Spatial setups are rebuilt at the next trial time. Krylov work
-            counters intentionally survive rollback and include every solve.
-            """
-            nonlocal precursors, precursor_history, fission_source, previous_fission_source, last_upd
-            for g in range(G):
-                phi[g][...] = attempt.accepted_flux[g]
-            precursors = attempt.accepted_precursors
-            precursor_history = list(attempt.accepted_precursor_history)
-            fission_source, previous_fission_source = attempt.accepted_source, attempt.previous_source
-            scheme.__dict__.clear()
-            scheme.__dict__.update(copy.deepcopy(attempt.scheme_state))
-            last_upd = object()  # Invalidate fields, kinetics and time setup.
-
         def accepted_flux_copy():
             """Snapshot handed to on_step; the solver overwrites its flux next step.
 
@@ -1887,7 +1651,7 @@ class TransientSolver:
                 ftm_fallback_reasons.append(scheme.fallback_reason)
                 precursor_productions.append(getattr(scheme, "step_production", None))
                 population = neutron_population()
-                if not np.isfinite(population) or population <= 0.0:
+                if not provisional and (not np.isfinite(population) or population <= 0.0):
                     raise RuntimeError(
                         "FTM produced a non-positive or non-finite neutron population; "
                         "reduce the step width")
@@ -1970,20 +1734,9 @@ class TransientSolver:
             if self.on_step is not None:
                 self.on_step(t, accepted_flux_copy(), power[-1])
 
-        def next_stop(after):
-            """The next stop (event, alignment time, a stepper's window end or
-            t_end) beyond ``after``."""
-            limit = float(t_end)
-            if external_horizon is not None and external_horizon > after + 1e-14:
-                limit = min(limit, external_horizon)
-            future_events = stop_times[stop_times > after + 1e-14]
-            if future_events.size:
-                limit = min(limit, float(future_events[0]))
-            return limit
-
         n = 1
         external_target = None
-        external_horizon = None              # adaptive stepper: the window end
+        provisional = False                  # a controller's trial (set_provisional)
         # The march loop's body is step_once (one pass: one accepted step, or a
         # rejected / half-step trial). It runs in solve's scope -- every name it
         # binds is solve's (nonlocal), exactly as when it was the loop body.
@@ -1991,25 +1744,15 @@ class TransientSolver:
         _ = None
         a0_n = None
         accepted = None
-        accepted_phi = None
         accepted_source = None
-        active_trials = None
         amplitude = None
         anderson_used = None
-        attempt = None
-        block_errors = None
         callback_phi = None
-        candidate = None
-        candidate_corrected = None
-        candidate_errors = None
-        candidate_predicted = None
-        candidates = None
         carried_flux = None
         change = None
         change_prev = None
         coefficient_key = None
         confirming = None
-        corrected_error_state = None
         coupled_it = None
         delayed_sources = None
         delta = None
@@ -2017,147 +1760,56 @@ class TransientSolver:
         dt_changed = None
         emission_total = None
         endpoint = None
-        estimate = None
-        estimator_diagnostic = None
-        external_corrected = None
-        extra_c = None
-        extra_corrected = None
-        extra_p = None
-        extra_predicted = None
         f = None
         fields_changed = None
         fixed_total = None
-        higher = None
         hist = None
-        k_c = None
-        k_c_q = None
-        k_p = None
-        k_p_q = None
-        limit = None
-        local_error = None
-        macro_width = None
         mix_m = None
         mix_w = None
         next_dt = None
-        next_order_n = None
         order_changed = None
         outer_total = None
-        output_blocks = None
-        output_error = None
         phase = None
         phi_stack = None
         population = None
-        predicted_error_state = None
-        predicted_phi = None
         predicted_precursors = None
         probe = None
-        proposed_dt = None
-        ratio = None
-        reason = None
-        refinement_population = None
-        rhs_scale = None
         rtol = None
         rtol_floor = None
         spec = None
         start_source = None
-        state_error = None
         sweep = None
         t = None
         t_start = None
-        term = None
         theta_restart = None
         time_order_n = None
         trial_precursors = None
         upd = None
-        valid_population = None
-        w = None
         w_delta = None
 
         def step_once():
-            nonlocal G_S, _, a0, a0_n, accepted, accepted_phi, accepted_source
-            nonlocal active_trials, amplitude, anderson_used, attempt, block_errors
-            nonlocal callback_phi, candidate, candidate_corrected, candidate_errors
-            nonlocal candidate_predicted, candidates, carried_flux, change
-            nonlocal change_prev, coarse_setups, coefficient_key, confirming
-            nonlocal corrected_error_state, coupled_it, delayed_sources, delta, denom
-            nonlocal dt_changed, dt_step, emission_total, endpoint, estimate
-            nonlocal estimator_diagnostic, event, external_corrected, extra_c
-            nonlocal extra_corrected, extra_p, extra_predicted, f, fields_changed
-            nonlocal fission_source, fixed_total, ftm_attempt, ftm_history, g, higher
-            nonlocal hist, inner_total, k_c, k_c_q, k_p, k_p_q, last, last_upd, limit
-            nonlocal local_error, macro_width, mats, mix_m, mix_w, mmap
-            nonlocal monolithic_step, monolithic_workspace, monolithic_workspace_bytes
-            nonlocal n, next_adaptive_dt, next_dt, next_order_n, order_changed
-            nonlocal outer_total, output_blocks, output_error, phase, phi_stack
-            nonlocal population, predicted_error_state, predicted_phi
-            nonlocal predicted_precursors, previous_fission_source, probe, proposed_dt
-            nonlocal ratio, reason, refinement_population, rejection_streak, rhs_scale
-            nonlocal rtol, rtol_floor, spec, start_source, startup, state_error, sweep
-            nonlocal t, t_start, term, theta_restart, time_coefficient_key
-            nonlocal time_order_n, trial_precursors, upd, valid_population, w, w_delta
-            if adaptive:
-                t_start = float(times[-1])
-                # A discontinuity endpoint belongs to the old smooth segment;
-                # discard history before the first step leaving it.
-                for event in restart_times:
-                    if (event not in restarted_events
-                            and np.isclose(t_start, event, rtol=1e-12,
-                                           atol=1e-14 * max(1.0, abs(event)))):
-                        restart_history()
-                        ftm_history = None
-                        restarted_events.add(float(event))
-                if ftm_adaptive and ftm_attempt is not None:
-                    next_dt = ftm_attempt.width * (1 if ftm_attempt.phase == _TrialPhase.FULL_STEP else 0.5)
-                    t = (t_start + next_dt if ftm_attempt.phase == _TrialPhase.FIRST_HALF
-                         else ftm_attempt.end)
-                else:
-                    limit = next_stop(t_start)
-                    next_dt = min(next_adaptive_dt, adaptive_max_dt,
-                                  limit - t_start)
-                    if next_dt <= 0.0 or t_start + next_dt == t_start:
-                        raise RuntimeError("adaptive integration produced a non-positive step")
-                    t = min(t_start + next_dt, limit)
-                    if ftm_adaptive:
-                        ftm_attempt = _ExponentialAttempt(
-                            width=next_dt, end=t,
-                            accepted_flux=[p.copy() for p in phi],
-                            accepted_precursors=precursors,
-                            accepted_precursor_history=list(precursor_history),
-                            accepted_source=fission_source,
-                            previous_source=previous_fission_source,
-                            scheme_state=copy.deepcopy(scheme.__dict__),
-                            iterations=0, solves=0, trials=[], active_trial_offset=0,
-                            estimator="step-doubling", estimator_reason="", history_eligible=False)
-                        if ftm_estimator != "step-doubling":
-                            reason = "bootstrap"
-                            if ftm_history is not None:
-                                ratio = 0.5 * next_dt / ftm_history["half_width"]
-                                if not 0.25 <= ratio <= 2.0:
-                                    reason = "history-width-ratio"
-                                else:
-                                    probe = copy.deepcopy(scheme)
-                                    probe.prepare_step(n, next_dt)
-                                    reason = (probe.fallback_reason or "scheme-startup"
-                                              if probe.order_at(n) != 2 else "")
-                            ftm_attempt.history_eligible = not reason
-                            ftm_attempt.estimator_reason = reason
-                            if not reason and ftm_estimator == "history":
-                                ftm_attempt.estimator = "history"
-                                ftm_attempt.phase = _TrialPhase.FIRST_HALF
-                                next_dt *= 0.5
-                                t = t_start + next_dt
-                            elif not reason:
-                                ftm_attempt.estimator_reason = "audit"
-            elif external_target is not None:   # a stepper sets each step's end
+            nonlocal G_S, _, a0, a0_n, accepted, accepted_source, amplitude
+            nonlocal anderson_used, callback_phi, carried_flux, change, change_prev
+            nonlocal coarse_setups, coefficient_key, confirming, coupled_it
+            nonlocal delayed_sources, delta, denom, dt_changed, dt_step
+            nonlocal emission_total, endpoint, f, fields_changed, fission_source
+            nonlocal fixed_total, g, hist, inner_total, last, last_upd, mats, mix_m
+            nonlocal mix_w, mmap, monolithic_step, monolithic_workspace
+            nonlocal monolithic_workspace_bytes, n, next_dt, order_changed
+            nonlocal outer_total, phase, phi_stack, previous_fission_source, rtol
+            nonlocal rtol_floor, spec, start_source, sweep, t, theta_restart
+            nonlocal time_coefficient_key, time_order_n, trial_precursors, upd
+            nonlocal w_delta
+            if external_target is not None:   # a stepper sets each step's end
                 t, next_dt = external_target
             else:
                 t = float(target_times[n - 1])
                 next_dt = float(step_widths[n - 1])
             dt_changed = next_dt != dt_step
             dt_step = next_dt
-            theta_restart = (not adaptive and n in restart_steps
+            theta_restart = (n in restart_steps
                              and isinstance(flux_scheme, ThetaMethod))
-            if not adaptive and n in restart_steps:
+            if n in restart_steps and n not in history_restarted:
                 restart_history()
             scheme.prepare_step(n, dt_step)
             self.step_source_weight = scheme.source_integral_weight(dt_step)
@@ -2210,6 +1862,15 @@ class TransientSolver:
                                enumerate(neutron_rates(start_source))])
                 previous_fission_source = start_source
 
+            if n in restart_steps and isinstance(scheme, ExponentialTheta):
+                # FTM2 likewise: its derivative and production just after the
+                # event. Those of the left side (until 2026-12-29) left every step
+                # after a jump of the cross sections with a first-order error.
+                start = startup_rates(times[-1], dt_step)
+                previous_fission_source = start["source"]
+                scheme.seed_derivative(physical_derivative(start["rates"],
+                                                           start["inverse_speed"]), start["beta"])
+
             # Carried flux is the scheme's weighted history, fixed during this solve.
             carried_flux = flux_scheme.carried(n)
             # Delayed emission from decayed precursors, constant within the step
@@ -2217,6 +1878,31 @@ class TransientSolver:
             drift_now = drift is not None and drift.needed(t, isinstance(scheme, ThetaMethod))
             delayed_sources = (drift_delayed_sources() if drift_now
                                else delayed_source_by_group(n, dt_step))
+
+            def refit_frequency():
+                """FTM frequency refinement at a converged endpoint: True when
+                the frequency was refitted and the step must be solved again.
+                Refits only provisional coefficients. Accepted flux,
+                precursor and population histories remain untouched."""
+                nonlocal a0, time_coefficient_key, time_order_n, carried_flux
+                nonlocal delayed_sources
+                if not (is_ftm and scheme.frequency_iterations):
+                    return False
+                endpoint_population = neutron_population()
+                if provisional and not (np.isfinite(endpoint_population)
+                                         and endpoint_population > 0.0):
+                    return False
+                if not scheme.refine_frequency(endpoint_population):
+                    return False
+                a0 = scheme.a0(n)
+                time_coefficient_key = scheme.coefficient_key
+                time_order_n = int(getattr(
+                    scheme, "order_at", lambda _n: scheme.order)(n))
+                self.step_source_weight = scheme.source_integral_weight(dt_step)
+                rebuild_step_operators()            # is_ftm: transformed
+                carried_flux = scheme.carried(n)
+                delayed_sources = delayed_source_by_group(n, dt_step)
+                return True
 
             if step_solver == "monolithic":
                 # The precursor substitution above makes the end-of-step
@@ -2250,22 +1936,7 @@ class TransientSolver:
                     outer_total += endpoint.outer_iterations
                     coupled_it += 1
 
-                    refinement_population = (neutron_population()
-                        if is_ftm and scheme.frequency_iterations else None)
-                    if (is_ftm and scheme.frequency_iterations
-                            and (not ftm_adaptive or (
-                                np.isfinite(refinement_population) and refinement_population > 0.0))
-                            and scheme.refine_frequency(refinement_population)):
-                        # Refit only provisional coefficients. Accepted flux,
-                        # precursor and population histories remain untouched.
-                        a0 = scheme.a0(n)
-                        time_coefficient_key = scheme.coefficient_key
-                        time_order_n = int(getattr(
-                            scheme, "order_at", lambda _n: scheme.order)(n))
-                        self.step_source_weight = scheme.source_integral_weight(dt_step)
-                        rebuild_step_operators()            # is_ftm: transformed
-                        carried_flux = scheme.carried(n)
-                        delayed_sources = delayed_source_by_group(n, dt_step)
+                    if refit_frequency():
                         continue
 
                     if self.feedback_iteration is None:
@@ -2295,9 +1966,9 @@ class TransientSolver:
 
                 # A non-positive endpoint is the BE system's own solution on
                 # a too-wide prompt-supercritical step: refused (rb-2). Not
-                # under adaptive FTM, whose controller already rejects a
+                # for a controller's trial (step doubling), which rejects a
                 # trial with a non-positive population (error inf).
-                refusal = (None if ftm_adaptive else _non_physical_step(
+                refusal = (None if provisional else _non_physical_step(
                     t, outer_total, "FGMRES applies", total_power(fission_source)))
                 if refusal is not None:
                     raise refusal
@@ -2306,124 +1977,13 @@ class TransientSolver:
                                      scheme.precursor_update(
                                          n, precursor_history, fission_source,
                                          previous_fission_source, beta, lam, dt_step)])
-                if ftm_adaptive:
-                    # The full step is discarded. The two half steps form a
-                    # provisional fine trajectory, including its own fitted
-                    # frequencies and physical precursor/BDF histories.
-                    attempt = ftm_attempt
-                    attempt.iterations += outer_total
-                    attempt.solves += coupled_it
-                    attempt.trials.append(dict(
-                        width=dt_step, order=time_order_n,
-                        frequency=scheme.frequency,
-                        frequency_refinements=scheme.frequency_refinements,
-                        frequency_log_defect=scheme.frequency_log_defect,
-                        precursor_production=getattr(scheme, "step_production", None),
-                        fallback_reason=scheme.fallback_reason))
-                    if (attempt.estimator == "history"
-                            and (time_order_n != 2 or scheme.fallback_reason)):
-                        # A provisional half can change the fitted rate and
-                        # trigger a safeguard not visible at the macro start.
-                        # Charge the discarded work, then retry the same width
-                        # with the full/fine oracle from the accepted state.
-                        restore_ftm_attempt(attempt)
-                        attempt.phase = _TrialPhase.FULL_STEP
-                        attempt.estimator = "step-doubling"
-                        attempt.estimator_reason = "trial-fallback"
-                        attempt.history_eligible = False
-                        attempt.active_trial_offset = len(attempt.trials)
-                        return                  # (was: continue the march loop)
-                    if attempt.phase == _TrialPhase.FULL_STEP:
-                        attempt.coarse = [p.copy() for p in phi] + trial_precursors
-                        restore_ftm_attempt(attempt)
-                        attempt.phase = _TrialPhase.FIRST_HALF
-                        return                  # (was: continue the march loop)
-                    population = neutron_population()
-                    valid_population = np.isfinite(population) and population > 0.0
-                    if attempt.phase == _TrialPhase.FIRST_HALF and valid_population:
-                        if ftm_output_rtol is not None or ftm_estimator != "step-doubling":
-                            attempt.midpoint = [p.copy() for p in phi] + trial_precursors
-                            attempt.midpoint_power = total_power(fission_source)
-                        commit_march(trial_precursors)
-                        scheme.observe_population(population)
-                        attempt.phase = _TrialPhase.SECOND_HALF
-                        return                  # (was: continue the march loop)
-                    active_trials = attempt.trials[attempt.active_trial_offset:]
-                    estimate = error_control.estimate(
-                        attempt, list(phi) + trial_precursors, ftm_history,
-                        current_power=total_power(fission_source),
-                        previous_power=power[-1], valid_population=valid_population)
-                    state_error, output_error = estimate.state, estimate.output
-                    local_error = estimate.maximum
-                    block_errors, output_blocks = estimate.state_blocks, estimate.output_blocks
-                    estimator_diagnostic = estimate.diagnostic
-                    macro_width = attempt.width
-                    # A BE safeguard or startup reduces the estimator order.
-                    time_order_n = min(trial["order"] for trial in active_trials)
-                    outer_total, coupled_it = attempt.iterations, attempt.solves
-                    accepted = local_error <= 1.0
-                    proposed_dt = controller.propose(
-                        macro_width, state_error, time_order_n, accepted=accepted)
-                    if ftm_output_rtol is not None:
-                        # A chord has an O(h**2) defect even when integration
-                        # is second order (O(h**3) local state error).
-                        proposed_dt = min(proposed_dt, controller.propose(
-                            macro_width, output_error, 1, accepted=accepted))
-                    if local_error > 1.0:
-                        rejected_errors.append(local_error)
-                        rejected_error_blocks.append(block_errors)
-                        if ftm_estimator != "step-doubling":
-                            rejected_ftm_estimator_diagnostics.append(estimator_diagnostic)
-                        if ftm_output_rtol is not None:
-                            rejected_output_error_blocks.append(output_blocks)
-                        rejected_ftm_trial_diagnostics.append(attempt.trials)
-                        rejected_times.append(attempt.end)
-                        rejected_widths.append(macro_width)
-                        rejected_orders.append(time_order_n)
-                        rejected_step_its.append(outer_total)
-                        rejected_feedback_its.append(coupled_it)
-                        restore_ftm_attempt(attempt)
-                        ftm_attempt = None
-                        rejection_streak += 1
-                        if rejection_streak > max_rejections:
-                            raise RuntimeError(
-                                f"adaptive FTM exceeded {max_rejections} "
-                                f"consecutive rejections at t={times[-1]:g} s")
-                        if macro_width <= adaptive_min_dt * (1.0 + 1e-12):
-                            raise RuntimeError(
-                                f"adaptive FTM error {local_error:.3e} exceeds "
-                                f"one at min_dt={adaptive_min_dt:g} s")
-                        next_adaptive_dt = max(adaptive_min_dt, proposed_dt)
-                        return                  # (was: continue the march loop)
-                    local_errors.append(local_error)
-                    local_error_blocks.append(block_errors)
-                    if ftm_estimator != "step-doubling":
-                        ftm_estimator_diagnostics.append(estimator_diagnostic)
-                        ftm_history = (dict(state=attempt.midpoint, half_width=0.5 * macro_width)
-                                       if time_order_n == 2 else None)
-                    if ftm_output_rtol is not None:
-                        output_error_blocks.append(output_blocks)
-                    ftm_trial_diagnostics.append(attempt.trials)
-                    accepted_widths.append(macro_width)
-                    next_adaptive_dt = min(adaptive_max_dt, max(
-                        adaptive_min_dt, proposed_dt))
-                    rejection_streak = 0
-                    # Only the final half remains to push below. The heat
-                    # equation is outside this controller's scope.
-                    self.step_source_weight = macro_width
-                else:
-                    accepted_widths.append(dt_step)
-
+                accepted_widths.append(dt_step)
                 commit_march(trial_precursors)
                 if drift_now:
                     drift.commit(t)
                 elif drift is not None:        # a field at rest: the local path
                     drift.commit_static(t, precursors)
                 commit_time_diagnostics()
-                if ftm_adaptive:
-                    frequency_refinements[-1] = sum(
-                        trial["frequency_refinements"] for trial in ftm_attempt.trials)
-                    ftm_attempt = None
                 record_step(outer_total, coupled_it)
                 if verbose and (n % max(1, n_steps // 20) == 0 or n == n_steps):
                     print(f"  t = {t:8.4f} s   P/P0 = {power[-1]:.5f}   "
@@ -2431,35 +1991,6 @@ class TransientSolver:
                           f"{coupled_it} feedback iterations)")
                 n += 1
                 return                  # (was: continue the march loop)
-
-            # The step's FIXED source -- everything on the right-hand side that
-            # does not scale with the flux. Loss and fission both scale with a
-            # trial amplitude f, the delayed and time sources do not, so
-            # whole-core balance has a unique solution for f. That balance
-            # drives the rebalance and the amplitude half of the stopping test.
-            rhs_scale = rhs_weight if rhs_weight is not None else 1.0
-            emission_weight_n = total_emission_weight
-            if drift_now:
-                # Moving fuel: the delayed source is D(S) = lambda C(S) -
-                # (beta - bcoef) S, re-evaluated every sweep. Its source-free
-                # part D(0) (above) is the step's fixed delayed source; its
-                # part linear in S joins the emission weight of the rebalance.
-                emission_weight_n = total_emission_weight + drift.emission_weight
-            fixed_total = 0.0
-            delayed_total = 0.0
-            for g in range(G):
-                term = delayed_sources[g] + time_history_weight[g] * carried_flux[g]
-                fixed_total += float(xp.sum(term * rhs_scale))
-                if np.ndim(delayed_sources[g]):   # a group with no delayed emission is 0.0
-                    delayed_total += float(xp.sum(delayed_sources[g] * rhs_scale))
-            emission_total = float(xp.sum(emission_weight_n * fission_source * rhs_scale))
-            # The amplitude test is scaled to the delayed source, which holds
-            # the power up; see _amplitude_tolerance (V&V 2026-12, item 1).
-            amplitude_tol = _amplitude_tolerance(
-                tol_step, fixed_total, delayed_total, emission_total,
-                fission_source.dtype)
-            rtol_floor = _step_inner_floor(fixed_total, emission_total, tol_step,
-                                           amplitude_tol)
 
             def count_inner(iterations):
                 nonlocal inner_total
@@ -2472,21 +2003,64 @@ class TransientSolver:
                     delayed_sources = drift.delayed(S, fields.chi, delayed_emission)
                 return delayed_sources
 
-            adapter = DiffusionStepAdapter(
-                self, phi, ops, preconds, fallback_preconds, workspaces, lin_kw,
-                carried_flux=carried_flux, time_history_weight=time_history_weight,
-                fission_weights=fission_emission_weights,
-                emission_weight=emission_weight_n, rhs_weight=rhs_weight,
-                sigma_s=fields.sigma_s, batch=batch, n_sub=n_sub,
-                fission_source=lambda: compute_fission_source(phi) / k0,
-                delayed=refresh_delayed, count_inner=count_inner)
+            def fixed_point_problem():
+                """The step's adapter and stopping targets under its current
+                coefficients (formed again after a frequency refit)."""
+                # The step's FIXED source -- everything on the right-hand side that
+                # does not scale with the flux. Loss and fission both scale with a
+                # trial amplitude f, the delayed and time sources do not, so
+                # whole-core balance has a unique solution for f. That balance
+                # drives the rebalance and the amplitude half of the stopping test.
+                rhs_scale = rhs_weight if rhs_weight is not None else 1.0
+                emission_weight_n = total_emission_weight
+                if drift_now:
+                    # Moving fuel: the delayed source is D(S) = lambda C(S) -
+                    # (beta - bcoef) S, re-evaluated every sweep. Its source-free
+                    # part D(0) (above) is the step's fixed delayed source; its
+                    # part linear in S joins the emission weight of the rebalance.
+                    emission_weight_n = total_emission_weight + drift.emission_weight
+                fixed_total = 0.0
+                delayed_total = 0.0
+                for g in range(G):
+                    term = delayed_sources[g] + time_history_weight[g] * carried_flux[g]
+                    fixed_total += float(xp.sum(term * rhs_scale))
+                    if np.ndim(delayed_sources[g]):   # a group with no delayed emission is 0.0
+                        delayed_total += float(xp.sum(delayed_sources[g] * rhs_scale))
+                emission_total = float(xp.sum(emission_weight_n * fission_source * rhs_scale))
+                # The amplitude test is scaled to the delayed source, which holds
+                # the power up; see _amplitude_tolerance (V&V 2026-12, item 1).
+                amplitude_tol = _amplitude_tolerance(
+                    tol_step, fixed_total, delayed_total, emission_total,
+                    fission_source.dtype)
+                rtol_floor = _step_inner_floor(fixed_total, emission_total, tol_step,
+                                               amplitude_tol)
+
+                adapter = DiffusionStepAdapter(
+                    self, phi, ops, preconds, fallback_preconds, workspaces, lin_kw,
+                    carried_flux=carried_flux, time_history_weight=time_history_weight,
+                    fission_weights=fission_emission_weights,
+                    emission_weight=emission_weight_n, rhs_weight=rhs_weight,
+                    sigma_s=fields.sigma_s, batch=batch, n_sub=n_sub,
+                    fission_source=lambda: compute_fission_source(phi) / k0,
+                    delayed=refresh_delayed, count_inner=count_inner)
+                return adapter, dict(fixed_total=fixed_total, emission_total=emission_total,
+                                     amplitude_tol=amplitude_tol, rtol_floor=rtol_floor)
+
             rebalancing = bool(drift_now if rebalance is None else rebalance)
             if step_iteration is not None:
-                fission_source, sweep = step_iteration.solve(
-                    t, fission_source, adapter, adapter, fixed_total=fixed_total,
-                    emission_total=emission_total, amplitude_tol=amplitude_tol,
-                    rtol_floor=rtol_floor, rebalancing=rebalancing)
+                sweep = 0
+                while True:
+                    adapter, targets = fixed_point_problem()
+                    fission_source, solve_sweeps = step_iteration.solve(
+                        t, fission_source, adapter, adapter, rebalancing=rebalancing,
+                        rebalance_fallback=rebalancing and anderson_depth > 1, **targets)
+                    sweep += solve_sweeps
+                    if not refit_frequency():
+                        break
             else:
+                adapter, targets = fixed_point_problem()
+                fixed_total, emission_total = targets["fixed_total"], targets["emission_total"]
+                amplitude_tol, rtol_floor = targets["amplitude_tol"], targets["rtol_floor"]
                 # Fixed point on the end-of-step fission source (Gauss-Seidel over
                 # groups, warm-started from the previous step). Near criticality
                 # the plain iteration contracts like the prompt multiplication
@@ -2595,7 +2169,8 @@ class TransientSolver:
                                               tol_step, fixed_total, emission_total,
                                               fission_source.dtype)
             # converged, but possibly to a non-positive source (rb-2)
-            refusal = _non_physical_step(t, sweep, "sweeps", total_power(fission_source))
+            refusal = (None if provisional else
+                       _non_physical_step(t, sweep, "sweeps", total_power(fission_source)))
             if refusal is not None:
                 raise refusal
 
@@ -2616,28 +2191,19 @@ class TransientSolver:
                 print(f"  t = {t:8.4f} s   P/P0 = {power[-1]:.5f}   ({sweep} sweeps)")
             n += 1
 
-        def running():
-            """The march loop's condition: the schedule (or t_end) not reached."""
-            return ((times[-1] < t_end - 1e-14 * max(1.0, t_end))
-                    if adaptive else n <= n_steps)
-
         def capture():
             """The march state (deep copy): what a rollback restores. Operators,
             fields, workspaces and caches are not in it -- a restore invalidates
             the field key, so the next step rebuilds them; counters (inner
             iterations, rebuilds) keep counting all work."""
-            if ftm_attempt is not None:
-                raise RuntimeError("cannot checkpoint inside an adaptive-FTM macro step")
             return copy.deepcopy(dict(
                 # what initialize() derived and every step uses: the t = 0
                 # eigenvalue the fission source is divided by, the coarse
-                # adjoint (monolithic coarse correction), the adaptive width
-                # limits (defaults follow the initial dt) -- so a checkpoint
+                # adjoint (monolithic coarse correction) -- so a checkpoint
                 # restores onto a stepper initialized from other inputs
                 # (plan, round item 6; MOOSE disk restart, 2026-12-10)
                 k0=k0,
                 coarse_adjoint=coarse_adjoint,
-                width_limits=(adaptive_min_dt, adaptive_max_dt) if adaptive else None,
                 phi=[p.copy() for p in phi],
                 step_source_weight=self.step_source_weight,
                 # the accepted step's feedback hook: the adaptive startup
@@ -2655,34 +2221,12 @@ class TransientSolver:
                 # bring back the cache of then, or a coupling host's retry at
                 # the same time with other inputs reuses the discarded rates
                 startup_cache=dict(startup_cache),
-                restarted_events=restarted_events,
-                ftm_history=ftm_history,
-                ftm_attempt=ftm_attempt,
-                next_adaptive_dt=next_adaptive_dt,
-                rejection_streak=rejection_streak,
                 times=times,
                 power=power,
                 step_its=step_its,
                 time_orders=time_orders,
                 feedback_its=feedback_its,
                 accepted_widths=accepted_widths,
-                local_errors=local_errors,
-                order_candidate_errors=order_candidate_errors,
-                next_time_orders=next_time_orders,
-                rejected_errors=rejected_errors,
-                rejected_times=rejected_times,
-                rejected_widths=rejected_widths,
-                rejected_orders=rejected_orders,
-                rejected_step_its=rejected_step_its,
-                rejected_feedback_its=rejected_feedback_its,
-                local_error_blocks=local_error_blocks,
-                rejected_error_blocks=rejected_error_blocks,
-                output_error_blocks=output_error_blocks,
-                rejected_output_error_blocks=rejected_output_error_blocks,
-                ftm_trial_diagnostics=ftm_trial_diagnostics,
-                rejected_ftm_trial_diagnostics=rejected_ftm_trial_diagnostics,
-                ftm_estimator_diagnostics=ftm_estimator_diagnostics,
-                rejected_ftm_estimator_diagnostics=rejected_ftm_estimator_diagnostics,
                 source_weights=source_weights,
                 frequencies=frequencies,
                 frequency_refinements=frequency_refinements,
@@ -2694,6 +2238,7 @@ class TransientSolver:
                 # after a restore, so a mark set by a discarded branch
                 # would fire on another step of the re-march
                 restart_steps=restart_steps,
+                history_restarted=history_restarted,
                 # moving fuel: the delay line (the loop's outlet history)
                 drift=None if drift is None else drift.state()))
 
@@ -2702,25 +2247,14 @@ class TransientSolver:
             The flux is written IN PLACE: phi aliases the batch stack and the
             Krylov workspaces."""
             nonlocal n, fission_source, precursors, precursor_history
-            nonlocal previous_fission_source, scheme, startup, restarted_events
-            nonlocal ftm_history, ftm_attempt, next_adaptive_dt, rejection_streak
-            nonlocal times, power, step_its, time_orders, feedback_its
-            nonlocal accepted_widths, local_errors, order_candidate_errors
-            nonlocal next_time_orders, rejected_errors, rejected_times
-            nonlocal rejected_widths, rejected_orders, rejected_step_its
-            nonlocal rejected_feedback_its, local_error_blocks, rejected_error_blocks
-            nonlocal output_error_blocks, rejected_output_error_blocks
-            nonlocal ftm_trial_diagnostics, rejected_ftm_trial_diagnostics
-            nonlocal ftm_estimator_diagnostics, rejected_ftm_estimator_diagnostics
-            nonlocal source_weights, frequencies, frequency_refinements
-            nonlocal frequency_log_defects, ftm_fallback_reasons
-            nonlocal precursor_productions, flux_scheme, last_upd, last, monolithic_step
-            nonlocal k0, coarse_adjoint, adaptive_min_dt, adaptive_max_dt
+            nonlocal previous_fission_source, scheme, startup, times, power, step_its
+            nonlocal time_orders, feedback_its, accepted_widths, source_weights
+            nonlocal frequencies, frequency_refinements, frequency_log_defects
+            nonlocal ftm_fallback_reasons, precursor_productions, flux_scheme
+            nonlocal last_upd, last, monolithic_step, k0, coarse_adjoint
             snap = copy.deepcopy(snapshot)
             k0 = snap["k0"]
             coarse_adjoint = snap["coarse_adjoint"]
-            if adaptive and snap["width_limits"] is not None:
-                adaptive_min_dt, adaptive_max_dt = snap["width_limits"]
             for g in range(G):
                 phi[g][...] = snap["phi"][g]
             self.step_source_weight = snap["step_source_weight"]
@@ -2733,36 +2267,16 @@ class TransientSolver:
             startup = snap['startup']
             startup_cache.clear()
             startup_cache.update(snap.get('startup_cache', {}))
-            restarted_events = snap['restarted_events']
             restart_steps.clear()               # in place: the closures hold the set
             restart_steps.update(snap['restart_steps'])
-            ftm_history = snap['ftm_history']
-            ftm_attempt = snap['ftm_attempt']
-            next_adaptive_dt = snap['next_adaptive_dt']
-            rejection_streak = snap['rejection_streak']
+            history_restarted.clear()
+            history_restarted.update(snap.get('history_restarted', ()))
             times = snap['times']
             power = snap['power']
             step_its = snap['step_its']
             time_orders = snap['time_orders']
             feedback_its = snap['feedback_its']
             accepted_widths = snap['accepted_widths']
-            local_errors = snap['local_errors']
-            order_candidate_errors = snap['order_candidate_errors']
-            next_time_orders = snap['next_time_orders']
-            rejected_errors = snap['rejected_errors']
-            rejected_times = snap['rejected_times']
-            rejected_widths = snap['rejected_widths']
-            rejected_orders = snap['rejected_orders']
-            rejected_step_its = snap['rejected_step_its']
-            rejected_feedback_its = snap['rejected_feedback_its']
-            local_error_blocks = snap['local_error_blocks']
-            rejected_error_blocks = snap['rejected_error_blocks']
-            output_error_blocks = snap['output_error_blocks']
-            rejected_output_error_blocks = snap['rejected_output_error_blocks']
-            ftm_trial_diagnostics = snap['ftm_trial_diagnostics']
-            rejected_ftm_trial_diagnostics = snap['rejected_ftm_trial_diagnostics']
-            ftm_estimator_diagnostics = snap['ftm_estimator_diagnostics']
-            rejected_ftm_estimator_diagnostics = snap['rejected_ftm_estimator_diagnostics']
             source_weights = snap['source_weights']
             frequencies = snap['frequencies']
             frequency_refinements = snap['frequency_refinements']
@@ -2778,28 +2292,48 @@ class TransientSolver:
             last = tuple(object() for _ in range(5))
             monolithic_step = None
 
+        def volume_weights():
+            weights = xp.ones(self.grid.shape, dtype=self.dtype)
+            if vol_w is not None:
+                weights *= vol_w
+            if self.active is not None:
+                weights *= xp.asarray(self.active)
+            return weights
+
+        def set_provisional(on):
+            nonlocal provisional
+            provisional = bool(on)
+
+        def merge_steps(count, width):
+            """The last ``count`` recorded steps are one accepted step (a
+            step-doubling macro step): its end stays, the interior goes."""
+            nonlocal n
+            for trace in (times, power, step_its, feedback_its, time_orders,
+                          accepted_widths, source_weights, frequencies,
+                          frequency_refinements, frequency_log_defects,
+                          ftm_fallback_reasons, precursor_productions):
+                if len(trace) >= count:
+                    del trace[-count:-1]
+            if drift is not None:
+                raise Unsupported("precursor drift does not support merged steps")
+            accepted_widths[-1] = source_weights[-1] = self.step_source_weight = width
+            n -= count - 1
+
         def set_target(t_target, width):
             nonlocal external_target
             external_target = (float(t_target), float(width))
-
-        def restart_now():
-            """The adaptive event restart, at the current time: a coupling
-            window whose cross sections jump (partner fields held per window)
-            restarts the multistep history like a discontinuity event."""
-            nonlocal ftm_history
-            restart_history()
-            ftm_history = None
 
         def restart_next():
             """The next step leaves a discontinuity (garnet.time_march's
             restart): its index joins restart_steps, so the step restarts the
             multistep history and re-seeds the theta-method exactly as a
             bdf_restart_times event of the loop's own schedule. The history
-            is also discarded now (idempotent with the step's own restart): a
+            is discarded now, once: a
             controller reads the BDF order and builds its predictor before
             the step, and must see order one, as the loop's adaptive restart."""
             restart_history()
             restart_steps.add(n)       # n: the index of the step to come
+            history_restarted.add(n)
 
         def march_error_state():
             return [p for p in phi] + list(precursors)
@@ -2823,12 +2357,6 @@ class TransientSolver:
                 startup_cache.update(time=times[-1], start=startup_rates(times[-1], width))
             flux, prec = startup_prediction(startup_cache["start"], width)
             return list(flux) + list(prec)
-
-        def set_horizon(t_window_end):
-            """Adaptive stepping through a stepper: the window end is one more
-            stop for the controller (like an alignment time)."""
-            nonlocal external_horizon
-            external_horizon = float(t_window_end)
 
         def result():
             synchronize(xp)
@@ -2859,24 +2387,6 @@ class TransientSolver:
                 time_orders=time_orders,
                 feedback_iterations=feedback_its,
                 step_widths=accepted_widths,
-                local_errors=local_errors,
-                order_candidate_errors=order_candidate_errors,
-                next_time_orders=next_time_orders,
-                rejected_steps=len(rejected_errors),
-                rejected_errors=rejected_errors,
-                rejected_times=rejected_times,
-                rejected_step_widths=rejected_widths,
-                rejected_time_orders=rejected_orders,
-                rejected_step_iterations=rejected_step_its,
-                rejected_feedback_iterations=rejected_feedback_its,
-                local_error_blocks=local_error_blocks,
-                rejected_error_blocks=rejected_error_blocks,
-                output_error_blocks=output_error_blocks,
-                rejected_output_error_blocks=rejected_output_error_blocks,
-                ftm_trial_diagnostics=ftm_trial_diagnostics,
-                rejected_ftm_trial_diagnostics=rejected_ftm_trial_diagnostics,
-                ftm_estimator_diagnostics=ftm_estimator_diagnostics,
-                rejected_ftm_estimator_diagnostics=rejected_ftm_estimator_diagnostics,
                 step_source_weights=source_weights,
                 step_frequencies=frequencies,
                 step_frequency_refinements=frequency_refinements,
@@ -2891,11 +2401,12 @@ class TransientSolver:
                 device=self.device,
             )
 
-        march = _DiffusionMarch(step_once=step_once, running=running, capture=capture,
-                                restore=restore, set_target=set_target,
-                                set_horizon=set_horizon, restart_now=restart_now,
-                                adaptive=adaptive, result=result,
-                                restart_next=restart_next, error_state=march_error_state,
+        march = _DiffusionMarch(step_once=step_once, capture=capture,
+                                restore=restore, set_target=set_target, result=result,
+                                restart_next=restart_next, set_provisional=set_provisional,
+                                merge_steps=merge_steps, population=neutron_population,
+                                volume_weights=volume_weights,
+                                time_orders=lambda: time_orders, error_state=march_error_state,
                                 startup_rates=march_startup_rates,
                                 startup_prediction=march_startup_prediction,
                                 step_iterations=lambda: step_its,
@@ -2905,7 +2416,7 @@ class TransientSolver:
                                 fission_source=lambda: fission_source, scheme=lambda: scheme)
         # The march is driven from outside: garnet.time_march's schedule and
         # adaptive BDF controller (DiffusionDriverStepper), or a coupling host
-        # (DiffusionTransientStepper, adaptive FTM windows included). The
+        # (DiffusionTransientStepper). The
         # loop's own full run is retired (2026-12-11).
         if not _march_only:
             raise RuntimeError("_loop_solve builds the march for a stepper "
@@ -2935,7 +2446,7 @@ class TransientSolver:
               max_feedback_iterations: int = 12,
               verbose: bool = False,
               adaptive_ftm: dict | None = None,
-              step_driver: str = "own",
+              step_driver: str | None = None,
               _march_only: bool = False) -> TransientResult:
         options = dict(tol_step=tol_step, max_sweeps=max_sweeps, anderson_depth=anderson_depth,
                        scatter_subsweeps=scatter_subsweeps, steady_kwargs=steady_kwargs,
@@ -2946,8 +2457,7 @@ class TransientSolver:
                        time_scheme=time_scheme, time_weight=time_weight,
                        ftm_kwargs=ftm_kwargs, max_feedback_iterations=max_feedback_iterations,
                        verbose=verbose, step_driver=step_driver)
-        shared = _shared_step_driver(step_driver, step_solver, ftm_kwargs, adaptive_bdf,
-                                     adaptive_ftm)
+        _shared_step_driver(step_driver, step_solver, adaptive_bdf, adaptive_ftm)
         schedule = dict(bdf_restart_times=bdf_restart_times, bdf_startup=bdf_startup,
                         step_alignment_times=step_alignment_times,
                         adaptive_bdf=adaptive_bdf, adaptive_ftm=adaptive_ftm)
@@ -2957,18 +2467,32 @@ class TransientSolver:
                 and _requests_ftm(time_scheme, time_weight, ftm_kwargs, adaptive_ftm)):
             raise Unsupported("precursor drift does not support the FTM family (its analytic "
                               "precursor integration assumes a local ODE)")
-        if _requests_ftm(time_scheme, time_weight, ftm_kwargs, adaptive_ftm) and not shared:
-            # The FTM family is not on the shared driver by default: the frozen loop
+        from .diffusion_stepper import DiffusionDriverStepper
+        from .time_march import adaptive_doubling_march, adaptive_march, march
+        if adaptive_ftm is not None:
+            # garnet.time_march's step-doubling controller (this loop's own
+            # until 2026-12-29) over the step body, monolithic steps
+            _check_adaptive_ftm(self, step_solver, time_scheme, time_weight, ftm_kwargs,
+                                bdf_startup)
+            return adaptive_doubling_march(
+                DiffusionDriverStepper(self, options), t_end, dt, adaptive_ftm,
+                restart_times=bdf_restart_times, align_times=step_alignment_times)
+        if _requests_ftm(time_scheme, time_weight, ftm_kwargs, adaptive_ftm) and step_driver == "own":
+            # With step_driver="own" the FTM family runs where it did: the frozen loop
             # (garnet.reference.diffusion_loop, transient.py at ddf4523) runs
             # it, unchanged, on this solver's state.
+            if bdf_restart_times and isinstance(
+                    make_time_scheme(time_scheme, time_weight, ftm_kwargs=ftm_kwargs),
+                    ExponentialTheta):
+                raise Unsupported("ftm2 with events on step_driver='own': that loop takes the "
+                                  "derivative of an event from before it (first order after a "
+                                  "jump); use the shared driver, the default")
             from .reference.diffusion_loop import TransientSolver as _FrozenLoop
             frozen = _FrozenLoop.__new__(_FrozenLoop)
             frozen.__dict__ = self.__dict__
             options["rebalance"] = bool(rebalance)    # None: off, as there
             del options["step_driver"]                # "own", which that loop is
             return _FrozenLoop.solve(frozen, t_end, dt, **options, **schedule)
-        from .diffusion_stepper import DiffusionDriverStepper
-        from .time_march import adaptive_march, march
         if adaptive_bdf is not None:
             if step_solver != "monolithic":
                 # the loop's own refusal, first as there
@@ -2996,14 +2520,15 @@ class TransientSolver:
         Routing (2026-12-09, one time driver for every method): fixed steps
         march on :func:`garnet.time_march.march` over this loop's step body
         (:class:`garnet.diffusion_stepper.DiffusionDriverStepper`); the FTM
-        family (FTM schemes, ``adaptive_ftm``, ``ftm_kwargs``) runs the frozen
-        loop :mod:`garnet.reference.diffusion_loop`; adaptive BDF runs
+        schemes too (2026-12-29; with ``step_driver="own"`` they run the frozen
+        loop :mod:`garnet.reference.diffusion_loop`); ``adaptive_ftm`` runs
+        :func:`garnet.time_march.adaptive_doubling_march` and adaptive BDF runs
         :func:`garnet.time_march.adaptive_march` over the same step body --
         per-material kinetics, the coupled-driver hooks
         (``adaptive_error_state``, ``adaptive_order_error_state``,
         ``adaptive_order_callback``) and ``step_alignment_times`` included
         (2026-12-11: the loop's own BDF controller and schedule are retired;
-        only the FTM family keeps a controller of its own).""")
+        2026-12-29: its step-doubling controller too).""")
 
 class TransientSDPNSolver:
     """Time-dependent multigroup SDPN solver in the diffusive U-form, order N
@@ -3160,7 +2685,9 @@ class TransientSDPNSolver:
               time_weight: float | None = None, bdf_restart_times=None,
               bdf_startup: str = "uniform", adaptive_bdf: dict | None = None,
               initial_steady=None, scatter_subsweeps: int | None = None,
-              rebalance: bool | None = None) -> TransientResult:
+              rebalance: bool | None = None, step_solver: str = "fixed-point",
+              multigroup_kwargs: dict | None = None, ftm_kwargs: dict | None = None,
+              adaptive_ftm: dict | None = None) -> TransientResult:
         """March from the steady SDPN state at t=0 to t_end (see
         :meth:`TransientSolver.solve` for the shared parameters, with the same
         meaning: ``dt`` a constant width or a list of widths summing to
@@ -3205,16 +2732,29 @@ class TransientSDPNSolver:
         and with ``anderson_depth=1`` a Picard 2-cycle switches the step to
         Anderson over two pairs and an overshooting rebalance is relaxed
         (SP3 on a small prism core at BE 1.25 ms: 9-13 sweeps a step, where
-        it raised StepNotConverged before)."""
+        it raised StepNotConverged before). ``step_solver="monolithic"``: the
+        step as one linear system by GMRES instead, with ``multigroup_kwargs``
+        (:class:`~garnet.spn_stepper.SDPNTransientStepper`).
+        ``time_scheme`` "ftm", "ftm2" or "ftm-bdf2" with ``ftm_kwargs``, and
+        ``adaptive_ftm`` (step doubling, with "ftm2" or "ftm-bdf2"), as for
+        :meth:`TransientSolver.solve`; here with either ``step_solver``."""
         from .spn_stepper import SDPNTransientStepper
         from .time_march import march
         stepper = SDPNTransientStepper(self, tol_step=tol_step, max_sweeps=max_sweeps,
                                        anderson_depth=anderson_depth,
                                        scatter_subsweeps=scatter_subsweeps,
-                                       rebalance=rebalance,
+                                       rebalance=rebalance, step_solver=step_solver,
+                                       multigroup_kwargs=multigroup_kwargs,
                                        steady_kwargs=steady_kwargs, verbose=verbose,
                                        time_scheme=time_scheme, time_weight=time_weight,
-                                       initial_steady=initial_steady)
+                                       initial_steady=initial_steady, ftm_kwargs=ftm_kwargs)
+        if adaptive_ftm is not None:
+            from .time_march import adaptive_doubling_march
+            if adaptive_bdf is not None:
+                raise ValueError("use adaptive_bdf or adaptive_ftm, not both")
+            _check_doubling_scheme(self, stepper.scheme, bdf_startup)
+            return adaptive_doubling_march(stepper, t_end, dt, adaptive_ftm,
+                                           restart_times=bdf_restart_times)
         if adaptive_bdf is not None:
             from .time_march import adaptive_march
             if bdf_startup != "uniform":

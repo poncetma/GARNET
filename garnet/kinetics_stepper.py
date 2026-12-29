@@ -177,10 +177,11 @@ class KineticsStepper(StateCheckpointMixin):
             self._step_orders = []
         # the order the step uses: the scheme's for step n, read BEFORE the
         # step (a BDF order follows the history the step then extends), unless
-        # the stepper records its own (a theta restart step is backward Euler)
+        # the stepper records its own (a theta restart step is backward Euler;
+        # an FTM step may fall back to it)
         scheme = getattr(self, "scheme", None)
         self._order_used = None
-        order = (None if scheme is None
+        order = (None if scheme is None or getattr(self, "_ftm", False)    # known after it
                  else int(getattr(scheme, "order_at", lambda _n: scheme.order)(n)))
         P, sweeps = self._step(t, n, dt)
         if self._order_used is not None:

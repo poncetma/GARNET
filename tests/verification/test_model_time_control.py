@@ -88,8 +88,6 @@ def test_only_set_fields_reach_the_solver():
 @pytest.mark.parametrize("kw,error,match", [
     (dict(time=TimeControl(scheme="bdf2"), time_scheme="bdf2"), TypeError, "only"),
     (dict(time={"scheme": "bdf2"}), TypeError, "TimeControl"),
-    (dict(time=TimeControl(scheme="ftm2", adaptive=AdaptiveFTM()), method="sp3"),
-     NotImplementedError, "adaptive FTM"),
     (dict(time=TimeControl(scheme="ftm2", adaptive=AdaptiveFTM()), method="sn",
           transport=SN(n_polar=1, n_azi=1)), NotImplementedError, "adaptive FTM"),
     (dict(time=TimeControl(scheme="crank-nicolson", quasistatic=QuasiStatic())), ValueError,

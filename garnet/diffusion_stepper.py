@@ -27,10 +27,9 @@ Two modes:
   (adaptive FTM's step doubling needs no restart). Restarts and alignment
   times inside (0, t_end) work as in ``solve``. The controller state
   (proposed width, rejection streak, order) is part of the checkpoint.
-  Adaptive BDF runs on garnet.time_march (AdaptiveWindowStepper over
-  DiffusionDriverStepper: the loop's step body, the shared controller --
-  the loop's own BDF controller was retired on 2026-12-11); adaptive FTM
-  keeps the loop's FTM controller.
+  Both run on garnet.time_march (AdaptiveWindowStepper over
+  DiffusionDriverStepper: the loop's step body, the shared controllers --
+  the loop's own were retired on 2026-12-11 and 2026-12-29).
 
 Graded startup drives the widths itself and stays with ``solve``; fixed-step
 restarts / alignment (indexed on a precomputed schedule) too.
@@ -101,13 +100,19 @@ class DiffusionTransientStepper:
         self.inputs: dict = {}
         self._provider = None
         self._march = None
-        #: adaptive BDF windows run on garnet.time_march (AdaptiveWindowStepper
+        #: adaptive windows run on garnet.time_march (AdaptiveWindowStepper
         #: over DiffusionDriverStepper: the loop's step body under the shared
-        #: controller); the loop's own BDF controller is retired (2026-12-11).
-        #: Adaptive FTM keeps the loop's controller (the FTM family's own).
+        #: controllers, adaptive BDF or step doubling); the loop's own
+        #: controllers are retired (2026-12-11, 2026-12-29).
         self._bdf_adaptive = solve_options.get("adaptive_bdf") is not None
         if self._bdf_adaptive and solve_options.get("step_solver", "fixed-point") != "monolithic":
             raise ValueError("adaptive_bdf currently requires step_solver='monolithic'")
+        if self.adaptive and not self._bdf_adaptive:
+            from .transient import _check_adaptive_ftm
+            _check_adaptive_ftm(solver, solve_options.get("step_solver", "fixed-point"),
+                                solve_options.get("time_scheme", "backward-euler"),
+                                solve_options.get("time_weight"),
+                                solve_options.get("ftm_kwargs"))
         self._window = None
 
     # ---- external fields ----------------------------------------------------------
@@ -130,23 +135,23 @@ class DiffusionTransientStepper:
         equilibrium) and the step operators for the first width ``dt``."""
         dt = float(dt)
         self._t_anchor, self._n_anchor, self._dt_anchor = 0.0, 0, dt
-        self._windows = 0
-        if self._bdf_adaptive:
-            from .time_march import AdaptiveWindowStepper
-            schedule = ("adaptive_bdf", "bdf_restart_times", "step_alignment_times",
+        if self.adaptive:
+            from .time_march import AdaptiveDoublingMarch, AdaptiveMarch, AdaptiveWindowStepper
+            schedule = ("adaptive_bdf", "adaptive_ftm", "bdf_restart_times", "step_alignment_times",
                         "bdf_startup")
             driver = DiffusionDriverStepper(
                 self.solver, {k: v for k, v in self.options.items() if k not in schedule})
             self._window = AdaptiveWindowStepper(
-                driver, t_end=self.t_end, adaptive=self.options["adaptive_bdf"],
+                driver, t_end=self.t_end, adaptive=self.options["adaptive_bdf" if self._bdf_adaptive
+                                                                   else "adaptive_ftm"],
+                march=AdaptiveMarch if self._bdf_adaptive else AdaptiveDoublingMarch,
                 restart_windows=self.restart_windows,
                 restart_times=self.options.get("bdf_restart_times"),
                 align_times=self.options.get("step_alignment_times"))
             self._window.initialize(dt)
             self._march = driver._march          # the closures: time, flux, ...
             return
-        t_end = self.t_end if self.adaptive else dt
-        self._march = self.solver.solve(t_end=t_end, dt=dt, _march_only=True, **self.options)
+        self._march = self.solver.solve(t_end=dt, dt=dt, _march_only=True, **self.options)
 
     @property
     def time(self) -> float:
@@ -170,13 +175,11 @@ class DiffusionTransientStepper:
         return self._march.fission_source()
 
     def _target_time(self, dt):
-        """End of the next step (fixed) or window (adaptive): anchor + m dt at
-        a constant width (a fixed march hits n dt exactly, as solve does); a
+        """End of the next fixed step: anchor + m dt at a constant width (a fixed march hits n dt exactly, as solve does); a
         width change re-anchors at the current time."""
-        count = self._windows if self.adaptive else self.step_count
         if dt != self._dt_anchor:
             return self.time + dt, True
-        return self._t_anchor + (count - self._n_anchor + 1) * dt, False
+        return self._t_anchor + (self.step_count - self._n_anchor + 1) * dt, False
 
     def advance(self, dt: float):
         """One step of width ``dt`` to ``time + dt``. Every scheme accepts any
@@ -187,10 +190,8 @@ class DiffusionTransientStepper:
         dt = float(dt)
         if not np.isfinite(dt) or dt <= 0.0:
             raise ValueError("dt must be finite and positive")
-        if self._bdf_adaptive:
-            return self._window.advance(dt)
         if self.adaptive:
-            return self._advance_window(dt)
+            return self._window.advance(dt)
         # No theta-method refusal of a width change (removed 2026-12-16): the
         # loop's ThetaMethod.prepare_step rescales the carried (1 - w) v h F^n
         # half to the new width, and CN stays second order on alternating
@@ -201,23 +202,6 @@ class DiffusionTransientStepper:
         self._march.set_target(t, dt)
         while self.step_count == n_before:
             self._march.step_once()
-        if reanchor:
-            self._t_anchor, self._n_anchor, self._dt_anchor = t_before, n_before, dt
-        return self.time
-
-    def _advance_window(self, dt):
-        """Adaptive FTM: march to the window end ``time + dt`` (anchored like
-        the fixed steps), the loop's FTM controller choosing the steps inside."""
-        end, reanchor = self._target_time(dt)
-        if end > self.t_end * (1 + 1e-12) + 1e-14:
-            raise ValueError(f"window end {end:g} beyond the horizon t_end = {self.t_end:g}")
-        t_before, n_before = self.time, self._windows
-        if self.restart_windows and self._windows > 0:
-            self._march.restart_now()
-        self._march.set_horizon(end)
-        while self.time < end - 1e-14 * max(1.0, abs(end)):
-            self._march.step_once()
-        self._windows += 1
         if reanchor:
             self._t_anchor, self._n_anchor, self._dt_anchor = t_before, n_before, dt
         return self.time
@@ -240,19 +224,19 @@ class DiffusionTransientStepper:
     def save_state(self) -> dict:
         if self._march is None:
             raise RuntimeError("call initialize() first")
-        if self._bdf_adaptive:      # the march, the controller and the window clock
+        if self.adaptive:      # the march, the controller and the window clock
             return dict(window=self._window.save_state(), inputs=copy.deepcopy(self.inputs))
         return dict(march=self._march.capture(), inputs=copy.deepcopy(self.inputs),
-                    clock=(self._t_anchor, self._n_anchor, self._dt_anchor, self._windows))
+                    clock=(self._t_anchor, self._n_anchor, self._dt_anchor, 0))
 
     def restore_state(self, snapshot: dict) -> None:
-        if self._bdf_adaptive:
+        if self.adaptive:
             self._window.restore_state(snapshot["window"])
             self.inputs = copy.deepcopy(snapshot["inputs"])
             return
         self._march.restore(snapshot["march"])
         self.inputs = copy.deepcopy(snapshot["inputs"])
-        self._t_anchor, self._n_anchor, self._dt_anchor, self._windows = snapshot["clock"]
+        self._t_anchor, self._n_anchor, self._dt_anchor = snapshot["clock"][:3]
 
     def state_to_bytes(self, snapshot: dict | None = None) -> bytes:
         """The checkpoint with its format number and problem fingerprint
@@ -275,16 +259,16 @@ class DiffusionTransientStepper:
                     families=int(self.solver.kinetics.n_families),
                     scheme=march.scheme().name if march is not None else None,
                     adaptive=self.adaptive, backend=backend_name(self.xp),
-                    # adaptive BDF: the shared controller's state (2026-12-11),
-                    # not the retired loop controller's -- refused by name
-                    **(dict(controller="time_march") if self._bdf_adaptive else {}),
+                    # adaptive: the shared controllers' state (2026-12-11, FTM
+                    # 2026-12-29), not the retired loop's -- refused by name
+                    **(dict(controller="time_march") if self.adaptive else {}),
                     # moving fuel: the checkpoint carries the loop's delay line
                     **(dict(precursor_drift=True)
                        if getattr(self.solver, "precursor_flow", None) is not None else {}))
 
     def result(self):
         """The :class:`~garnet.transient.TransientResult` of the march so far."""
-        if self._bdf_adaptive:
+        if self.adaptive:
             return self._window.result()        # with the controller's diagnostics
         return self._march.result()
 
@@ -386,6 +370,25 @@ class DiffusionDriverStepper:
 
     def restart(self) -> None:
         self._march.restart_next()
+
+    # ---- step doubling (garnet.time_march.AdaptiveDoublingMarch) ------------------
+    def set_provisional(self, on: bool) -> None:
+        """Trial steps: a non-positive end state is the controller's to reject."""
+        self._march.set_provisional(on)
+
+    def merge_steps(self, count: int, width: float) -> None:
+        self._march.merge_steps(count, width)
+        self._t_anchor, self._n_anchor = self.time, self.step_count
+
+    @property
+    def step_order(self) -> int:
+        return int(self._march.time_orders()[-1])
+
+    def population(self) -> float:
+        return float(self._march.population())
+
+    def error_weights(self):
+        return self._march.volume_weights()
 
     def error_state(self):
         return self._march.error_state()

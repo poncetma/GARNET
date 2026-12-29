@@ -31,6 +31,14 @@ coefficients come from :meth:`BDF.prepare_step` on every step (variable
 widths), as in the diffusion transient; the theta-method rescales its carried
 explicit half to a new width (:meth:`ThetaMethod.prepare_step`).
 
+The frequency-transform family (FTM, FTM2, FTM-BDF2; 2026-12-29) removes
+exp(omega (t - t_old)), one frequency for the whole state, so every moment is
+transformed alike: the history carries its own multiplier
+(``history_factor``) and the frequency follows the neutron population, sum
+over groups of phi0 / v. FTM2 also carries the physical moment derivative.
+With frequency refinement the step is solved again at the refitted frequency
+before anything is accepted.
+
 The step's shared parts live in :mod:`garnet._step_kernel` (refactor Stage
 2, 2026-12-16): the precursor elimination weights, the delayed source and
 the precursor update (:class:`~garnet._step_kernel.StepSource`), and the
@@ -49,7 +57,7 @@ import numpy as np
 
 from ._kinetics import DelayedEmission
 from .backend import synchronize
-from .capabilities import refuse
+from .capabilities import Unsupported
 from .kinetics_stepper import KineticsStepper
 from ._step_kernel import FixedPointDriver
 from .problem_state import normalize_problem
@@ -79,14 +87,22 @@ class SDPNTransientStepper(KineticsStepper):
         (``rebalance``: the whole-core rebalance of every iterate, on by
         default -- None -- with or without moving fuel since 2026-12-26;
         False turns it off).
+    step_solver, multigroup_kwargs : "fixed-point" (default) iterates on the
+        fission source; "monolithic" solves the step as one linear system by
+        GMRES (:mod:`garnet._moment_step`; its settings: ``scatter_sweeps``,
+        ``inner_rtol``, ``inner_maxiter``, ``rtol``, ``restart``, ``maxiter``,
+        ``coarse_correction``). ``step_iterations`` then counts GMRES
+        iterations; the basis takes 2 ``restart`` moment states of memory.
     time_scheme, time_weight : the scheme, as for
         :func:`~garnet.timescheme.make_time_scheme` ("backward-euler",
         "bdf1".."bdf6", "crank-nicolson", "theta" with ``time_weight``).
-        The FTM family is not available here yet.
+        "ftm", "ftm2" and "ftm-bdf2" take ``ftm_kwargs``
+        (:class:`~garnet.timescheme.FrequencyTransform`); not with moving fuel.
     """
 
     # k0 checkpointed: see SNTransientStepper._MARCH_KEYS
-    _MARCH_KEYS = ("_U", "_S", "_S_prev", "_C_hist", "_scheme", "_restart_pending", "k0")
+    _MARCH_KEYS = ("_U", "_S", "_S_prev", "_C_hist", "_scheme", "_restart_pending", "k0",
+                   "_ftm_trace")
     #: garnet.time_march.march passes the schedule's step ends (``advance(h,
     #: to=t)``), as to the diffusion stepper: the step ends exactly there, and
     #: problem_at is evaluated there (review 2.1, 2026-12-16)
@@ -96,13 +112,24 @@ class SDPNTransientStepper(KineticsStepper):
                  anderson_depth: int = 5, steady_kwargs: dict | None = None,
                  verbose: bool = False, time_scheme: str = "backward-euler",
                  time_weight: float | None = None, initial_steady=None,
-                 scatter_subsweeps: int | None = None, rebalance: bool | None = None):
-        from .timescheme import FrequencyTransform, ThetaMethod, make_time_scheme
+                 scatter_subsweeps: int | None = None, rebalance: bool | None = None,
+                 step_solver: str = "fixed-point", multigroup_kwargs: dict | None = None,
+                 ftm_kwargs: dict | None = None):
+        from ._moment_step import checked_options
+        from .timescheme import (ExponentialTheta, FrequencyTransform, ThetaMethod,
+                                 make_time_scheme)
         super().__init__(solver)
         self.tol_step = tol_step
         self.max_sweeps = max_sweeps
         self.anderson_depth = anderson_depth
         self.scatter_subsweeps = scatter_subsweeps
+        self.step_solver = str(step_solver).lower()
+        if self.step_solver not in ("fixed-point", "monolithic"):
+            raise ValueError("step_solver must be 'fixed-point' or 'monolithic'")
+        if multigroup_kwargs and self.step_solver != "monolithic":
+            raise ValueError("multigroup_kwargs needs step_solver='monolithic'")
+        self.multigroup_kwargs = checked_options(multigroup_kwargs)
+        self._workspace = None               # the monolithic solve's Krylov basis
         self.rebalance = None if rebalance is None else bool(rebalance)
         self.steady_kwargs = steady_kwargs
         # a converged steady result of the same discretization (``solver``: its
@@ -113,11 +140,13 @@ class SDPNTransientStepper(KineticsStepper):
         kin = solver.kinetics
         self.beta, self.lam = kin.beta, kin.decay
         self.inner_total = 0                 # all work, rolled-back steps included
-        scheme = make_time_scheme(time_scheme, time_weight)
-        if isinstance(scheme, FrequencyTransform):
-            refuse(getattr(solver, "grid", None), getattr(solver, "_capability_method", None),
-                   "scheme_ftm",
-                   otherwise=f"{scheme.name} is not available for the SP_N/SDP_N transient yet")
+        scheme = make_time_scheme(time_scheme, time_weight, ftm_kwargs=ftm_kwargs)
+        self._ftm = isinstance(scheme, FrequencyTransform)
+        self._ftm2 = isinstance(scheme, ExponentialTheta)
+        self._ftm_trace = []                 # one record per accepted FTM step
+        if self._ftm and getattr(solver, "precursor_flow", None) is not None:
+            raise Unsupported("precursor drift (precursor_flow) does not support the FTM "
+                              "schemes: use backward Euler, BDF or the theta-method")
         self._scheme = scheme
         self._theta = isinstance(scheme, ThetaMethod)
         self._history_limit = int(getattr(scheme, "max_order", 1))
@@ -141,8 +170,10 @@ class SDPNTransientStepper(KineticsStepper):
         as in the diffusion transient. The theta-method re-seeds its explicit
         half F^n at the event's right side, as the diffusion transient does:
         on the next step, from that step's (post-event) operator applied to
-        the moment state (:meth:`_reseed_theta`). Backward Euler has no
-        history to discard."""
+        the moment state (:meth:`_reseed`). Backward Euler has no
+        history to discard. The FTM schemes discard the population history (the
+        next step runs at frequency zero); FTM2 re-seeds its derivative like
+        the theta-method."""
         if not self._initialized:
             raise RuntimeError("call initialize() first")
         self._C_hist = self._C_hist[:1]
@@ -150,6 +181,38 @@ class SDPNTransientStepper(KineticsStepper):
             self._restart_pending = True       # re-seed F^n on the next step
         else:
             self._scheme.start([u.copy() for u in self._U])
+            if self._ftm:
+                self._scheme.observe_population(self.population())
+                self._restart_pending = self._ftm2
+
+    # ---- step doubling (garnet.time_march.AdaptiveDoublingMarch) ----------------------
+    def population(self) -> float:
+        """The neutron population, sum_g phi0_g / v_g over the core (a constant
+        cell volume left out, as in :attr:`power`)."""
+        velocities = self.solver.kinetics.velocities
+        total = 0.0
+        for g, u in enumerate(self._U):
+            total = total + self._phi0_of(u) / float(velocities[g])
+        return self._total_power(total)
+
+    @property
+    def step_order(self) -> int:
+        return int(self._step_orders[-1])
+
+    def error_weights(self):
+        return self._vol_w
+
+    def merge_steps(self, count: int, width: float) -> None:
+        """The last ``count`` recorded steps are one accepted step of ``width``
+        (a step-doubling macro step): its end stays, the interior goes."""
+        for trace in (self._times, self._power, self._step_its, self._step_orders,
+                      self._ftm_trace):
+            if len(trace) >= count:
+                del trace[-count:-1]
+        if self._ftm_trace:
+            self._ftm_trace[-1]["source_weight"] = float(width)
+        self._n -= count - 1
+        self._t_anchor, self._n_anchor = self._t, self._n
 
     # ---- adaptive control (garnet.time_march) -----------------------------------------
     def error_state(self):
@@ -208,19 +271,17 @@ class SDPNTransientStepper(KineticsStepper):
             rates.append(rate)
         return rates, source
 
-    def _reseed_theta(self, dt):
-        """Re-seed the theta-method at an event, as the diffusion transient:
-        F^n and S^n at the event's right side, from this step's end-of-step
-        fields (an O(h) approximation of problem_at(t_e+), so the step stays
-        second order). Per moment row the time-free residual is
+    def _moment_increments(self, dt, probe=None):
+        """``(increments, source)``: dt dU/dt per group of the current state under
+        the held operators (built for the width ``dt``) or those of ``probe`` =
+        (fields, operators, their time shift), and its fission source. Per moment row the time-free residual is
         R = w_src q + a0 theta T U - A U (A the step operator, its time term
-        a0 theta T U included, T the time matrix), T (1/v) dU/dt = R, so the
-        increment over the step is dt dU/dt = T^-1 R / theta (theta =
-        1/(v dt)); q = prompt fission + delayed emission + in-scatter of the
-        current state. Diffusion's re-seed on the moment state."""
+        a0 theta T U included, T the time matrix), T (1/v) dU/dt = R, so
+        dt dU/dt = T^-1 R / theta (theta = 1/(v dt)); q = prompt fission +
+        delayed emission + in-scatter of the current state."""
         xp, G, M = self.xp, self.G, self.M
         kin = self.solver.kinetics
-        fields, ops = self._fields, self._ops
+        fields, ops, shifts = (self._fields, self._ops, self._inv_vdt) if probe is None else probe
         weight = self._src_w
         tw, w_src = self._tw, self._w_src
         tw_inv = np.linalg.inv(np.array(tw, dtype=float))
@@ -238,7 +299,7 @@ class SDPNTransientStepper(KineticsStepper):
                 sg = fields.sigma_s[gf][g]
                 if gf != g and sg is not None:
                     q = q + sg * phi0[gf]
-            shift = self._inv_vdt[g]                       # a0 theta of the step
+            shift = shifts[g]                              # a0 theta of the step
             applied = ops[g].apply(U[g])
             R = []
             for i in range(M):
@@ -260,8 +321,29 @@ class SDPNTransientStepper(KineticsStepper):
                         acc = acc + float(tw_inv[j][i]) * R[i]
                 inc[j] = acc / theta
             increments.append(inc)
-        self._scheme.start([u.copy() for u in U], increment=increments)
-        self._S_prev = source
+        return increments, source
+
+    def _reseed(self, dt):
+        """Re-seed the theta-method at an event, as the diffusion transient:
+        F^n and S^n at the event's right side, from this step's end-of-step
+        fields (an O(h) approximation of problem_at(t_e+), so the step stays
+        second order; :meth:`_moment_increments`). FTM2 takes the rates just
+        after the event as its physical derivative (the materials probed there,
+        as :meth:`startup_rates`): a restart on a smooth path changes nothing."""
+        if self._ftm2:
+            from .transient import _masked_fields
+            s, kin = self.solver, self.solver.kinetics
+            mats, mmap, mix, mix_w = problem_arrays(self._raw_problem(self._t + 1e-6 * dt))
+            fields = _masked_fields(self.xp, s.grid, mats, mmap, s.dtype, s.active,
+                                    mix_material=mix, mix_weight=mix_w)
+            shift = [1.0 / (float(kin.velocities[g]) * dt) for g in range(self.G)]
+            ops, _ = s._build_ops(self.xp, fields, shift, self.G)
+            increments, self._S_prev = self._moment_increments(dt, (fields, ops, shift))
+            self._scheme.seed_derivative([inc / dt for inc in increments],
+                                         [float(b) for b in self.beta])
+            return
+        increments, self._S_prev = self._moment_increments(dt)
+        self._scheme.start([u.copy() for u in self._U], increment=increments)
         # the carried state changed: the step's time source is formed after
         # this, from scheme.carried(n)
         self._scheme.prepare_step(self._n + 1, dt)
@@ -376,15 +458,25 @@ class SDPNTransientStepper(KineticsStepper):
             if drift is not None:            # at rest: the local equilibrium
                 drift.start_from(self._C_hist[0])
         self._scheme.start([u.copy() for u in state])
+        # FTM2's derivative at t = 0: of the initial state under the initial
+        # materials (zero from a steady state), on the first step
         self._restart_pending = False
+        self._ftm_trace = []
+        if self._ftm:
+            self._scheme.observe_population(self.population())
 
         # Precursor elimination with the delayed spectrum, as in
         # TransientSolver (chi is the total spectrum).
         self._delayed = DelayedEmission(kin, G)
         self._fields, self._ops_prob, self._ops_key = fields, prob, None
-        if dt is not None:
-            self._scheme.prepare_step(1, float(dt))
-            self._build(float(dt), 1, self._scheme)
+        if dt is not None or self._ftm2:
+            width = 1.0 if dt is None else float(dt)      # FTM2: any width will do
+            self._scheme.prepare_step(1, width)
+            self._build(width, 1, self._scheme)
+        if self._ftm2:
+            increments, _ = self._moment_increments(width)
+            self._scheme.seed_derivative([inc / width for inc in increments],
+                                         [float(b) for b in beta])
         self._start_clock(dt)
         self._times, self._power, self._step_its = [0.0], [1.0], []
         return scale
@@ -460,9 +552,13 @@ class SDPNTransientStepper(KineticsStepper):
                                                                  self._fields.chi)
         # a0 * (1/(v dt)), as the S_N stepper and the former loop (a0 = 1)
         self._inv_vdt = [a0 * (1.0 / (kin.velocities[g] * dt)) for g in range(G)]
+        # the carried history's multiplier: a0 again, its own one under FTM
+        self._hist_vdt = (self._inv_vdt if not self._ftm else
+                          [scheme.history_factor(n) * (1.0 / (kin.velocities[g] * dt))
+                           for g in range(G)])
         self._ops, self._preconds = s._build_ops(self.xp, self._fields, self._inv_vdt, G)
         self._src_w = getattr(self._ops[0], "rhs_weight", None)
-        self._ops_key = (dt, a0)
+        self._ops_key = (dt, a0, getattr(scheme, "coefficient_key", None))
 
     def _sync(self, prob, dt, n, scheme):
         """Bring the operators to the materials ``prob``, the width ``dt`` and
@@ -479,15 +575,11 @@ class SDPNTransientStepper(KineticsStepper):
                                           mix_material=mix, mix_weight=weight)
             self._ops_prob = prob
             self._build(dt, n, scheme)
-        elif self._ops_key != (dt, scheme.a0(n)):
+        elif self._ops_key != (dt, scheme.a0(n), getattr(scheme, "coefficient_key", None)):
             self._build(dt, n, scheme)
 
     # ---- one step ------------------------------------------------------------------
     def _step(self, t, n, dt):
-        from .transient import _UPSCATTER_SUBSWEEPS, _amplitude_tolerance, _step_inner_floor
-        xp, kin, G, M = self.xp, self.solver.kinetics, self.G, self.M
-        beta, lam = self.beta, self.lam
-        tol_step = self.tol_step
         # A restart (event) discards the multistep history; the theta-method
         # re-seeds its explicit half at the event's right side (restart()).
         reseed, self._restart_pending = self._restart_pending, False
@@ -495,11 +587,49 @@ class SDPNTransientStepper(KineticsStepper):
         scheme.prepare_step(n, dt)
         self._sync(self._raw_problem(t), dt, n, scheme)
         if reseed:
-            self._reseed_theta(dt)
+            self._reseed(dt)
+        S, iterations, source = self._solve_step(t, n, dt, scheme, self._S)
+        while self._ftm and scheme.refine_frequency(self.population()):
+            # refitted coefficients, the accepted histories untouched: solve the
+            # same end of step again from the latest iterate
+            self._build(dt, n, scheme)
+            S, more, source = self._solve_step(t, n, dt, scheme, S)
+            iterations += more
+        if self._ftm:                        # a fallback runs at order one
+            self._order_used = int(getattr(scheme, "order_at", lambda _n: scheme.order)(n))
+
+        # Precursors with the step index the flux solve used (same a0), then
+        # the carried state.
+        self._C_hist = source.finish(t, n, dt, scheme, self._C_hist, S, self._S_prev,
+                                     self._history_limit)
+        self._S_prev = S
+        self._S = S
+        scheme.push([u.copy() for u in self._U])
+        if self._ftm:
+            population = self.population()
+            if not np.isfinite(population) or population <= 0.0:
+                from .transient import StepNotConverged
+                raise StepNotConverged(f"{scheme.name}: the neutron population at t={t:g} s is "
+                                       "not positive; reduce the step width", t=t,
+                                       sweeps=iterations)
+            scheme.observe_population(population)
+            self._ftm_trace.append(dict(
+                source_weight=scheme.source_integral_weight(dt), frequency=scheme.frequency,
+                refinements=scheme.frequency_refinements,
+                log_defect=scheme.frequency_log_defect, fallback=scheme.fallback_reason,
+                production=getattr(scheme, "step_production", None)))
+        return self._total_power(S), iterations
+
+    def _solve_step(self, t, n, dt, scheme, S):
+        """The end-of-step moment state for the held operators and coefficients,
+        from the source iterate ``S`` and the state ``U`` (updated in place).
+        Returns ``(S, iterations, source)``; nothing is accepted here."""
+        from .transient import _UPSCATTER_SUBSWEEPS, _amplitude_tolerance, _step_inner_floor
+        xp, G, M = self.xp, self.G, self.M
+        tol_step = self.tol_step
         fields, ops, preconds = self._fields, self._ops, self._preconds
-        w_fis, src_w, inv_vdt = self._w_fis, self._src_w, self._inv_vdt
+        w_fis, src_w = self._w_fis, self._src_w
         tw, p0_row, p0_src = self._tw, self._p0_row, self._p0_src
-        state, S = self._U, self._S
 
         # The carried moment state Psi (backward Euler: U^n), fixed in the step.
         carried = scheme.carried(n)
@@ -512,11 +642,11 @@ class SDPNTransientStepper(KineticsStepper):
                      rhs_weight=self._src_w)
         dsrc, w_tot = source.dsrc, source.w_tot
         # Exact time source a0 theta * time_weights . Psi per moment row
-        # (inv_vdt holds a0 theta), metric-weighted on r-z grids like the
+        # (FTM: its history factor in place of a0), metric-weighted on r-z grids like the
         # operator's time term and q.
         tsrc = []
         for g in range(G):
-            theta = inv_vdt[g]
+            theta = self._hist_vdt[g]
             rows = []
             for i in range(M):
                 r = None
@@ -582,22 +712,22 @@ class SDPNTransientStepper(KineticsStepper):
         # relaxation (refactor Stage 2, steps 7-8).
         adapter = _SDPNStepAdapter(self, fields, ops, preconds, w_fis, w_tot, rs, tsrc,
                                    n_sub)
-        driver = FixedPointDriver(self, tol_step=tol_step, max_sweeps=self.max_sweeps,
-                                  anderson_depth=self.anderson_depth)
-        S, sweep = driver.solve(t, S, adapter, source, fixed_total=fixed_total,
-                                emission_total=emission_total, amplitude_tol=amplitude_tol,
-                                rtol_floor=rtol_floor, rebalancing=rebalancing,
-                                rebalance_fallback=rebalancing and self.anderson_depth > 1,
-                                rebalance_warning=rebalancing and self.anderson_depth <= 1)
+        if self.step_solver == "monolithic":
+            from ._moment_step import solve_moment_step
+            S, sweep, self._workspace = solve_moment_step(
+                t, adapter, source, self.multigroup_kwargs, tol_step=tol_step,
+                fixed_total=fixed_total, amplitude_tol=amplitude_tol,
+                workspace=self._workspace)
+        else:
+            driver = FixedPointDriver(self, tol_step=tol_step, max_sweeps=self.max_sweeps,
+                                      anderson_depth=self.anderson_depth)
+            S, sweep = driver.solve(t, S, adapter, source, fixed_total=fixed_total,
+                                    emission_total=emission_total, amplitude_tol=amplitude_tol,
+                                    rtol_floor=rtol_floor, rebalancing=rebalancing,
+                                    rebalance_fallback=rebalancing and self.anderson_depth > 1,
+                                    rebalance_warning=rebalancing and self.anderson_depth <= 1)
 
-        # Precursors with the step index the flux solve used (same a0), then
-        # the carried state.
-        self._C_hist = source.finish(t, n, dt, scheme, self._C_hist, S, self._S_prev,
-                                     self._history_limit)
-        self._S_prev = S
-        self._S = S
-        scheme.push([u.copy() for u in state])
-        return self._total_power(S), sweep
+        return S, sweep, source
 
     def _after_step(self, t, P, sweep, step_t0):
         on_step = getattr(self.solver, "on_step", None)
@@ -606,6 +736,19 @@ class SDPNTransientStepper(KineticsStepper):
             on_step(t, self.flux, P)
         if self.verbose:
             print(f"  t = {t:8.4f} s   P/P0 = {P:.5f}   ({sweep} sweeps)")
+
+    def _ftm_record(self) -> dict:
+        """The FTM diagnostics per accepted step, as the diffusion transient's."""
+        if not self._ftm:
+            return {}
+        def column(key):
+            return [row[key] for row in self._ftm_trace]
+        return dict(step_source_weights=column("source_weight"),
+                    step_frequencies=column("frequency"),
+                    step_frequency_refinements=column("refinements"),
+                    step_frequency_log_defects=column("log_defect"),
+                    ftm_fallback_reasons=column("fallback"),
+                    step_precursor_productions=column("production"))
 
     # ---- results -----------------------------------------------------------------
     def result(self):
@@ -621,7 +764,7 @@ class SDPNTransientStepper(KineticsStepper):
             step_iterations=list(self._step_its),
             solve_seconds=time.perf_counter() - self._t_start, device=self.solver.device,
             # the per-step record every method's result carries (T7, 2026-12-11)
-            **self._march_record(), **self._drift_traces(),
+            **self._march_record(), **self._drift_traces(), **self._ftm_record(),
         )
 
 

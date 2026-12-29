@@ -1175,8 +1175,10 @@ of time schemes (`garnet.timescheme`) and one driver (`garnet.time_march`:
 the schedule, events, graded start and the adaptive BDF controller); each
 method supplies only its step. Diffusion moved onto it on 2026-12-09,
 bit-identical to its former loop, which is kept frozen as
-`garnet.reference.diffusion_loop` and still runs the FTM family (the FTM
-schemes and adaptive FTM). Since 2026-12-11 the last three diffusion cases
+`garnet.reference.diffusion_loop`. The FTM family (the FTM schemes and
+adaptive FTM) followed on 2026-12-29, bit-identical too; with it the
+within-step iteration became the transport steppers' (`step_driver="own"`
+keeps the former one, and FTM on the frozen loop, for one release). Since 2026-12-11 the last three diffusion cases
 on the loop's own schedule and controller are on the driver too, and the
 loop's controller is retired: `step_alignment_times`, adaptive BDF with
 per-material kinetics, and adaptive BDF with a coupled driver's error-state

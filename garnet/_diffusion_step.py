@@ -135,6 +135,7 @@ class FixedPointOwner:
     def counts(self):
         return dict(cycle_switches=self.cycle_switches,
                     rebalance_relaxations=self.rebalance_relaxations,
+                    rebalance_fallbacks=self.rebalance_fallbacks,
                     anderson_restarts=self.anderson_restarts)
 
 

@@ -1,10 +1,10 @@
-"""step_driver="shared": the diffusion step's within-step fixed point on the
-transport steppers' driver (garnet._step_kernel.FixedPointDriver) instead of
-the loop in TransientSolver ("own", the default).
+"""The diffusion step's within-step fixed point on the transport steppers'
+driver (garnet._step_kernel.FixedPointDriver, step_driver="shared", the
+default) against the loop in TransientSolver ("own", the former default).
 
 * with anderson_depth >= 2 the two are the same iteration: bit for bit, every
-  time scheme, across an event, the FTM family against the frozen loop it runs
-  on by default, and moving fuel;
+  time scheme, across an event, the FTM family against the frozen loop, and
+  moving fuel;
 * with anderson_depth=1 (Picard, rebalanced) the driver also has the 2-cycle
   switch and the rebalance relaxation. On a small leaky core they act: the own
   loop stalls at 400 sweeps, the driver takes 11-16, and lands on the
@@ -60,7 +60,7 @@ def _solve(driver, **options):
     solver = TransientSolver(grid, lambda t: R._step_problem(t, {}, mmap), R.KIN, bc=R.BC,
                              device="cpu")
     return solver.solve(t_end=8 * R.DT, dt=R.DT, tol_step=1e-9, step_driver=driver,
-                        steady_kwargs=R.STEADY, bdf_restart_times=[4 * R.DT], **options)
+                        steady_kwargs=R.STEADY, **dict(dict(bdf_restart_times=[4 * R.DT]), **options))
 
 
 def _assert_same(a, b):
@@ -75,12 +75,14 @@ def _assert_same(a, b):
 @pytest.mark.parametrize("scheme", sorted(SCHEMES))
 def test_shared_driver_is_the_own_loop_bit_for_bit(scheme, driver_steps):
     """Upscattering two-group core, two delayed families, an absorption step
-    at t = 0 and a restart event in the middle. Broken (the switch ignored,
+    at t = 0 and a restart event in the middle (not for FTM2: refused there on
+    the own loop, test_the_own_loop_refuses_ftm2_across_an_event). Broken (the switch ignored,
     the driver's source dropped, its amplitude tolerance x100): all fail; FTM
     left on the frozen loop: the four FTM cases."""
-    own = _solve("own", **SCHEMES[scheme])
+    options = dict(SCHEMES[scheme], **({"bdf_restart_times": []} if "ftm2" in scheme else {}))
+    own = _solve("own", **options)
     assert driver_steps == []
-    shared = _solve("shared", **SCHEMES[scheme])
+    shared = _solve("shared", **options)
     assert driver_steps == list(shared.times[1:])
     _assert_same(own, shared)
     assert abs(own.power[-1] - 1.0) > 0.05       # the transient moved
@@ -89,7 +91,15 @@ def test_shared_driver_is_the_own_loop_bit_for_bit(scheme, driver_steps):
     # (the frozen loop has no such field: it is not on this driver)
     assert not getattr(own, "step_driver_counts", {})
     assert set(shared.step_driver_counts) == {"cycle_switches", "rebalance_relaxations",
-                                              "anderson_restarts"}
+                                              "rebalance_fallbacks", "anderson_restarts"}
+
+
+def test_the_own_loop_refuses_ftm2_across_an_event():
+    """The frozen loop seeds FTM2 from before the event (first order after a
+    jump); the live loop does not (test_spn_ftm.py)."""
+    with pytest.raises(Unsupported, match="first order after a jump"):
+        _solve("own", time_scheme="ftm2")
+    assert _solve("shared", time_scheme="ftm2").times[-1] > 0
 
 
 @pytest.mark.parametrize("scheme", ["backward-euler", "bdf2", "crank-nicolson", "ftm-bdf2"])
@@ -168,11 +178,56 @@ def test_picard_safeguards_reach_diffusion(size, h, acts):
     np.testing.assert_allclose(shared.power, reference.power, rtol=2e-5)
     if size == 20.0:
         with pytest.raises(StepNotConverged):
-            _leaky(size, h, **PICARD)
+            _leaky(size, h, step_driver="own", **PICARD)
     else:
-        own = _leaky(size, h, **PICARD)
+        own = _leaky(size, h, step_driver="own", **PICARD)
         assert max(own.step_iterations) > 100
         np.testing.assert_allclose(shared.power, own.power, rtol=2e-6)
+
+
+# ---- rebalance fallback ------------------------------------------------------------
+def test_the_rebalance_is_given_up_where_it_does_not_apply():
+    """Rebalance with Anderson on a prompt-supercritical step (+2.55 $, the
+    core of test_review_diffusion_nonpositive_step.py, BE 5 ms): the rebalance
+    factor has no meaning there, the own loop stalls on it, the driver gives
+    it up for the rest of the step and counts it. Reference: the monolithic
+    step. Broken (rebalance_fallback never passed): StepNotConverged."""
+    import test_review_diffusion_nonpositive_step as P
+    options = dict(rebalance=True, max_sweeps=400)
+    with pytest.raises(StepNotConverged):
+        P._strong_march(0.005, step_driver="own", **options)
+    shared = P._strong_march(0.005, step_driver="shared", **options)
+    reference = P._strong_march(0.005, step_solver="monolithic",
+                                multigroup_kwargs={"rtol": 1e-11})
+    assert shared.step_driver_counts["rebalance_fallbacks"] >= 1
+    assert max(shared.step_iterations) <= 40
+    np.testing.assert_allclose(shared.power, reference.power, rtol=1e-4)
+
+
+# ---- FTM frequency refinement ------------------------------------------------------
+@pytest.mark.parametrize("scheme", ["ftm", "ftm2", "ftm-bdf2"])
+def test_frequency_refinement_is_the_monolithic_steps(scheme, driver_steps):
+    """The endpoint is solved again under the refitted frequency until the
+    fit holds: the same frequencies, refit counts and powers as the frozen
+    loop's monolithic step at the same tol_step. Broken (no second solve; the
+    operators or the delayed sources not rebuilt): all three schemes fail; the
+    carried flux kept: ftm2 and ftm-bdf2."""
+    options = dict(time_scheme=scheme,
+                   ftm_kwargs={"frequency_iterations": 4, "frequency_tolerance": 1e-5})
+    if scheme == "ftm2":                         # refused across an event on the own loop
+        options["bdf_restart_times"] = []
+    reference = _solve("own", step_solver="monolithic", **options)
+    assert driver_steps == []
+    shared = _solve("shared", **options)
+    assert shared.step_frequency_refinements == reference.step_frequency_refinements
+    assert sum(shared.step_frequency_refinements) >= 4
+    assert len(driver_steps) == 8 + sum(shared.step_frequency_refinements)
+    np.testing.assert_allclose(shared.step_frequencies, reference.step_frequencies,
+                               rtol=0, atol=1e-5)
+    np.testing.assert_allclose(shared.power, reference.power, rtol=1e-7)
+    del options["ftm_kwargs"]
+    plain = _solve("shared", **options)
+    assert np.abs(plain.power / reference.power - 1.0).max() > 100 * 1e-7
 
 
 # ---- checkpoints and refusals ------------------------------------------------------
@@ -208,7 +263,6 @@ def test_rollback_and_a_checkpoint_from_the_own_loop(scheme, driver_steps):
     dict(time_scheme="bdf2", adaptive_bdf={"rtol": 1e-3}),
     dict(time_scheme="bdf2", step_solver="monolithic", adaptive_bdf={"rtol": 1e-3}),
     dict(time_scheme="ftm2", adaptive_ftm={"rtol": 1e-3}),
-    dict(time_scheme="ftm", ftm_kwargs={"frequency_iterations": 2}),
 ])
 def test_what_has_no_fixed_point_step_is_refused(options):
     with pytest.raises(Unsupported, match="step_driver='shared'"):
@@ -217,6 +271,19 @@ def test_what_has_no_fixed_point_step_is_refused(options):
     solver = TransientSolver(grid, None, R.KIN, bc=R.BC, device="cpu")
     with pytest.raises(Unsupported, match="step_driver='shared'"):
         solver._loop_solve(R.DT, R.DT, step_driver="shared", _march_only=True, **options)
+
+
+def test_the_shared_driver_is_the_default(driver_steps):
+    """Fixed-point steps run on it unasked, FTM included; monolithic steps
+    (nothing to iterate) are accepted unasked and do not."""
+    for scheme in ("bdf2", "ftm2"):
+        driver_steps.clear()
+        default = _solve(None, time_scheme=scheme)
+        assert len(driver_steps) == 8
+        _assert_same(default, _solve("shared", time_scheme=scheme))
+        driver_steps.clear()
+        assert not _solve(None, time_scheme=scheme, step_solver="monolithic").step_driver_counts
+        assert driver_steps == []
 
 
 def test_an_unknown_driver_is_refused():

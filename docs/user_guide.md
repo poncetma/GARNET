@@ -814,8 +814,8 @@ FTM2 also accepts `FTM(startup_be_steps=2)` for actual BE steps
 after initialization and declared restarts. Choose suitably small initial
 widths; this option does not refine the schedule. FTM and FTM2 can request
 up to N extra endpoint solves with `frequency_iterations=N` (default zero),
-`frequency_tolerance=1e-6` and `frequency_relaxation=1.0`. Refinement requires
-monolithic steps, cannot use a prescribed frequency, and currently refuses
+`frequency_tolerance=1e-6` and `frequency_relaxation=1.0`. Refinement runs
+with either step solver (not with `step_driver="own"`), cannot use a prescribed frequency, and currently refuses
 implicit feedback. The result records `step_frequency_refinements` and
 `step_frequency_log_defects`; existing solve/Krylov counters include all
 repetitions. Iteration convergence is separate from time accuracy. See the

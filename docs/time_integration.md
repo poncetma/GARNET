@@ -43,8 +43,9 @@ each method runs on:
   start (graded again after each event) and adaptive BDF with automatic
   order. `stepper()` takes fixed steps, width changes from the host, adaptive
   BDF windows, `restart()` and checkpoints.
-- The FTM schemes, adaptive FTM, per-material kinetics and thermal coupling
-  (`coupled_transient`, full or quasi-static) are diffusion only.
+- The FTM schemes and adaptive FTM run for diffusion and SP_N/SDP_N.
+  Per-material kinetics and thermal coupling (`coupled_transient`, full or
+  quasi-static) are diffusion only.
 - Quasi-static marching (neutron only) takes diffusion, SP_N/SDP_N (`sdp1`
   included) and S_N shapes, not `sn-2d1d`.
 - Volume mixing (drum cores) runs in the transients of diffusion and
@@ -265,7 +266,7 @@ and the measurements.
 
 `TimeControl(scheme=...)` is `"backward-euler"` (the default),
 `"bdf1"`–`"bdf6"`, `"crank-nicolson"`, `"theta"` (with `weight=`), or one of
-the diffusion-only FTM schemes `"ftm"`, `"ftm2"`, `"ftm-bdf2"`. `"theta"`
+the FTM schemes `"ftm"`, `"ftm2"`, `"ftm-bdf2"` (diffusion and SP_N/SDP_N). `"theta"`
 needs its weight, `TimeControl(scheme="theta", weight=w)` with w in (0, 1]:
 w = 1/2 is Crank–Nicolson and w = 1 backward Euler. With an adaptive
 controller and no scheme, adaptive BDF uses BDF1 and adaptive FTM uses
@@ -390,14 +391,14 @@ next order. A constant startup prediction there is still an O(h) defect.
 Every adaptive BDF run is on this shared controller, diffusion with
 per-material kinetics, the coupled-driver hooks and `step_alignment_times`
 included. The diffusion loop that had its own controller and schedule is
-kept frozen, bit for bit, as `garnet.reference.diffusion_loop`; it runs the
-FTM family and is the reference the shared controller is checked against
+kept frozen, bit for bit, as `garnet.reference.diffusion_loop`, the
+reference the shared controllers are checked against
 (`tests/verification/test_reference_diffusion_loop.py`).
 
 `startup="graded"` with an adaptive controller raises `garnet.Unsupported`:
 the controller chooses the start-up widths itself.
 
-## The FTM family (diffusion only)
+## The FTM family (diffusion and SP_N/SDP_N)
 
 The experimental schemes `"ftm2"` and `"ftm-bdf2"` take fixed or explicit
 widths. The latter supplies a damped, full-state transformed BDF2 recurrence.
@@ -405,7 +406,8 @@ Both refuse `AdaptiveBDF`. See the
 [damping checkpoint](../vv/studies/exponential-second-order/CHUNK3.md) for
 safeguards, precursor differences and the measured limits.
 
-Neutron/precursor adaptation uses a separate opt-in controller:
+Neutron/precursor adaptation uses a separate opt-in controller
+(`garnet.time_march.AdaptiveDoublingMarch`):
 
 ```python
 from garnet import AdaptiveFTM
@@ -421,7 +423,8 @@ transformed = core.transient(
 ```
 
 `AdaptiveFTM` supports `ftm2` and `ftm-bdf2`. Omitting the scheme selects
-`ftm-bdf2`, and omitting the spatial solver selects `monolithic`. It compares
+`ftm-bdf2`. Omitting the spatial solver selects `monolithic` for diffusion;
+SP_N/SDP_N keep their own default and take either. It compares
 a full step with two half steps in physical flux and precursor fields, then
 commits the two-half-step state once per macro endpoint. Rejections restore
 the physical state, frequency samples and recurrence histories. Callbacks and

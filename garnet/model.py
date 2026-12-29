@@ -1004,8 +1004,8 @@ class _CoupledModel:
         (``transport=SN(...)``; TriReactor and 2-D Model). Every method takes
         the time schemes of ``TimeControl(scheme=..., weight=...,
         startup=..., adaptive=AdaptiveBDF(...))``, ``event_times`` and a list
-        of step widths; adaptive FTM and the FTM schemes are diffusion only
-        for now. Settings a method's solver lacks raise.
+        of step widths; adaptive FTM and the FTM schemes for diffusion and
+        SP_N/SDP_N only. Settings a method's solver lacks raise.
 
         ``time`` is a :class:`garnet.TimeControl` (scheme, adaptive steps,
         frequency-transform settings); backward Euler with fixed steps when
@@ -1076,9 +1076,11 @@ class _CoupledModel:
                 start = normalize_problem(problem_at(0.0)).arrays
                 solve_kwargs["initial_steady"] = self._initial_steady(
                     solve_kwargs["initial_steady"], start, method=method)
-            if any(k in solve_kwargs for k in ("adaptive_ftm", "ftm_kwargs")):
+            if (method in ("sn", _transport.SN2D1D_METHOD)
+                    and any(k in solve_kwargs for k in ("adaptive_ftm", "ftm_kwargs"))):
                 refuse(self, method, "adaptive_ftm")
-            if event_times is not None or "adaptive_bdf" in solve_kwargs:
+            if (event_times is not None or "adaptive_bdf" in solve_kwargs
+                    or "adaptive_ftm" in solve_kwargs):
                 own_step_solver = "step_solver" in solve_kwargs
                 dt, solve_kwargs = transient_schedule(t_end, dt, event_times, solve_kwargs)
                 if not own_step_solver:        # a diffusion default, not a transport one
@@ -1150,8 +1152,8 @@ class _CoupledModel:
         ``initial_steady`` (checked as for :meth:`transient`):
         ``"diffusion"``
         (:class:`~garnet.diffusion_stepper.DiffusionTransientStepper`; adaptive
-        FTM too), SP_N/SDP_N with ``"sdp1"``
-        (:class:`~garnet.spn_stepper.SDPNTransientStepper`), ``"sn"``
+        FTM too), SP_N/SDP_N with ``"sdp1"`` (adaptive FTM too;
+        :class:`~garnet.spn_stepper.SDPNTransientStepper`), ``"sn"``
         (:class:`~garnet.sn_stepper.SNTransientStepper`) and ``"sn-2d1d"``
         (:class:`~garnet.sn2d1d_stepper.SN2D1DTransientStepper`: its flux,
         fission rate density and result in the grid layout, which the coupling
@@ -1240,7 +1242,8 @@ class _CoupledModel:
                     external_xs=options.get("xs_update_at") is not None)
             stepper = DiffusionTransientStepper(solver, t_end=t_end, **solve_kwargs)
         else:
-            if any(k in solve_kwargs for k in ("adaptive_ftm", "ftm_kwargs")):
+            if (method in ("sn", _transport.SN2D1D_METHOD)
+                    and any(k in solve_kwargs for k in ("adaptive_ftm", "ftm_kwargs"))):
                 refuse(self, method, "stepper_adaptive_ftm")
             # a uniform start-up (TimeControl's default) is how a stepper
             # marches anyway, as the diffusion stepper accepts it; a graded
@@ -1257,6 +1260,11 @@ class _CoupledModel:
             if adaptive is not None:
                 # the adaptive default scheme of transient() (transient_schedule)
                 solve_kwargs.setdefault("time_scheme", "bdf1")
+            doubling = solve_kwargs.pop("adaptive_ftm", None)
+            if doubling is not None:
+                if adaptive is not None:
+                    raise ValueError("use adaptive_bdf or adaptive_ftm, not both")
+                solve_kwargs.setdefault("time_scheme", "ftm-bdf2")
             if solve_kwargs.get("initial_steady") is not None:
                 holder.setdefault("stepper", _NoInputsYet())
                 start = normalize_problem(problem_at(0.0)).arrays
@@ -1281,6 +1289,12 @@ class _CoupledModel:
                 # one coupling window per advance(), adaptive steps inside
                 from .time_march import AdaptiveWindowStepper
                 stepper = AdaptiveWindowStepper(stepper, t_end=t_end, adaptive=adaptive)
+            elif doubling is not None:
+                from .time_march import AdaptiveDoublingMarch, AdaptiveWindowStepper
+                from .transient import _check_doubling_scheme
+                _check_doubling_scheme(solver, stepper.scheme)
+                stepper = AdaptiveWindowStepper(stepper, t_end=t_end, adaptive=doubling,
+                                                march=AdaptiveDoublingMarch)
         holder["stepper"] = stepper
         stepper.initialize(float(dt))
         return stepper
@@ -2578,7 +2592,7 @@ class MeshModel:
         if transport is not None and not sn:
             refuse(self, method, "anisotropic_transient")
         solve_kwargs = _time_options("MeshModel", time, solve_kwargs)
-        if moments and any(k in solve_kwargs for k in ("adaptive_ftm", "ftm_kwargs")):
+        if sn and any(k in solve_kwargs for k in ("adaptive_ftm", "ftm_kwargs")):
             refuse(self, method, "adaptive_ftm")
         _check_keywords(solve_kwargs, _Transient.solve, "transient()")
         if self._kinetics is None:

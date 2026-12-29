@@ -1,0 +1,121 @@
+"""The SP_N/SDP_N step solved as one linear system (``step_solver=
+"monolithic"``, garnet._moment_step, added 2026-12-29), against the fixed
+point on the fission source and, for SP1, against diffusion's own monolithic
+step (another operator and another preconditioner).
+
+Broken on purpose (2026-12-29), the relative power error against RTOL 3e-8:
+the emission weight 0.1 % low, 0.2; the carried time source left out, 0.99;
+upscatter left out of the operator, 0.6; the r-z source weight left out,
+0.99994; the moving fuel's part linear in the step's source left out, 8.3e-4
+against 1e-6. Without the amplitude correction, or with its balance at zero,
+the iteration count fails.
+"""
+
+import numpy as np
+import pytest
+
+from garnet import CylindricalModel, Kinetics, TriReactor
+from garnet.precursor_drift import ExternalLoop, PrecursorFlow
+from garnet.transient import StepNotConverged
+from garnet.tri import TriGrid
+from test_spn_transient_step import CORES, F3, HOT, KIN, R3, TIGHT
+
+RTOL = 3e-8
+
+
+def _run(core, method, *, step_solver="monolithic", tol_step=1e-9, hot=HOT, t_end=0.03, dt=0.01, **kw):
+    kw.setdefault("steady_kwargs", TIGHT)
+    return core.transient(t_end, dt, materials_at=lambda t: {"fuel": hot} if t > 0 else {},
+                          method=method, device="cpu", tol_step=tol_step,
+                          step_solver=step_solver, **kw)
+
+
+@pytest.fixture(scope="module", params=list(CORES))
+def core(request):
+    return CORES[request.param]()
+
+
+@pytest.mark.parametrize("method", ["sp3", "sdp1", "sdp2"])
+def test_same_transient_as_the_fixed_point(core, method):
+    mono, fixed = _run(core, method), _run(core, method, step_solver="fixed-point")
+    assert mono.power[-1] > 2.0                               # the step matters
+    np.testing.assert_allclose(mono.power, fixed.power, rtol=RTOL)       # 5e-10
+    for a, b in ((mono.flux, fixed.flux), (mono.precursors, fixed.precursors)):
+        np.testing.assert_allclose(a, b, rtol=0, atol=1e-7 * np.abs(b).max())
+    assert max(mono.step_iterations) <= 16                    # 8 hexagonal, 13 Cartesian
+
+
+@pytest.mark.parametrize("scheme", ["bdf2", "crank-nicolson"])
+def test_every_time_scheme(core, scheme):
+    from garnet import TimeControl
+    time = TimeControl(scheme=scheme)
+    np.testing.assert_allclose(_run(core, "sp3", time=time).power,
+                               _run(core, "sp3", step_solver="fixed-point", time=time).power,
+                               rtol=RTOL)
+
+
+def test_sp1_is_the_diffusion_monolithic_step(core):
+    sp1, diffusion = _run(core, "sp1"), _run(core, "diffusion")
+    np.testing.assert_allclose(sp1.power, diffusion.power, rtol=RTOL)
+
+
+def test_the_amplitude_correction_saves_iterations(core):
+    with_it = _run(core, "sp3")
+    without = _run(core, "sp3", multigroup_kwargs=dict(coarse_correction=False))
+    np.testing.assert_allclose(with_it.power, without.power, rtol=RTOL)
+    assert sum(with_it.step_iterations) < sum(without.step_iterations)
+
+
+def test_cylindrical_source_weight():
+    core = (CylindricalModel(radius=30.0, height=40.0, cells=(6, 8)).fill(R3)
+            .add_box(F3, r=(0, 20), z=(10, 30)).set_kinetics(KIN))
+    mono, fixed = _run(core, "sp3"), _run(core, "sp3", step_solver="fixed-point")
+    assert abs(mono.power[-1] - 1.0) > 1e-2
+    np.testing.assert_allclose(mono.power, fixed.power, rtol=RTOL)
+
+
+@pytest.mark.parametrize("method", ["sp3", "sdp3"])
+def test_moving_fuel(method):
+    """The delayed emission of drifting precursors depends on the step's own
+    fission source: part of the operator."""
+    mm = np.ones((6, 6, 2), int)
+    mm[:, 2:4, :] = 0
+    grid = TriGrid(mm.shape, 4.0, 1.0)
+    v = np.zeros((3,) + grid.shape)
+    v[1] = 30.0
+    flow = PrecursorFlow(grid, v, fluid=mm == 0, loop=ExternalLoop(transit_time=2.0))
+    fuel, hot = F3.replace(nu_sigma_f=[0.009, 0.03, 0.3]), F3.replace(nu_sigma_f=[0.009, 0.03, 0.3], sigma_a=[0.008, 0.02, 0.0699])
+    reactor = TriReactor(grid, [fuel, R3], mm).set_kinetics(
+        Kinetics(velocities=[1.0e7, 1.0e6, 3.0e5], beta=[0.0065], decay=[0.08],
+                 chi_delayed=[1.0, 0.0, 0.0]))
+
+    def march(step_solver, flow):
+        s = reactor.stepper(0.1, 0.05, device="cpu", method=method, precursor_flow=flow,
+                            materials_at=lambda t: {"fuel": hot} if t > 0 else {},
+                            tol_step=1e-8, steady_kwargs=TIGHT, step_solver=step_solver)
+        s.advance(0.05)
+        saved = s.save_state()
+        s.advance(0.05)
+        power = s.result().power
+        s.restore_state(saved)
+        s.advance(0.05)                                       # a checkpoint repeats the step
+        np.testing.assert_allclose(s.result().power, power, rtol=1e-12)
+        return s.result()
+    mono, fixed, still = march("monolithic", flow), march("fixed-point", flow), march("monolithic", None)
+    assert abs(mono.power[-1] / still.power[-1] - 1.0) > 1e-4   # the flow matters
+    np.testing.assert_allclose(mono.power, fixed.power, rtol=1e-6)
+
+
+def test_refusals():
+    core = CORES["hexagonal"]()
+    with pytest.raises(StepNotConverged):
+        _run(core, "sp3", multigroup_kwargs=dict(maxiter=2))
+    with pytest.raises(ValueError, match="unknown multigroup_kwargs"):
+        _run(core, "sp3", multigroup_kwargs=dict(energy_anderson=2))
+    with pytest.raises(ValueError, match="step_solver must be"):
+        _run(core, "sp3", step_solver="direct")
+    with pytest.raises(ValueError, match="needs step_solver='monolithic'"):
+        _run(core, "sp3", step_solver="fixed-point", multigroup_kwargs=dict(maxiter=2))
+    # prompt-supercritical and too wide: no positive solution
+    with pytest.raises(StepNotConverged, match="non-physical fission source"):
+        _run(core, "sp3", hot=F3.replace(sigma_a=[0.008, 0.02, 0.055]), t_end=0.1, dt=0.05)
