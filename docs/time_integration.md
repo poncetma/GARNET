@@ -132,7 +132,12 @@ diamond-difference fluxes that leave the per-cell drift undefined: on
 C5G7-TD at one cell per pin, S2x4, the fast-group fluxes of the reflector
 corner are negative, every per-cell step CMFD is rejected and the 50 ms step
 does not converge in 400 sweeps; with b = 4 it takes 11 sweeps (b = 2 is not
-enough there: some 2 x 2 blocks are negative on average). The triangular
+enough there: some 2 x 2 blocks are negative on average). Since 2026-12-28 the
+Cartesian engine does this by itself with b = 1: at the first undefined drift
+the steady solve or the step goes on with 3 x 3 blocks, doubled as long as
+they do not average the negative fluxes out (`CMFD_FALLBACK`; the step above
+takes 8 sweeps, C5G7 2-D with 1 or 3 cells per pin 11 and 8 outers instead of
+51 and 44). The triangular
 `cmfd_aggregate` is deprecated: it keeps its old meaning, the transient
 step's blocks alone, while `cmfd_coarsening` also coarsens the steady CMFD.
 

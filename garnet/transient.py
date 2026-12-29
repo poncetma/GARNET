@@ -3374,11 +3374,14 @@ class TransientSNSolver:
         With ``cmfd_coarsening`` = b > 1 on the engine (Cartesian: b x b
         cells; triangles: b x b rhombi) the coarse step runs on those blocks
         instead (the engine's ``t_cmfd_coarse``, one coupled multigroup LU;
-        until 2026-12-27 the triangular option ``cmfd_aggregate``).
+        until 2026-12-27 the triangular option ``cmfd_aggregate``). The
+        Cartesian engine also goes over to blocks (``t_cmfd_blocks``) when a
+        negative flux leaves the per-cell drift undefined.
 
         Returns the accelerated fission source, or None to fall back."""
         xp, G = self.xp, ctx["G"]
-        if getattr(eng, "cmfd_coarsening", 1) > 1 and hasattr(eng, "t_cmfd_coarse"):
+        blocks = getattr(eng, "t_cmfd_blocks", getattr(eng, "cmfd_coarsening", 1))
+        if blocks > 1 and hasattr(eng, "t_cmfd_coarse"):
             out = eng.t_cmfd_coarse(S, phi, ctx)
             events = getattr(self, "_cmfd_events", None)
             if events is not None:
@@ -3410,6 +3413,8 @@ class TransientSNSolver:
             events = getattr(self, "_cmfd_events", None)
             if events is not None:
                 events.append(("undefined", 0))
+            if getattr(eng, "t_cmfd_blocks", 1) > 1:      # the engine switched to blocks
+                return self._cmfd_step(eng, S, phi, ctx)
             return None
         # Coarse fixed point on the fission source: identical structure to the
         # transport fixed point but with sparse back-solves instead of sweeps,

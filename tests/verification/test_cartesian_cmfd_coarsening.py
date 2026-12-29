@@ -207,9 +207,11 @@ def test_coarse_blocks_average_out_the_negative_diamond_difference_fluxes():
     mm = np.asarray(p.material_map).reshape(p.grid.shape[:2])
     bc = (("reflective", "vacuum"), ("reflective", "vacuum"))
     runs = {}
-    for b in (1, 4):
+    for b in (1, 4, "fallback"):
         s = SNTransportSolver(p.grid, p.materials, mm, bc=bc, n_polar=1, n_azi=4,
-                              cmfd_coarsening=b)
+                              cmfd_coarsening=1 if b == "fallback" else b)
+        if b == 1:
+            s.CMFD_FALLBACK = None
         runs[b] = (s, s.solve(tol_k=1e-9, tol_source=1e-8, max_outer=300))
     (s1, r1), (s4, r4) = runs[1], runs[4]
     assert r1.converged and r4.converged
@@ -218,3 +220,45 @@ def test_coarse_blocks_average_out_the_negative_diamond_difference_fluxes():
     assert r4.outer_iterations <= r1.outer_iterations // 2, (r4.outer_iterations,
                                                               r1.outer_iterations)
     assert r4.k_eff == pytest.approx(r1.k_eff, abs=1e-8)
+    # b = 1 finds the blocks by itself: 3 x 3 cells from the first undefined drift
+    # on, 15 outers. Broken: runs[1], the fallback off, 76.
+    s, r = runs["fallback"]
+    assert s.cmfd_undefined_drift == 1 and s.cmfd_blocks == 3 and r.converged
+    assert r.outer_iterations <= r1.outer_iterations // 2, r.outer_iterations
+    assert r.k_eff == pytest.approx(r1.k_eff, abs=1e-8)
+    again = s.solve(tol_k=1e-9, tol_source=1e-8, max_outer=300)      # starts from b = 1 again
+    assert again.outer_iterations == r.outer_iterations and again.k_eff == r.k_eff
+
+
+@pytest.mark.parametrize("fallback", [3, None])
+def test_a_time_step_with_an_undefined_drift_goes_on_with_blocks(fallback):
+    """The same core at 50 ms (C5G7-TD kinetics, nu Sigma_f x 1.0005 in the UO2):
+    one undefined per-cell drift, then 3 x 3 blocks, every coarse step
+    accepted. Broken (CMFD_FALLBACK None): every step CMFD rejected and no
+    convergence in 40 sweeps."""
+    from garnet.benchmarks.c5g7 import build_c5g7_2d
+    from garnet.transient import StepNotConverged
+    p = build_c5g7_2d(refine=1)
+    mm = np.asarray(p.material_map).reshape(p.grid.shape[:2])
+    uo2 = next(i for i, m in enumerate(p.materials) if m.name.startswith("UO2"))
+    hot = list(p.materials)
+    hot[uo2] = hot[uo2].replace(nu_sigma_f=np.asarray(hot[uo2].nu_sigma_f) * 1.0005)
+    solver = TransientSNSolver(p.grid, lambda t: (hot if t > 0 else p.materials, mm), KIN,
+                               bc=(("reflective", "vacuum"), ("reflective", "vacuum")),
+                               n_polar=1, n_azi=4, step_acceleration="cmfd")
+
+    def solve():
+        return solver.solve(0.1, 0.05, tol_step=1e-7, max_sweeps=40,
+                            steady_kwargs=dict(tol_k=1e-9, tol_source=1e-8))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(SNTransportSolver, "CMFD_FALLBACK", fallback)
+        if fallback is None:
+            with pytest.raises(StepNotConverged):
+                solve()
+            assert {e[0] for e in solver._cmfd_events} == {"undefined"}
+            return
+        res = solve()
+    tags = [e[0] for e in solver._cmfd_events]
+    assert tags.count("undefined") <= 1 and "ok" in tags and "negative" not in tags, tags
+    assert max(res.step_iterations) <= 15, res.step_iterations
+    assert res.power[-1] > 1.0

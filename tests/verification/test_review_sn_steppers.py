@@ -309,13 +309,16 @@ def test_cmfd_refuses_an_undefined_drift():
     assert not s._cmfd_drift_defined(p)
 
 
-def test_transient_step_cmfd_without_an_operator_falls_back(monkeypatch):
+@pytest.mark.parametrize("fallback", [None, 3])
+def test_transient_step_cmfd_without_an_operator_falls_back(monkeypatch, fallback):
     """The transient step CMFD (t_cmfd_factor) with no operator returns None
     (until 2026-12-27 a back-solve of NaN, a "negative" event), which the
     step CMFD records as an "undefined" event: the step converges
     unaccelerated to the same power. Broken (t_cmfd_factor building a factor
     regardless): a SuperLU solve of the undefined drift, events "ok" or a
-    different power."""
+    different power. With the fallback to cell blocks (CMFD_FALLBACK, the
+    default) one such event, then accepted steps on 3 x 3 blocks."""
+    monkeypatch.setattr(SNTransportSolver, "CMFD_FALLBACK", fallback)
     def run(undefined):
         grid = Grid(shape=(6, 6, 1), size=(30.0, 30.0, 1.0))
         mat = Material(name="m", diffusion=[1.0], sigma_a=[0.08], nu_sigma_f=[0.09])
@@ -326,16 +329,20 @@ def test_transient_step_cmfd_without_an_operator_falls_back(monkeypatch):
         st = SNTransientStepper(s, time_scheme="backward-euler", tol_step=1e-7)
         st.initialize(1e-3)
         if undefined:                 # after the steady solve, which keeps its CMFD
-            monkeypatch.setattr(SNTransportSolver, "_cmfd_drift_defined",
-                                staticmethod(lambda p: False))
+            patch.setattr(SNTransportSolver, "_cmfd_drift_defined",
+                          staticmethod(lambda p: False))
         for _ in range(2):
             st.advance(1e-3)
-        monkeypatch.undo()
         return st.power, list(s._cmfd_events)
-    p_ok, ev_ok = run(False)
-    p_nan, ev_nan = run(True)
-    assert ev_ok and all(e[0] == "ok" for e in ev_ok)
-    assert ev_nan and all(e[0] == "undefined" for e in ev_nan)
+    with monkeypatch.context() as patch:
+        p_ok, ev_ok = run(False)
+        p_nan, ev_nan = run(True)
+    tags = [e[0] for e in ev_nan]
+    assert tags and all(e[0] == "ok" for e in ev_ok)
+    if fallback is None:
+        assert set(tags) == {"undefined"}
+    else:
+        assert "ok" in tags and tags.count("undefined") <= 1
     assert p_nan == pytest.approx(p_ok, rel=1e-6)
 
 
