@@ -481,7 +481,14 @@ def drift_bands(J_target, J_fd, phi, widths, conductance=None, tiny=1e-300):
     J = (D~ + Dhat) phi_below - (D~ - Dhat) phi_above has a positive
     off-diagonal -- are replaced by the one-sided form with the same current,
     J = (J / phi_below) phi_below for J > 0, J = -(-J / phi_above) phi_above
-    for J < 0, so the operator keeps nonpositive off-diagonals (M-matrix)."""
+    for J < 0, so the operator keeps nonpositive off-diagonals (M-matrix).
+
+    A face whose two fluxes sum to <= 0, or an end whose cell flux is <= 0
+    (diamond difference in coarse reflector cells), has no such Dhat and keeps
+    the two-point current. Until 2026-12-28 the sum was clipped to ``tiny``:
+    Dhat = 1e295, and the next outer iteration overflowed."""
+    def per(current, flux):
+        return np.divide(current, flux, out=np.zeros_like(flux), where=flux > tiny)
     f = np.asarray(phi, float)
     dJ = np.asarray(J_target, float) - np.asarray(J_fd, float)
     w = np.asarray(widths, float)
@@ -489,7 +496,7 @@ def drift_bands(J_target, J_fd, phi, widths, conductance=None, tiny=1e-300):
     lower = np.zeros((f.shape[0], f.shape[1] - 1))
     upper = np.zeros_like(lower)
     if f.shape[1] > 1:
-        dh = dJ[:, 1:-1] / np.maximum(f[:, :-1] + f[:, 1:], tiny)
+        dh = per(dJ[:, 1:-1], f[:, :-1] + f[:, 1:])
         # face i+1/2 current leaves cell i (+) and enters cell i+1 (-):
         # coefficients of phi_below (a) and phi_above (-b) in J, as changes
         # to the two-point operator's
@@ -497,16 +504,16 @@ def drift_bands(J_target, J_fd, phi, widths, conductance=None, tiny=1e-300):
         if conductance is not None:
             c = np.asarray(conductance, float)
             J = np.asarray(J_target, float)[:, 1:-1]
-            up = dh > c
-            down = dh < -c
+            up = (dh > c) & (f[:, :-1] > tiny)
+            down = (dh < -c) & (f[:, 1:] > tiny)
             # one-sided: J = A phi_below (up) or J = -B phi_above (down)
-            a = np.where(up, J / np.maximum(f[:, :-1], tiny) - c,
+            a = np.where(up, per(J, f[:, :-1]) - c,
                          np.where(down, -c, a))
-            b = np.where(up, -c, np.where(down, -J / np.maximum(f[:, 1:], tiny) - c, b))
+            b = np.where(up, -c, np.where(down, per(-J, f[:, 1:]) - c, b))
         diag[:, :-1] += a / w[:-1]
         upper -= b / w[:-1]
         diag[:, 1:] += b / w[1:]
         lower -= a / w[1:]
-    diag[:, 0] -= dJ[:, 0] / np.maximum(f[:, 0], tiny) / w[0]
-    diag[:, -1] += dJ[:, -1] / np.maximum(f[:, -1], tiny) / w[-1]
+    diag[:, 0] -= per(dJ[:, 0], f[:, 0]) / w[0]
+    diag[:, -1] += per(dJ[:, -1], f[:, -1]) / w[-1]
     return diag, lower, upper

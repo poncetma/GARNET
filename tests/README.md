@@ -106,7 +106,7 @@ data. No external data is needed except where marked `ext`.
 | `test_tri_periodic.py` | periodic triangular lattices (diffusion, SP_N, SDP_N): the wrap faces are interior faces; GPU fused stencil | device |
 | `test_tri_prisms.py` | tri-z extrusion: slab limit, order, extruded-2D = 3D | |
 | `test_axial_diffusion.py` | independent column matrices, diffusion-operator equivalence, Robin slab convergence, mixed boundaries, conservative axial currents | |
-| `test_axial_nodal.py` | the axial nodal (NEM) solver against exact polynomials, the analytic bare slab and Richardson-extrapolated FD diffusion and SP3 columns | |
+| `test_axial_nodal.py` | the axial nodal (NEM) solver against exact polynomials, the analytic bare slab and Richardson-extrapolated FD diffusion and SP3 columns; columns and a C5G7-3D corner with negative fluxes | |
 | `test_drum_absorber.py` | drum absorber area fractions = exact annular-sector areas (lattice and HP-MR builders) | |
 | `test_raster_vectorized.py` | the vectorized rasterizer and drum-mix search equal the former scalar loops | |
 | `test_hex_lattice_build_cache.py` | `HexLattice.build()` drum-mix pre-filter and raster/mix cache change no array | |
@@ -161,6 +161,7 @@ data. No external data is needed except where marked `ext`.
 | `test_unstructured_mesh.py` | unstructured FV ≡ structured FV on the same mesh | |
 | `test_mesh_skewed.py` | second-order convergence on skewed and jittered triangulations with the non-orthogonal correction; uncorrected two-point flux is inconsistent | |
 | `test_mesh_df.py`, `test_mesh_df_correction.py` | mesh face/boundary discontinuity factors vs literal matrices, direct trace elimination and a dense eigenpencil; exact transpose and adjoint `k`; unit factors = plain operator; refusal with the non-orthogonal correction | |
+| `test_mesh_assembly.py` | mesh geometry against exact areas, volumes and distances (also 1e4 cm from the origin), closed cells, cell order, mixed elements | |
 | `test_mesh_moments.py` | mesh diffusion/SP3/SDP1 vs dense FV pencils on unequal 2-D and 3-D cells with every boundary class; mesh SPN/SDPN = Cartesian SPN/SDPN on uniform rectangles; Marshak trace elimination; refused capabilities | |
 | `test_mesh_solver_contracts.py` | contracts of the mesh discontinuity factors and mesh SP_N/SDP_N solvers, each with the failure it guards against | |
 | `test_nodal_mesh.py` | masked rectilinear meshes without vertices vs the hexahedral assembler; face closure, exact half-width distances, conservative current | |

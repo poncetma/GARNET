@@ -798,6 +798,24 @@ The work plan and its rationale are in
 
 ### Fixed
 
+- **Cartesian S_N with a few negative fluxes lost its CMFD:** one undefined
+  per-cell drift (diamond difference on coarse reflector cells) rejected every
+  CMFD step. The solve or time step now goes on with blocks of 3 x 3 cells,
+  doubled if needed: C5G7 2-D with 1 or 3 cells per pin takes 11 and 8 outers
+  instead of 51 and 44, and a 50 ms C5G7-TD step at 1 cell per pin converges in
+  8 sweeps where it did not in 100. Same converged answer
+  (tests/verification/test_cartesian_cmfd_coarsening.py).
+- **2D/1D with the nodal axial solver could stop with "Singular matrix"**
+  (C5G7-3D, 2 cells per pin, 8 azimuths): a negative flux made the axial drift
+  about 1e295. Such a face now keeps the two-point current. CMFD blocks
+  (`cmfd_coarsening=3`) are needed there for fast convergence. GMRES names
+  non-finite input instead of a singular matrix
+  (tests/verification/test_axial_nodal.py).
+- **2-D mesh assembly far from the origin:** areas and centroids lost digits
+  (relative 2e-8 at 1e4 cm). `assemble_mesh` and `assemble_mesh_3d` also work on
+  arrays now, 6 to 18 times faster, with the same faces in the same order
+  (tests/verification/test_mesh_assembly.py).
+
 - **Per-face discontinuity factors on triangles:** `TriDiffusionEigenSolver(df=)`
   with the output of `face_df_from_pairs` stopped with a shape error.
 

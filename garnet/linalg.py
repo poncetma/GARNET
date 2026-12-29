@@ -739,6 +739,19 @@ def fixed_pcg(apply_A, b, x0, inv_diag, xp, iterations=1, precond=None,
     return x, iterations
 
 
+def _hessenberg_solve(H, g):
+    """The projected GMRES system; says so when non-finite numbers, and not a
+    singular operator, make LAPACK stop with "Singular matrix"."""
+    try:
+        return np.linalg.solve(H, g)
+    except np.linalg.LinAlgError as error:
+        if np.isfinite(H).all() and np.isfinite(g).all():
+            raise
+        raise np.linalg.LinAlgError(
+            "GMRES: the operator, the preconditioner or the right-hand side returned "
+            "non-finite numbers (inf or nan) or numbers too large to square") from error
+
+
 def gmres(apply_A, b, x0, inv_diag, xp, rtol=1e-6, atol=0.0, maxiter=5000,
           precond=None, restart=30, raise_on_fail=True, check_every=1,
           workspace=None):
@@ -927,7 +940,7 @@ def _fgmres_workspace_solve(apply_A, b, x0, xp, M, *, rtol, atol,
             if abs(g[basis_size]) <= residual_tolerance or breakdown:
                 break
 
-        y = np.linalg.solve(H[:basis_size, :basis_size], g[:basis_size])
+        y = _hessenberg_solve(H[:basis_size, :basis_size], g[:basis_size])
         y_device = xp.asarray(y, dtype=x.dtype)
         kernels.basis_accumulate(xp, x, Z, y_device, basis_size)
         apply_operator(x, w)
@@ -1035,7 +1048,7 @@ def fgmres(apply_A, b, x0, inv_diag, xp, rtol=1e-6, atol=0.0,
             if abs(g[basis_size]) <= residual_tolerance or breakdown:
                 break
 
-        y = np.linalg.solve(H[:basis_size, :basis_size], g[:basis_size])
+        y = _hessenberg_solve(H[:basis_size, :basis_size], g[:basis_size])
         for j in range(basis_size):
             x = x + float(y[j]) * Z[j]
         # A true residual at every restart protects the stopping decision from
@@ -1295,7 +1308,7 @@ def fgmres_c(apply_A, b, x0, xp, precond, rtol=1e-8, atol=0.0, maxiter=1000,
             basis_size = j + 1
             if abs(g[basis_size]) <= residual_tolerance or breakdown:
                 break
-        y = np.linalg.solve(H[:basis_size, :basis_size], g[:basis_size])
+        y = _hessenberg_solve(H[:basis_size, :basis_size], g[:basis_size])
         for j in range(basis_size):
             x = x + complex(y[j]) * Z[j]
         r = b - apply_A(x)

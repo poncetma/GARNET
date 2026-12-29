@@ -329,3 +329,46 @@ def test_nem_two_group_rodded_column_converges_at_fourth_order(kind):
     assert abs(err[5.0]) < 15.0
     assert abs(err[10.0]) / abs(err[5.0]) > 8.0
     assert abs(_fd_k(_column(regions, 5.0), kind) - k_ref) * 1e5 > 300.0
+
+
+@pytest.mark.parametrize("flux, kept", [
+    ((1.0, 0.5, -0.6, -0.2), (True, True, False, False, False)),
+    ((1.0, -0.2, 0.5, 0.3), (True, True, True, True, True))])
+def test_a_face_without_a_drift_keeps_the_two_point_current(flux, kept):
+    """Negative fluxes along a column (diamond difference in coarse reflector
+    cells): the drift reproduces the target current wherever the two fluxes
+    sum to > 0; the other faces and an end with a flux <= 0 keep the two-point
+    current. In the second column the one-sided form would divide by the
+    negative flux. Broken (divisors clipped to 1e-300, until 2026-12-28):
+    bands of 1e299."""
+    widths, D = np.array([2.0, 3.0, 2.0, 1.0]), np.array([[0.05, 0.05, 0.05]])
+    f = np.array([flux])
+    target = np.array([[-0.1, 0.4, 0.3, -0.2, 0.1]])
+    two_point = np.concatenate([[[0.0]], D * (f[:, :-1] - f[:, 1:]), [[0.3]]], axis=1)
+    expected = np.where([kept], target, two_point)
+    for conductance in (None, D):
+        d, lo, up = drift_bands(target, two_point, f, widths, conductance)
+        assert max(abs(x).max() for x in (d, lo, up)) < 10.0
+        leak = d * f
+        leak[:, 1:] += lo * f[:, :-1]
+        leak[:, :-1] += up * f[:, 1:]
+        np.testing.assert_allclose(leak, np.diff(expected - two_point, axis=1) / widths, atol=1e-14)
+
+
+def test_coarse_reflector_with_negative_fluxes_does_not_overflow():
+    """The outer corner of C5G7-3D (24 x 24 pins, 2 cells per pin, S2x8, NEM):
+    252 cells have a negative fast flux. Broken (see above): "Singular matrix"
+    on the second outer. With 3 x 3 CMFD blocks it converges in 16 outers."""
+    from garnet import Grid
+    from garnet.benchmarks.c5g7 import build_c5g7_3d
+    from garnet.cart_2d1d import CartSN2D1DSolver
+    p = build_c5g7_3d("unrodded", refine=2, dz=7.14, full_core=False)
+    n = 48
+    mm = np.asarray(p.material_map)[-n:, -n:, :]
+    h = [L / m for L, m in zip(p.grid.size, p.grid.shape)]
+    s = CartSN2D1DSolver(Grid(shape=mm.shape, size=tuple(x * m for x, m in zip(h, mm.shape))),
+                         p.materials, mm, axial_bc=("reflective", "vacuum"), n_polar=2, n_azi=8,
+                         axial_discretization="nodal", cmfd_coarsening=3)
+    r = s.solve(tol_k=1e-6, tol_source=1e-5, max_outer=30)
+    assert r.converged and np.asarray(r.flux)[0].min() < 0.0
+    assert r.k_eff == pytest.approx(0.2588876, abs=5e-6)
