@@ -230,6 +230,30 @@ def test_coarse_blocks_average_out_the_negative_diamond_difference_fluxes():
     assert again.outer_iterations == r.outer_iterations and again.k_eff == r.k_eff
 
 
+@pytest.mark.parametrize("whole", [True, False])
+def test_the_fallback_leaves_no_narrow_blocks_at_the_edge(monkeypatch, whole):
+    """The same core cut to 49 x 49 pins: 3 does not divide 49, and a strip of
+    one cell along the vacuum side holds negative fluxes only. The fallback adds
+    it to the blocks beside it: 14 outers. Broken (the strip left as blocks of
+    its own, as until 2026-12-29): 72 outers, every coarse step rejected."""
+    from garnet import Grid, sn
+    from garnet.benchmarks.c5g7 import build_c5g7_2d
+    p = build_c5g7_2d(refine=1)
+    mm = np.asarray(p.material_map).reshape(p.grid.shape[:2])[:49, :49]
+    if not whole:
+        blocks = sn._lattice_blocks
+        monkeypatch.setattr(sn, "_lattice_blocks",
+                            lambda i, j, shape, b, whole=False: blocks(i, j, shape, b))
+    s = SNTransportSolver(Grid(shape=(49, 49, 1), size=(49 * 1.26, 49 * 1.26, p.grid.size[2])),
+                          p.materials, mm, n_polar=1, n_azi=4,
+                          bc=(("reflective", "vacuum"), ("reflective", "vacuum")))
+    r = s.solve(tol_k=1e-9, tol_source=1e-8, max_outer=30)
+    assert r.converged == whole
+    assert (s.cmfd_undefined_drift == 1 and s.cmfd_blocks == 3) == whole
+    if whole:
+        assert r.outer_iterations <= 20
+
+
 @pytest.mark.parametrize("fallback", [3, None])
 def test_a_time_step_with_an_undefined_drift_goes_on_with_blocks(fallback):
     """The same core at 50 ms (C5G7-TD kinetics, nu Sigma_f x 1.0005 in the UO2):

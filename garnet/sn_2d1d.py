@@ -17,7 +17,7 @@ from .materials import Material
 from .capabilities import Unsupported
 from .solver import Fields
 from .tri import TriGrid
-from .sn import _anderson
+from .sn import _anderson, _lattice_blocks
 from .tri_sn import TriSNTransportSolver
 
 
@@ -79,13 +79,6 @@ class TriSN2D1DResult:
 
 
 AXIAL_ORDER = {"diffusion": 0, "sp3": 1, "sdp1": 1, "sp5": 2, "sdp2": 2}
-
-
-def _lattice_blocks(i, j, shape, b, whole=False):
-    """Block id of the lattice positions (i, j): b x b, partial at the end of
-    the lattice, or (``whole``) the last partial one part of its neighbour."""
-    ni, nj = (max(1, n // b) if whole else -(-n // b) for n in shape[:2])
-    return np.minimum(i // b, ni - 1) * nj + np.minimum(j // b, nj - 1)
 
 
 def axial_cross_sections(mats, st, rule, order, grid, material_map, mix_material,

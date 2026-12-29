@@ -630,6 +630,13 @@ class SNResult:
                 f"S{self.n_ordinates}, {self.solve_seconds:.2f} s)")
 
 
+def _lattice_blocks(i, j, shape, b, whole=False):
+    """Block id of the lattice positions (i, j): b x b, partial at the end of
+    the lattice, or (``whole``) the last partial one part of its neighbour."""
+    ni, nj = (max(1, n // b) if whole else -(-n // b) for n in shape[:2])
+    return np.minimum(i // b, ni - 1) * nj + np.minimum(j // b, nj - 1)
+
+
 class SNTransportSolver:
     """2D discrete-ordinates k-eigenvalue solver on a Cartesian grid.
 
@@ -1346,10 +1353,13 @@ class SNTransportSolver:
         return A
 
     def _coarse_fmap(self, b=None):
-        """Coarse cell of every cell: b x b blocks (partial at the edge)."""
+        """Coarse cell of every cell: b x b blocks, partial at the edge; in the
+        fallback (:attr:`CMFD_FALLBACK`) the partial ones join their neighbours,
+        since a narrow strip along a vacuum side can hold negative fluxes only."""
         b = self.cmfd_coarsening if b is None else b
         i, j = np.indices((self.nx, self.ny))
-        return ((i // b) * -(-self.ny // b) + j // b).ravel()
+        return _lattice_blocks(i, j, (self.nx, self.ny), b,
+                               whole=b != self.cmfd_coarsening).ravel()
 
     def _coarse_cmfd(self):
         """The coarse-mesh CMFD of ``cmfd_blocks`` > 1 (steady; built on
