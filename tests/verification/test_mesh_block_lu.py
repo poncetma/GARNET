@@ -39,7 +39,7 @@ def strip(thin=20, skew=0.0):
 def build(family, order, choice="auto", **kw):
     mesh, tags = strip(**kw)
     return CLASSES[family](mesh, [FUEL, ABSORBER], tags, order=order,
-                           block_preconditioner=choice)
+                           block_preconditioner=choice, device="cpu")     # the LU is host-only
 
 
 @pytest.mark.parametrize("family, order", [("spn", 1), ("spn", 2), ("sdpn", 1), ("sdpn", 3)])
@@ -92,5 +92,6 @@ def test_choices():
     with pytest.raises(ValueError, match="block_preconditioner"):
         build("spn", 1, "ilu")
     mesh, tags = strip()
-    s = MeshSPNEigenSolver(mesh, [FUEL, ABSORBER], tags, order=1, precond_degree=2)
+    s = MeshSPNEigenSolver(mesh, [FUEL, ABSORBER], tags, order=1, precond_degree=2,
+                            device="cpu")
     assert s.block_preconditioner == "jacobi"

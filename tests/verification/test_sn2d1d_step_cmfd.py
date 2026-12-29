@@ -110,9 +110,12 @@ def test_the_shape_inside_a_triangle_is_mixed(monkeypatch):
 
 @pytest.mark.parametrize("build", [_tri, _cart])
 def test_two_grid_solve_is_the_group_lus(build):
-    """The coarse solver chosen above 5000 cells solves the same system."""
+    """The coarse solver chosen above 5000 cells solves the same system. It
+    only steers the sweeps, so the power agrees to a part of TOL (1e-12 on
+    the CPU, 6e-11 on a GPU). Broken: with an error of 1e-6 across its
+    solution the steps do not converge."""
     lu, two = (_march(build, n=3, cmfd_two_level=b) for b in (0, 2))
-    np.testing.assert_allclose(two.power, lu.power, rtol=1e-11)
+    np.testing.assert_allclose(two.power, lu.power, rtol=0.1 * TOL)
     assert list(two.step_iterations) == list(lu.step_iterations)
 
 

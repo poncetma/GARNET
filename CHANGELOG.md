@@ -15,8 +15,8 @@ The work plan and its rationale are in
   does moving fuel (tests/verification/test_spn_ftm.py).
 - **`step_solver="monolithic"` for SP_N and SDP_N transients:** the time step
   solved as one linear system by GMRES, as diffusion has it, with
-  `multigroup_kwargs` for its settings. The default stays the fixed point on
-  the fission source. 8-13 iterations a step instead of 11-24 sweeps on small
+  `multigroup_kwargs` for its settings (now the default, see Changed). 8-13
+  iterations a step instead of 11-24 sweeps on small
   3-group cores.
 
 - **SPH-DF with factors between zones:** `sph_bcf_correct(...,

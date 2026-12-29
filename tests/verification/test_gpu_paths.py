@@ -202,7 +202,7 @@ def test_gpu_gmres_cgs2_matches_host_mgs(cuda):
                                atol=1e-10 * np.linalg.norm(b))
 
 
-def _tri_sn_transients():
+def _tri_sn_transients(form="corner"):
     from garnet import TransientSNSolver
     from garnet.tri_sn import TriSNTransportSolver
     from tests.verification.test_transient_tri_sn_levels import (BASE, GRID, KIN, MMAP,
@@ -211,27 +211,30 @@ def _tri_sn_transients():
     def run(problem, engine, device, order=0):
         s = TransientSNSolver(GRID, problem, KIN, bc="vacuum", engine_cls=TriSNTransportSolver,
                               n_polar=2, n_azi=8, scheme="scb", engine=engine,
-                              scattering_order=order, device=device, step_acceleration="none")
+                              scb_form=form, scattering_order=order, device=device, step_acceleration="none")
         return s.solve(0.05, 0.01, tol_step=1e-10, steady_kwargs=STEADY)
 
     return (run(_step, "lu", "cpu"), run(_step, "levels", "gpu"),
             run(lambda t: (BASE, MMAP), "levels", "gpu", order=2))
 
 
-def test_gpu_tri_sn_transient_with_graphs_matches_the_cpu_lu_engine(cuda):
-    lu, gpu, hold = _tri_sn_transients()
+@pytest.mark.parametrize("form", ["corner", "cell"])
+def test_gpu_tri_sn_transient_with_graphs_matches_the_cpu_lu_engine(cuda, form):
+    lu, gpu, hold = _tri_sn_transients(form)
     np.testing.assert_allclose(gpu.power, lu.power, rtol=0, atol=1e-10)
     np.testing.assert_allclose(hold.power, 1.0, rtol=0, atol=1e-10)
 
 
 def test_gpu_broken_graph_capture_without_sync_misses_the_cpu(cuda, monkeypatch):
+    """In the cell form: the corner form came out right without it too (8e-13),
+    which a race does not promise."""
     from garnet.tri_sn import TriSNTransportSolver
     monkeypatch.setattr(TriSNTransportSolver, "_sync_before_capture", lambda self: None)
-    lu, gpu, _ = _tri_sn_transients()
+    lu, gpu, _ = _tri_sn_transients("cell")
     assert np.abs(gpu.power - lu.power).max() > 1e-6
 
 
-def _prism_p2_k(device, engine, cache="all"):
+def _prism_p2_k(device, engine, cache="all", form="corner"):
     from garnet.materials import Material
     from garnet.tri import TriGrid
     from garnet.tri_sn import TriSNTransportSolver
@@ -245,17 +248,20 @@ def _prism_p2_k(device, engine, cache="all"):
     act = np.ones(grid.shape, bool)
     act[0, 0] = False
     return TriSNTransportSolver(grid, [m], active=act, n_polar=2, n_azi=8, bc="vacuum",
-                                scheme="scb", engine=engine, device=device,
+                                scheme="scb", scb_form=form, engine=engine, device=device,
                                 scattering_order=2, level_cache=cache).solve(**TIGHT).k_eff
 
 
+@pytest.mark.parametrize("form", ["corner", "cell"])
 @pytest.mark.parametrize("cache", ["all", "group"])
-def test_gpu_six_corner_prisms_match_the_cpu_lu_engine(cuda, cache):
-    assert _prism_p2_k("gpu", "levels", cache) == pytest.approx(
-        _prism_p2_k("cpu", "lu"), abs=1e-9)
+def test_gpu_six_corner_prisms_match_the_cpu_lu_engine(cuda, cache, form):
+    assert _prism_p2_k("gpu", "levels", cache, form) == pytest.approx(
+        _prism_p2_k("cpu", "lu", form=form), abs=1e-9)
 
 
 def test_gpu_broken_group_cache_without_refill_misses(cuda, monkeypatch):
+    """In the cell form: the corner form does not even get to a k (its fluxes
+    make the CMFD matrix singular)."""
     from garnet.tri_sn import TriSNTransportSolver
     build = TriSNTransportSolver._scb3d_level_tables
     first = {}
@@ -266,4 +272,5 @@ def test_gpu_broken_group_cache_without_refill_misses(cuda, monkeypatch):
         return first["views"]
 
     monkeypatch.setattr(TriSNTransportSolver, "_scb3d_level_tables", stale)
-    assert abs(_prism_p2_k("gpu", "levels", "group") - _prism_p2_k("cpu", "lu")) > 1e-6
+    assert abs(_prism_p2_k("gpu", "levels", "group", "cell")
+               - _prism_p2_k("cpu", "lu", form="cell")) > 1e-6

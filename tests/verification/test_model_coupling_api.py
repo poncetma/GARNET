@@ -324,7 +324,8 @@ def test_checkpoint_restores_onto_a_stepper_initialized_from_other_inputs(case):
     """Two windows, the bytes, two more windows: the uninterrupted march. A
     fresh stepper initialized at another temperature (and, adaptive, another
     first width) restores the bytes and continues: the same power trace, bit
-    for bit -- its own k0 replaced by the saved one."""
+    for bit (on a GPU to rounding: another solver object adds up in another
+    order, 9e-15) -- its own k0 replaced by the saved one."""
     temperatures = (700.0, 720.0, 690.0, 710.0)
     _, first = _coupled(case, 600.0)
     for temperature in temperatures[:2]:
@@ -340,7 +341,8 @@ def test_checkpoint_restores_onto_a_stepper_initialized_from_other_inputs(case):
     fresh.restore_state(fresh.state_from_bytes(data))
     for temperature in temperatures[2:]:
         _window(fresh, temperature)
-    np.testing.assert_array_equal(np.array(fresh.result().power), taken)
+    rtol = 0.0 if RESTART[case][2] == "cpu" else 1e-13
+    np.testing.assert_allclose(np.array(fresh.result().power), taken, rtol=rtol, atol=0)
     assert fresh.result().k0 == k0
 
 
