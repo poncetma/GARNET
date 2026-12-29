@@ -185,7 +185,9 @@ def _strong_march(method="sp3", dt=0.005, fuel=STRONG, steps=4, **kwargs):
     8x8 Cartesian core under BE, ``steps`` steps of ``dt``, the source change
     growing on some sweeps. The golden capture took dt 10 ms, where the step
     equations have no positive solution (test below); 5 ms by default since
-    2026-12-26. Returns the stepper and its result."""
+    2026-12-26. Returns the stepper and its result. The fixed point's own
+    tests: monolithic steps, the default since 2026-12-29, have no rebalance."""
+    kwargs.setdefault("step_solver", "fixed-point")
     stepper = _box_core().stepper(steps * dt, dt, device="cpu", method=method,
                                   materials_at=lambda t: {"fuel": fuel} if t > T_EVENT else {},
                                   **kwargs)
@@ -330,7 +332,8 @@ def _driver_calls(monkeypatch):
 
 @pytest.mark.parametrize("method", ["sp3", "sdp3"])
 def test_spn_rebalances_by_default_without_moving_fuel(method, monkeypatch):
-    """rebalance=None (the default) rebalances every SP_N/SDP_N step, no
+    """Fixed-point steps (the default until 2026-12-29):
+    rebalance=None (the default) rebalances every SP_N/SDP_N step, no
     moving fuel needed; rebalance=False not at all. Whenever the rebalance is
     on (default or rebalance=True) its fallback is armed if and only if
     anderson_depth > 1; under plain Picard (depth 1) the step warns instead
@@ -354,7 +357,7 @@ def test_spn_rebalances_by_default_without_moving_fuel(method, monkeypatch):
         calls.clear()
         stepper = _box_core().stepper(0.04, 0.01, device="cpu", method=method,
                                       materials_at=lambda t: {"fuel": HOT} if t > 0 else {},
-                                      **kwargs)
+                                      step_solver="fixed-point", **kwargs)
         with warnings.catch_warnings():
             warnings.simplefilter("error", RuntimeWarning)     # no rebalance warning here
             for _ in range(4):

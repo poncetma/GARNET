@@ -87,12 +87,15 @@ class SDPNTransientStepper(KineticsStepper):
         (``rebalance``: the whole-core rebalance of every iterate, on by
         default -- None -- with or without moving fuel since 2026-12-26;
         False turns it off).
-    step_solver, multigroup_kwargs : "fixed-point" (default) iterates on the
+    step_solver, multigroup_kwargs : "fixed-point" iterates on the
         fission source; "monolithic" solves the step as one linear system by
         GMRES (:mod:`garnet._moment_step`; its settings: ``scatter_sweeps``,
         ``inner_rtol``, ``inner_maxiter``, ``rtol``, ``restart``, ``maxiter``,
         ``coarse_correction``). ``step_iterations`` then counts GMRES
         iterations; the basis takes 2 ``restart`` moment states of memory.
+        None (default): monolithic, unless one of the fixed point's own
+        settings is given (``max_sweeps``, ``anderson_depth``,
+        ``scatter_subsweeps``, ``rebalance``).
     time_scheme, time_weight : the scheme, as for
         :func:`~garnet.timescheme.make_time_scheme` ("backward-euler",
         "bdf1".."bdf6", "crank-nicolson", "theta" with ``time_weight``).
@@ -108,20 +111,24 @@ class SDPNTransientStepper(KineticsStepper):
     #: problem_at is evaluated there (review 2.1, 2026-12-16)
     exact_targets = True
 
-    def __init__(self, solver, *, tol_step: float = 1e-6, max_sweeps: int = 200,
-                 anderson_depth: int = 5, steady_kwargs: dict | None = None,
+    def __init__(self, solver, *, tol_step: float = 1e-6, max_sweeps: int | None = None,
+                 anderson_depth: int | None = None, steady_kwargs: dict | None = None,
                  verbose: bool = False, time_scheme: str = "backward-euler",
                  time_weight: float | None = None, initial_steady=None,
                  scatter_subsweeps: int | None = None, rebalance: bool | None = None,
-                 step_solver: str = "fixed-point", multigroup_kwargs: dict | None = None,
+                 step_solver: str | None = None, multigroup_kwargs: dict | None = None,
                  ftm_kwargs: dict | None = None):
         from ._moment_step import checked_options
         from .timescheme import (ExponentialTheta, FrequencyTransform, ThetaMethod,
                                  make_time_scheme)
         super().__init__(solver)
         self.tol_step = tol_step
-        self.max_sweeps = max_sweeps
-        self.anderson_depth = anderson_depth
+        if step_solver is None:
+            fixed_point = (max_sweeps, anderson_depth, scatter_subsweeps, rebalance)
+            step_solver = ("monolithic" if all(x is None for x in fixed_point)
+                           else "fixed-point")
+        self.max_sweeps = 200 if max_sweeps is None else max_sweeps
+        self.anderson_depth = 5 if anderson_depth is None else anderson_depth
         self.scatter_subsweeps = scatter_subsweeps
         self.step_solver = str(step_solver).lower()
         if self.step_solver not in ("fixed-point", "monolithic"):

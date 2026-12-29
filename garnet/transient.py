@@ -2679,13 +2679,13 @@ class TransientSDPNSolver:
 
     @_time_typed(deprecate_loose=True)
     def solve(self, t_end: float, dt: float, tol_step: float = 1e-6,
-              max_sweeps: int = 200, anderson_depth: int = 5,
+              max_sweeps: int | None = None, anderson_depth: int | None = None,
               steady_kwargs: dict | None = None,
               verbose: bool = False, time_scheme: str = "backward-euler",
               time_weight: float | None = None, bdf_restart_times=None,
               bdf_startup: str = "uniform", adaptive_bdf: dict | None = None,
               initial_steady=None, scatter_subsweeps: int | None = None,
-              rebalance: bool | None = None, step_solver: str = "fixed-point",
+              rebalance: bool | None = None, step_solver: str | None = None,
               multigroup_kwargs: dict | None = None, ftm_kwargs: dict | None = None,
               adaptive_ftm: dict | None = None) -> TransientResult:
         """March from the steady SDPN state at t=0 to t_end (see
@@ -2734,7 +2734,12 @@ class TransientSDPNSolver:
         (SP3 on a small prism core at BE 1.25 ms: 9-13 sweeps a step, where
         it raised StepNotConverged before). ``step_solver="monolithic"``: the
         step as one linear system by GMRES instead, with ``multigroup_kwargs``
-        (:class:`~garnet.spn_stepper.SDPNTransientStepper`).
+        (:class:`~garnet.spn_stepper.SDPNTransientStepper`). It is the default
+        since 2026-12-29 (``step_solver=None``), unless a setting of the fixed
+        point is given: ``max_sweeps`` (200), ``anderson_depth`` (5),
+        ``scatter_subsweeps`` or ``rebalance``. On the 11-group HP-MR drum
+        ramp the fixed point with its default settings did not converge in
+        1000 sweeps; the monolithic step took 20-21 iterations.
         ``time_scheme`` "ftm", "ftm2" or "ftm-bdf2" with ``ftm_kwargs``, and
         ``adaptive_ftm`` (step doubling, with "ftm2" or "ftm-bdf2"), as for
         :meth:`TransientSolver.solve`; here with either ``step_solver``."""

@@ -357,6 +357,16 @@ The work plan and its rationale are in
 
 ### Changed
 
+- **SP_N/SDP_N time steps are solved monolithically by default**
+  (`step_solver=None`: one GMRES solve per step). The fixed point on the
+  fission source stays the default as soon as one of its settings is given
+  (`max_sweeps`, `anderson_depth`, `scatter_subsweeps`, `rebalance`), or with
+  `step_solver="fixed-point"`. Powers agree to the step tolerance;
+  `step_iterations` counts GMRES iterations, and the solve keeps up to
+  2 `restart` moment states in memory. On the 11-group HP-MR drum ramp the
+  fixed point with default settings did not converge in 1000 sweeps; the
+  monolithic step takes 20-21 iterations.
+
 - **SPH-DF drum zones have 4 ring sectors per drum by default, 8 before**
   (`drum_core_zones`, `drum_equivalence_zones`, `drum_ring_sectors`,
   `hpmr_drum_sector_zones`, `hpmr_sphdf_geometry`), and 5° tables are

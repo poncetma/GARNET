@@ -75,6 +75,11 @@ A combination the registry marks "no" raises `garnet.Unsupported` (a
 ignored. The models each method runs on are listed under
 [transient methods](model_api.md#transient-methods-and-mesh-kinetics).
 
+An SP_N/SDP_N step is solved as one linear system by GMRES
+(`step_solver="monolithic"`, the default since 2026-12-29). Giving any setting
+of the fixed point below selects the fixed point instead, as does
+`step_solver="fixed-point"`; diffusion defaults to the fixed point.
+
 The diffusion and SP_N/SDP_N steps share their fixed-point settings:
 `tol_step`, `max_sweeps`, `anderson_depth`, `scatter_subsweeps` (Gauss-Seidel
 passes over the groups per sweep; 6 by default when the library has
@@ -423,8 +428,8 @@ transformed = core.transient(
 ```
 
 `AdaptiveFTM` supports `ftm2` and `ftm-bdf2`. Omitting the scheme selects
-`ftm-bdf2`. Omitting the spatial solver selects `monolithic` for diffusion;
-SP_N/SDP_N keep their own default and take either. It compares
+`ftm-bdf2`. Omitting the spatial solver selects `monolithic` for diffusion,
+as SP_N/SDP_N do by default; those take either. It compares
 a full step with two half steps in physical flux and precursor fields, then
 commits the two-half-step state once per macro endpoint. Rejections restore
 the physical state, frequency samples and recurrence histories. Callbacks and

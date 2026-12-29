@@ -106,6 +106,22 @@ def test_moving_fuel(method):
     np.testing.assert_allclose(mono.power, fixed.power, rtol=1e-6)
 
 
+@pytest.mark.parametrize("setting", [dict(max_sweeps=300), dict(anderson_depth=4),
+                                     dict(scatter_subsweeps=6), dict(rebalance=False)])
+def test_the_default_step(setting):
+    """Monolithic, unless a setting of the fixed point is given (then the
+    default solve is the fixed point's, iteration for iteration)."""
+    core = CORES["hexagonal"]()
+    default, mono = _run(core, "sp3", step_solver=None), _run(core, "sp3")
+    assert list(default.step_iterations) == list(mono.step_iterations)
+    np.testing.assert_array_equal(default.power, mono.power)
+    chosen = _run(core, "sp3", step_solver=None, **setting)
+    fixed = _run(core, "sp3", step_solver="fixed-point", **setting)
+    assert list(chosen.step_iterations) == list(fixed.step_iterations)
+    np.testing.assert_array_equal(chosen.power, fixed.power)
+    assert list(chosen.step_iterations) != list(mono.step_iterations)
+
+
 def test_refusals():
     core = CORES["hexagonal"]()
     with pytest.raises(StepNotConverged):
