@@ -289,6 +289,12 @@ grids keep a cell-mean of 1).
   `MeshGrid(..., nonorthogonal_correction=False)` or
   `UnstructuredDiffusionSolver(..., nonorthogonal_correction=False)`: this is
   the conservative TPFA approximation, which is inconsistent on skewed meshes.
+- **Mesh SPN/SDPN on thin cells.** The within-group solves are preconditioned
+  with a sparse LU per group on 2-D meshes (`block_preconditioner="auto"`; on a
+  GPU only when the largest cell is 1000 times the smallest, factorized and
+  solved on the host). `"jacobi"` is the former diagonal one, which does not
+  converge with 48 absorber rings in a B4C drum arc. 3-D meshes and time steps
+  still use Jacobi.
 - **Mesh SPN/SDPN.** No face or boundary DFs, `bcf` or `df`; no `active` or
   hybrid masks; no `spn_precondition`; no symmetrizing congruence.
 - **Transients.** Mesh transients are SPN/SDPN (above) and diffusion (`TransientSolver` with

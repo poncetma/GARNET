@@ -1520,11 +1520,88 @@ class SP7EigenSolver(SPNEigenSolver):
     _order = 3
 
 
+def _moment_block_matrix(op):
+    """The within-group block of a mesh SP_N/SDP_N operator as a sparse matrix,
+    unknowns moment by moment: two-point leakage, removal, moment coupling and
+    the coupled vacuum. The non-orthogonal correction is left out."""
+    import scipy.sparse as sp
+    M, n = op.M, op.moments[0]._tpfa.diag.size
+    rows, cols, vals = [], [], []
+
+    def add(i, j, r, c, v):
+        rows.append(i * n + r)
+        cols.append(j * n + c)
+        vals.append(np.asarray(asnumpy(v), float).ravel())
+    cells = np.arange(n)
+    for i, moment in enumerate(op.moments):
+        t = moment._tpfa
+        nbr = asnumpy(t.nbr)
+        add(i, i, cells, cells, t.diag)
+        add(i, i, np.tile(cells, len(nbr)), nbr.ravel(), -t.w_ell)
+    for (i, j), a in op.coupling.items():
+        add(i, j, cells, cells, a)
+    for index, K in op.marshak or ():
+        c = cells.reshape(op.moments[0].shape)[tuple(
+            asnumpy(k) if hasattr(k, "shape") else k for k in index)
+            if isinstance(index, tuple) else asnumpy(index)].ravel()
+        for i in range(M):
+            for j in range(M):
+                add(i, j, c, c, K[:, i, j])
+    return sp.csc_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
+                         shape=(M * n, M * n))
+
+
+def _lu_preconditioners(op):
+    """(forward, transposed) application of the LU of :func:`_moment_block_matrix`,
+    factorized and solved on the host."""
+    from scipy.sparse.linalg import splu
+    lu = splu(_moment_block_matrix(op), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.01,
+              options=dict(SymmetricMode=True))
+    xp = op.xp
+
+    def make(trans):
+        def apply(r, out=None, scratch=None):
+            z = lu.solve(np.asarray(asnumpy(r), float).reshape(-1), trans=trans)
+            z = xp.asarray(z.reshape(r.shape), dtype=r.dtype)
+            if out is None:
+                return z
+            out[...] = z
+            return out
+        return apply
+    return make("N"), make("T")
+
+
 class _MeshSolverMixin:
-    """Mesh setup and explicit capability gates for the shared drivers."""
+    """Mesh setup and explicit capability gates for the shared drivers.
+
+    ``block_preconditioner`` (SP_N/SDP_N): "jacobi", or "lu", a sparse LU per
+    group of the block without its non-orthogonal correction, on the host.
+    "auto" (default): "lu" on 2-D meshes up to :attr:`LU_MAX_UNKNOWNS`
+    unknowns per group, on a GPU only when the largest cell is
+    :attr:`LU_VOLUME_RATIO` times the smallest; "jacobi" with a
+    ``precond_degree``. With thin cells next to large ones (0.02 cm rings in
+    B4C, HP-MR) Jacobi does not converge. Same answer either way."""
+
+    LU_MAX_UNKNOWNS = 1_000_000
+    LU_VOLUME_RATIO = 1000.0
+
+    def _use_block_lu(self, choice, grid):
+        if choice not in ("auto", "jacobi", "lu"):
+            raise ValueError("block_preconditioner must be 'auto', 'jacobi' or 'lu'")
+        if not isinstance(self, SDPNEigenSolver) or not hasattr(self.ops[0], "moments"):
+            if choice == "lu":
+                raise ValueError("block_preconditioner='lu' is for mesh SP_N/SDP_N")
+            return False
+        if choice != "auto":
+            return choice == "lu"
+        volume = np.asarray(grid.cell_volume)
+        return (np.shape(grid.mesh.centroid)[-1] == 2 and self._precond_degree == 0
+                and self.ops[0].M * volume.size <= self.LU_MAX_UNKNOWNS
+                and (self.xp is np or volume.max() > self.LU_VOLUME_RATIO * volume.min()))
 
     def __init__(self, mesh, materials, cell_material=None, *,
-                 boundary_conditions=None, bc=None, material_map=None, **kwargs):
+                 boundary_conditions=None, bc=None, material_map=None,
+                 block_preconditioner="auto", **kwargs):
         face_df = kwargs.pop("face_df", None)
         boundary_df = kwargs.pop("boundary_df", None)
         if (face_df is not None or boundary_df is not None) and not isinstance(self, DiffusionEigenSolver):
@@ -1574,6 +1651,13 @@ class _MeshSolverMixin:
             raise ValueError("CG cannot solve a nonsymmetric mesh operator (unequal face factors "
                              "or the non-orthogonal correction); use linear_solver='gmres' "
                              "or 'bicgstab'")
+        self.block_preconditioner = "jacobi"
+        if self._use_block_lu(block_preconditioner, grid):
+            self.block_preconditioner = "lu"
+            pairs = [_lu_preconditioners(op) for op in self.ops]
+            self.preconds = [p[0] for p in pairs]
+            if self._adjoint_preconds is not None:
+                self._adjoint_preconds = [p[1] for p in pairs]
         # Adjoints solve the exact algebraic transpose. The volume weights are
         # cell-diagonal and commute with the cell-local fission and scattering
         # blocks, so the transposed source needs no extra weight.

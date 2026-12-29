@@ -805,10 +805,17 @@ The work plan and its rationale are in
   instead of 51 and 44, and a 50 ms C5G7-TD step at 1 cell per pin converges in
   8 sweeps where it did not in 100. Same converged answer
   (tests/verification/test_cartesian_cmfd_coarsening.py).
+- **Mesh SP_N/SDP_N did not converge with very thin cells** (SP5 and SDP_N on
+  the HP-MR with 48 rings in the B4C arc: "GMRES failed to converge"). 2-D
+  meshes now use a sparse LU as preconditioner, `block_preconditioner="auto"`
+  ("jacobi" restores the former one): SP3 with 6 rings and 2 groups takes 44 inner
+  iterations instead of 1146, 5 s instead of 40 s, same k
+  ([docs](docs/mesh_solvers.md#limits), tests/verification/test_mesh_block_lu.py).
 - **2D/1D with the nodal axial solver could stop with "Singular matrix"**
   (C5G7-3D, 2 cells per pin, 8 azimuths): a negative flux made the axial drift
-  about 1e295. Such a face now keeps the two-point current. CMFD blocks
-  (`cmfd_coarsening=3`) are needed there for fast convergence. GMRES names
+  about 1e295. Such a face now keeps the two-point current. The CMFD, rejected
+  on every outer there, goes on with blocks of cells, enlarged until they
+  average the negative fluxes out (`cmfd_coarsening` "auto" or 1). GMRES names
   non-finite input instead of a singular matrix
   (tests/verification/test_axial_nodal.py).
 - **2-D mesh assembly far from the origin:** areas and centroids lost digits
