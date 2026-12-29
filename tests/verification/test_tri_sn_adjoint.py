@@ -124,8 +124,10 @@ def _one_group(name, st, s0, s1, s2, nsf):
 def test_one_group_is_self_adjoint(scheme, engine, order):
     mats = [_one_group("f", 0.6, 0.45, 0.15, 0.03, 0.18), _one_group("r", 0.8, 0.77, 0.4, 0.1, 0.0)]
     grid, mmap, _, _, active = _geometry()
+    # of SCB only the cell form: the mean of three corners on the faces of the
+    # corner form is not symmetric (test_corner_adjoint_is_the_transpose)
     kw = dict(n_polar=2, n_azi=8, scheme=scheme, engine=engine, scattering_order=order,
-              active=active)
+              active=active, scb_form="cell")
     rf = TriSNTransportSolver(grid, mats, np.minimum(mmap, 1), **kw).solve(**TIGHT)
     ra = TriSNTransportSolver(grid, mats, np.minimum(mmap, 1), adjoint=True, **kw).solve(**TIGHT)
     f, a = np.asarray(rf.flux)[0][active], np.asarray(ra.flux)[0][active]
@@ -268,6 +270,29 @@ def test_beta_eff_matches_a_delayed_spectrum_perturbation():
 DEVICE = os.environ.get("GARNET_TEST_DEVICE", "cpu")
 
 
+@pytest.mark.parametrize("engine", ["lu", "levels"])
+def test_corner_adjoint_is_the_transpose(engine):
+    """Corner SCB: <p, T q> = <q, T+ p> for random corner sources, ordinate by
+    ordinate against the reversed one (4e-16). Broken (the forward sweep as
+    the adjoint): 4e-3 to 7e-3. The one-group adjoint flux is therefore not the
+    forward flux, though k is the same: 5e-3 apart on 1.5 cm rhombi, 2.4e-4 on
+    the same rhombi at refine 8."""
+    from garnet._qs_shapes import reversed_ordinates
+    mats = [_one_group("f", 0.6, 0.45, 0.15, 0.03, 0.18), _one_group("r", 0.8, 0.77, 0.4, 0.1, 0.0)]
+    grid, mmap, _, _, active = _geometry()
+    forward, adjoint = (TriSNTransportSolver(
+        grid, mats, np.minimum(mmap, 1), adjoint=a, n_polar=2, n_azi=8, scheme="scb",
+        scb_form="corner", engine=engine, active=active, device="cpu") for a in (False, True))
+    p, q = np.random.default_rng(1).random((2, forward._scb["K"] * forward._nco))
+    reverse = reversed_ordinates(forward)
+
+    def error(other):
+        mine = forward._corner_sweep(0, q)[2].copy() @ p
+        return np.abs(mine / (other._corner_sweep(0, p)[2].copy() @ q)[reverse] - 1.0).max()
+    assert error(adjoint) < 1e-13
+    assert error(forward) > 1e-3
+
+
 def _insertion_case(engine, scheme, order, nz):
     """(forward, adjoint) solves and the exact Lambda from the central
     difference of 1/k under Sigma_t +- eps/v (error of second order in eps)."""
@@ -310,7 +335,8 @@ def test_generation_time_matches_the_inverse_velocity_insertion(engine, scheme, 
     unreversed = error()
     print("Lambda", engine, scheme, order, nz, good, scalar, unreversed)
     assert abs(good) < 1e-5
-    assert abs(scalar) > 1e-2 and abs(unreversed) > 1e-2
+    # 9.9e-3 to 4e-2 for the corner form and the step scheme
+    assert abs(scalar) > 5e-3 and abs(unreversed) > 1e-2
 
 
 def _cmfd_passes(adjoint, monkeypatch=None):

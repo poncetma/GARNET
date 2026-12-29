@@ -153,8 +153,9 @@ def test_prism_power_is_the_cell_wise_one(limit):
     assert cell.power[-1] > 1.005
     np.testing.assert_allclose(auto.power, cell.power, rtol=10 * TOL_STEP)
     assert max(np.abs(np.subtract(auto.step_iterations, cell.step_iterations))) <= 1
-    # broken on purpose: the blocks applied to the step as well
-    assert sum(blocks.step_iterations) >= 1.5 * sum(auto.step_iterations)
+    # broken on purpose: the blocks applied to the step as well (23 sweeps against
+    # 18 with the corner fluxes mixed, the default form since 2026-12-29)
+    assert sum(blocks.step_iterations) >= 1.2 * sum(auto.step_iterations)
 
 
 def test_broken_coarse_removal_moves_k(limit, monkeypatch):

@@ -338,8 +338,9 @@ class TriSNTransportSolver:
                     directions, so the discrete operator is then that of a
                     direction-pair code (GeN-Foam) on the same set.
     bc            : "vacuum" (default) or "periodic" (torus / infinite medium).
-    scheme        : spatial differencing. "step" (default) -- upwind, robustly
-                    non-negative, first-order. "scb" -- simple corner balance, a
+    scheme        : spatial differencing. "step" -- upwind, robustly
+                    non-negative, first-order. "scb" (default since 2026-12-29,
+                    "step" before) -- simple corner balance, a
                     second-order finite-volume scheme: each triangle is split into
                     three corner sub-volumes (3 unknowns per cell), with the cell
                     boundary half-edges upwinded to the neighbour's corner at the
@@ -350,7 +351,8 @@ class TriSNTransportSolver:
                     unlike the earlier edge-average scheme -- reaches second-order
                     convergence, resolving the HP-MR drum worth at far coarser mesh
                     than step. Costs ~3x the unknowns of step.
-    scb_form      : "cell" (default) or "corner", the form of SCB. "cell" takes
+    scb_form      : "corner" (the default, None; "cell" until 2026-12-29) or
+                    "cell", the form of SCB. "cell" takes
                     the scattering and fission source flat over the cell and
                     averages two corners on the faces between them, which
                     leaves a first-order error on fine meshes. "corner" takes
@@ -403,7 +405,7 @@ class TriSNTransportSolver:
 
     def __init__(self, grid: TriGrid, materials, material_map=None, active=None,
                  n_polar: int | None = None, n_azi: int = 12, bc: str = "vacuum",
-                 scheme: str = "step", require_fissile: bool = True,
+                 scheme: str = "scb", require_fissile: bool = True,
                  mix_material=None, mix_weight=None, acceleration: str = "dsa",
                  outer_acceleration: str = "cmfd", max_inner: int = 800,
                  engine: str | None = None, device: str = "auto",
@@ -419,7 +421,7 @@ class TriSNTransportSolver:
                  cmfd_eigen: str = "power", cmfd_shift: float = 0.03,
                  cmfd_precond: str = "auto", cmfd_options: dict | None = None,
                  cmfd_coarsening: int | str = "auto", cmfd_coarsening_z: int = 1,
-                 cmfd_coarse_backend: str = "auto", scb_form: str = "cell"):
+                 cmfd_coarse_backend: str = "auto", scb_form: str | None = None):
         if len(grid.shape) not in (3, 4) or grid.shape[2] != 2:
             raise ValueError("tri-S_N grid shape must be (nr, nc, 2) or "
                              "(nr, nc, 2, nz) for extruded prisms")
@@ -455,12 +457,15 @@ class TriSNTransportSolver:
         if engine == "lu" and self.xp is not np:
             raise ValueError("engine='lu' is CPU-only; use engine='levels'")
         self.engine = engine
+        if scb_form is None:
+            scb_form = "corner" if scheme == "scb" else "cell"
         if scb_form not in ("cell", "corner"):
             raise ValueError("scb_form must be 'cell' or 'corner'")
         if scb_form == "corner" and scheme != "scb":
             raise ValueError("scb_form='corner' needs scheme='scb'")
         if scb_form == "corner" and sweep == "fused":
-            raise ValueError("scb_form='corner' runs on sweep='levels', not 'fused'")
+            raise ValueError("sweep='fused' has no corner form: pass scb_form='cell' or "
+                             "scheme='step', or use sweep='levels'")
         self.scb_form = scb_form
         self._corner = scb_form == "corner"
         if sweep not in ("levels", "fused"):
@@ -2762,6 +2767,20 @@ class TriSNTransportSolver:
             return f[xp.asarray(self._scb["ac"])][None, :, None]
         return f[None, :]
 
+    def t_source_psi(self, g, iso, state, other=None):
+        """The isotropic emission ``iso`` (by cell) of group g at the current
+        state in the layout of :meth:`t_cell_to_psi`, for the theta-method's
+        restart at an event; in the corner form as every corner has it
+        (``other``: :meth:`_corner_source`). The jump of P_L scattering is left
+        out: it moves the current at once, which Crank-Nicolson reflects at
+        every step instead of damping (no positive solution with it, 4e-4
+        without, after +30 % P1 scattering in the fuel)."""
+        if not self._corner:
+            return self.t_cell_to_psi(iso)
+        self._corner_bind(state)
+        shape = (-1, self._scb["K"], self._nco)
+        return self._corner_source(g, iso, include_self=True, other=other).reshape(shape)
+
     def t_solve_group(self, g, qext, psi_old, tol, phi0, state):
         """DSA-accelerated within-group solve for one backward-Euler step, with
         the per-ordinate time source theta*psi_old held fixed. Mirrors the
@@ -3441,6 +3460,53 @@ class TriSNTransportSolver:
             self._cphi[g] = self._cphi[g] * ratio
             if self._aniso:
                 self._cmom[g] = self._cmom[g] * ratio[None, :]
+
+    #: group-solve tolerance over the last outer's change when corner fluxes are
+    #: mixed: the mixing takes what a looser solve leaves for a part of the map
+    CORNER_SHARE = 0.005
+
+    def _corner_mixer(self, nsf):
+        """Anderson mixing of the corner fluxes from outer to outer
+        (:class:`garnet._coarse_cmfd.CoarseOuterMixer`): a CMFD corrects cell
+        means at best and leaves the shape inside a triangle to the outers,
+        which hardly damp it in optically thick ones."""
+        from ._coarse_cmfd import CoarseOuterMixer
+        return CoarseOuterMixer([self._cfield(x) for x in nsf], self._cxp)
+
+    def _corner_mix(self, mixer, before, change):
+        """Mix the corner fluxes, ``before`` those the outer started from;
+        returns the cell fluxes (host)."""
+        xp, raw = self._cxp, self._cphi
+        self._cphi = list(mixer(before, raw, change)[0])
+        if self._aniso:                          # the higher moments follow
+            for g, (a, b) in enumerate(zip(self._cphi, raw)):
+                ok = xp.abs(b) > 1e-300
+                self._cmom[g] = self._cmom[g] * xp.where(ok, a / xp.where(ok, b, 1.0), 1.0)[None]
+        return [asnumpy(self._corner_mean(p)) for p in self._cphi]
+
+    def t_corner_mix(self, mixer, state, before, change):
+        """A time step's :meth:`_corner_mix` (its CMFD accepted): the cell
+        fluxes and the mixer to keep. ``before``: the corner fluxes the sweep
+        started from; ``mixer``: None at the step's first."""
+        self._corner_bind(state[0])
+        if mixer is None:
+            mixer = self._corner_mixer(self.nsf)
+        phi = self._corner_mix(mixer, before, change)
+        state[0]["phi"][:] = self._cphi
+        state[0]["mom"] = self._cmom
+        return phi, mixer
+
+    def t_corner_change(self, state, before):
+        """Relative change of the corner production from ``before``, both
+        scaled to one total: the convergence of the shape inside the cells."""
+        xp = self._cxp
+        new, old = (sum(self._cfield(self.nsf[g]) * f[g] for g in range(self.G))
+                    for f in (state[0]["phi"], before))
+        scale = float(old.sum())
+        if not scale > 0.0:
+            return 0.0
+        old = old * (float(new.sum()) / scale)
+        return float(xp.sqrt(xp.sum((new - old)**2) / xp.sum(new**2)))
 
     def _build_corners(self):
         """Corner connectivity for SCB (direction-independent). Each active cell
@@ -4647,9 +4713,12 @@ class TriSNTransportSolver:
         if self.outer_acceleration == "cmfd" and coarse:
             from ._coarse_cmfd import CoarseOuterMixer
             mixer = CoarseOuterMixer(nsf)
+        share = 0.05
+        if corner and self.outer_acceleration == "cmfd":
+            mixer, share = self._corner_mixer(nsf), self.CORNER_SHARE
         for outer in range(1, max_outer + 1):
             fs = fiss / k
-            tol = min(1e-3, max(0.05 * prev_rel, 0.01 * tol_k, 1e-10))
+            tol = min(1e-3, max(share * prev_rel, 0.01 * tol_k, 1e-10))
             fiss_in = fiss
             phi_new = [None] * G
             mom_new = [None] * G
@@ -4799,12 +4868,14 @@ class TriSNTransportSolver:
                 hist = []
                 fiss = fiss_new
                 total = total_new
-                if mixer is not None and outer < max_outer:   # never return a mixed flux
+                if corner and mixer is not None and outer < max_outer:
+                    phi = self._corner_mix(mixer, corner_in, rel)
+                    fiss = sum(nsf[g] * phi[g] for g in range(G))
+                    total = fiss.sum()
+                elif mixer is not None and outer < max_outer:   # never return a mixed flux
                     raw = phi
                     phi, fiss = mixer(phi_in, [asnumpy(p) for p in phi], rel)
                     total = fiss.sum()
-                    if corner:
-                        self._corner_follow(phi)
                     if aniso:                 # the higher moments follow cell by cell
                         for g in range(G):
                             r0 = asnumpy(raw[g])
@@ -4847,7 +4918,8 @@ def sn_effective_kinetics(forward_solver, forward, adjoint_solver, adjoint, kine
 
     * beta_eff,i = <phi+, chi_d,i beta_i nuSf phi> / <phi+, chi nuSf phi>, from
       the scalar fluxes (fission and delayed emission are isotropic, so this
-      is the exact discrete bilinear form);
+      is the exact discrete bilinear form; with corner sources phi+ is
+      weighted inside each triangle by the production, since 2026-12-29);
     * Lambda = k0 <psi+, psi / v> / <psi+, chi nuSf psi>, where the angular
       product is the exact ordinate sum of the discrete solution, W sum_m w_m
       psi+(O_m) psi(O_m) per cell (corner by corner for SCB), psi+(O) =
@@ -4879,15 +4951,22 @@ def sn_effective_kinetics(forward_solver, forward, adjoint_solver, adjoint, kine
     fission_importance = V * float((adj * chi * fission[None]).sum())
     time_importance = V * float(((adj * phi).sum(axis=1) / v).sum())
     if angular:
-        from ._qs_shapes import angular_product, eigen_psi, reversed_ordinates
+        from ._qs_shapes import angular_product, corner_fluxes, eigen_psi, reversed_ordinates
         xp = forward_solver.xp
         reverse = xp.asarray(reversed_ordinates(adjoint_solver))
         pairs = zip(eigen_psi(xp, forward_solver, phi, float(forward.k_eff)),
                     eigen_psi(xp, adjoint_solver, adj, float(adjoint.k_eff)))
-        time_importance = V * sum(
-            float(xp.sum(angular_product(xp, forward_solver, xp.asarray(plus)[reverse],
-                                         xp.asarray(psi)))) / v[g]
-            for g, (psi, plus) in enumerate(pairs))
+        time_importance, corners = 0.0, ([], [])
+        for g, (psi, plus) in enumerate(pairs):
+            time_importance += V * float(xp.sum(angular_product(
+                xp, forward_solver, xp.asarray(plus)[reverse], xp.asarray(psi)))) / v[g]
+            for held, field in zip(corners, (psi, plus)):     # the integral: O or -O
+                held.extend(corner_fluxes(xp, forward_solver, [field]) or [])
+        if corners[0]:                       # emission with the production's corner shape
+            from ._qs_shapes import emission_weight
+            adj = np.asarray(asnumpy(emission_weight(xp, forward_solver, nsf, *corners,
+                                                     xp.asarray(adj)))).reshape(G, -1)
+            fission_importance = V * float((adj * chi * fission[None]).sum())
     if fission_importance <= 0.0 or time_importance <= 0.0:
         raise ValueError("forward/adjoint shapes have non-positive importance")
     beta = np.asarray(kinetics.beta, dtype=float)

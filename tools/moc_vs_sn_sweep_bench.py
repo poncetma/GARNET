@@ -100,7 +100,7 @@ def sn_sweeps(o, cp):
     for scheme in ("step", "scb"):
         s = TriSN2D1DSolver(p.grid, p.materials, p.material_map, active=p.active,
                             mix_material=p.mix_material, mix_weight=p.mix_weight,
-                            n_polar=int(o["npol"]), n_azi=int(o["naz"]), scheme=scheme,
+                            n_polar=int(o["npol"]), n_azi=int(o["naz"]), scheme=scheme, scb_form="cell",
                             device="gpu", axial_bc="vacuum")
         pl = s.planar
         src = cp.asarray(np.where(pl._act_flat, 1.0, 0.0))

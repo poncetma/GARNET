@@ -38,7 +38,7 @@ def _solve(shape, order, scheme, corners=2, device="cpu", **kw):
         warnings.simplefilter("ignore")
         s = TriSNTransportSolver(grid, mats, mm, active=act, engine="levels", device=device,
                                  n_polar=2, n_azi=8,
-                                 scheme=scheme, scattering_order=order,
+                                 scheme=scheme, scb_form="cell", scattering_order=order,
                                  quadrature_check="warn", axial_corners=corners, **kw)
         return s, s.solve(**TIGHT)
 
@@ -118,7 +118,7 @@ def test_wielandt_cmfd_assembly_and_eigenpair_match_the_power_cmfd(shape):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         t = TriSNTransportSolver(grid, mats, mm, active=act, engine="levels",
-                                 n_polar=2, n_azi=8, scheme="scb",
+                                 n_polar=2, n_azi=8, scheme="scb", scb_form="cell",
                                  scattering_order=2, quadrature_check="warn",
                                  cmfd_eigen="wielandt")
     rng = np.random.default_rng(1)
@@ -168,7 +168,7 @@ def test_gpu_fused_single_sweep_equals_levels_sweep():
     source: the CUDA kernel's angular flux equals the levels engine's."""
     cp = _cuda()
     grid, mats, mm, act = _problem((4, 5, 2, 4), 2)
-    kw = dict(active=act, engine="levels", device="gpu", n_polar=2, n_azi=8, scheme="scb",
+    kw = dict(active=act, engine="levels", device="gpu", n_polar=2, n_azi=8, scheme="scb", scb_form="cell",
               scattering_order=2, quadrature_check="warn")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -214,7 +214,7 @@ def test_gpu_scb_current_fold_on_device_equals_host_fold():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         s = TriSNTransportSolver(grid, mats, mm, active=act, engine="levels", device="gpu",
-                                 n_polar=4, n_azi=8, scheme="scb", quadrature_check="warn")
+                                 n_polar=4, n_azi=8, scheme="scb", scb_form="cell", quadrature_check="warn")
     K = s._scb["K"]
     psi = np.random.default_rng(4).uniform(0.1, 2.0, s.M * 3 * K)   # the sweep's flat buffer
     host = s._currents_from_psi(0, psi)

@@ -634,7 +634,7 @@ class CartSN2D1DSolver(TriSN2D1DSolver):
     def _make_planar(self, mats, s_map, s_active, s_mix, s_weight, kw):
         if kw.get("scattering_order", 0):
             raise ValueError("CartSN2D1DSolver supports isotropic scattering only")
-        if kw.get("scb_form", "cell") != "cell":
+        if kw.get("scb_form") not in (None, "cell"):
             raise ValueError("scb_form applies to triangles, not to CartSN2D1DSolver")
         if self.axial_coupling != "implicit":
             raise ValueError("CartSN2D1DSolver supports axial_coupling='implicit' only")

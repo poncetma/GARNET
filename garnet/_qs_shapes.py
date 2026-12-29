@@ -101,7 +101,7 @@ class DiffusionShapes:
         return result.flux
 
     @staticmethod
-    def source_importance(solver, adjoint):
+    def source_importance(solver, adjoint, forward=None):
         return adjoint
 
     @staticmethod
@@ -162,7 +162,7 @@ class SDPNShapes:
         return cls.scalar_of(solver, shape)
 
     @staticmethod
-    def source_importance(solver, adjoint):
+    def source_importance(solver, adjoint, forward=None):
         """sum_i w_src[i] U*_i per group: the adjoint read-out, the importance
         of an isotropic source (fission, in-scatter, delayed emission)."""
         out = []
@@ -448,6 +448,42 @@ def _angular_integral(xp, eng, field):
     return out
 
 
+def corner_fluxes(xp, eng, psi):
+    """int psi dOmega per corner, (active cells, corners) per group, for an
+    engine whose emission and scattering vary over a cell's corners
+    (``scb_form="corner"``); None for the others, whose sources are per cell."""
+    if not getattr(eng, "_corner", False):
+        return None
+    out = []
+    for p in psi:
+        f, _ = _cell_ordinates(eng, xp.asarray(p))
+        out.append((xp.asarray(eng.w) @ f.reshape(f.shape[0], -1)).reshape(f.shape[1:]))
+    return out
+
+
+def emission_weight(xp, eng, nsf, forward, plus, scalar):
+    """The adjoint an isotropic emission given per cell sees, (G, cells).
+
+    ``scalar`` (the adjoint's scalar flux) where sources are constant over a
+    cell. With corner sources every emission, prompt or delayed, has the
+    corner shape of the production F phi (tri_sn._corner_source), so the
+    weight is the corner mean of phi+ times that shape: weight * (cell
+    emission) is then the discrete bilinear form exactly. ``forward`` and
+    ``plus``: :func:`corner_fluxes`; ``nsf``: per group, flat over the cells."""
+    if forward is None:
+        return scalar
+    cells = xp.asarray(eng._scb["ac"])
+    production = sum(xp.asarray(nsf[g]).reshape(-1)[cells][:, None] * forward[g]
+                     for g in range(eng.G))
+    mean = production.mean(axis=1, keepdims=True)
+    ok = xp.abs(mean) > 1e-300
+    shape = xp.where(ok, production / xp.where(ok, mean, 1.0), 1.0)
+    out = xp.array(scalar, dtype=float)
+    for g in range(eng.G):
+        out[g].reshape(-1)[cells] = (plus[g] * shape).mean(axis=1)
+    return out
+
+
 def angular_product(xp, eng, plus, psi):
     """<<psi+, psi>> = W sum_m w_m psi+_m psi_m per cell (W the weight sum, so
     that isotropic fields pair as the product of their scalar fluxes)."""
@@ -491,7 +527,11 @@ class SNPairing:
     field pairs as the product of the scalar fluxes:
 
     * ``product[g]``: <<psi+_g, psi_g>> per cell (the time term);
-    * ``excess[g]``: product - phi+ phi, what a scalar weight misses;
+    * ``weight[g]``: the adjoint seen by the shape's own emission
+      (:func:`emission_weight`; phi+ but for corner sources);
+    * ``excess[g]``: product - weight phi, what a scalar weight misses;
+    * ``corners``: the corner fluxes of the shape and of the adjoint (corner
+      sources only), for a change of the isotropic scattering;
     * ``rate_excess``: the same for (1/v) dpsi/dt, summed over the core;
     * ``moments``: the P_L moments of psi+ (times W (2 l + 1)) and of psi,
       for a change of the anisotropic scattering (None when isotropic)."""
@@ -499,9 +539,14 @@ class SNPairing:
     def __init__(self, xp, eng, forward, adjoint):
         G = eng.G
         self.product, self.excess, self.rate_excess = [], [], 0.0
+        a, b = corner_fluxes(xp, eng, forward.psi), corner_fluxes(xp, eng, adjoint.psi)
+        self.corners = None if a is None else (a, b)
+        # ``eng``: an engine of the shape's own problem (its production)
+        self.weight = emission_weight(
+            xp, eng, eng.nsf, a, b, xp.stack([xp.asarray(p).reshape(-1) for p in adjoint.phi]))
         for g in range(G):
             plus = adjoint.psi[g]
-            scalar = xp.asarray(adjoint.phi[g]).reshape(-1)
+            scalar = self.weight[g]
             product = angular_product(xp, eng, plus, forward.psi[g])
             self.product.append(product)
             self.excess.append(product
@@ -514,13 +559,19 @@ class SNPairing:
         self.moments = None
         if getattr(eng, "_aniso", False):
             factor = float(np.sum(asnumpy(eng.w))) * (2.0 * np.asarray(eng._mom_l) + 1.0)
-            self.moments = ([factor[:, None] * self._moments(xp, eng, p) for p in adjoint.psi],
+            self.moments = ([(factor * self._moments(xp, eng, p).T).T for p in adjoint.psi],
                             [self._moments(xp, eng, p) for p in forward.psi])
 
     @staticmethod
     def _moments(xp, eng, psi):
-        """P_L moments (J, cells) on the host, corner means as the sweeps."""
+        """P_L moments (J, cells) on the host, corner means as the sweeps;
+        (J, cells, corners) where the sweeps scatter corner by corner."""
         f, cells = _cell_ordinates(eng, psi)
+        if getattr(eng, "_corner", False):
+            values = np.asarray(asnumpy(xp.asarray(eng._Rw) @ f.reshape(f.shape[0], -1)))
+            out = np.zeros((values.shape[0], int(np.prod(eng.grid.shape)), f.shape[2]))
+            out[:, np.asarray(asnumpy(cells))] = values.reshape((-1,) + f.shape[1:])
+            return out
         values = np.asarray(asnumpy(xp.asarray(eng._Rw) @ f.mean(axis=2)))
         if cells is None:
             return values
@@ -729,9 +780,17 @@ class SNShapeFamily:
     def _pairing(self, solver, forward, adjoint):
         """The angular products of a shape and an adjoint (kept on the shape)."""
         if forward.paired is None or forward.paired[0] is not adjoint:
-            forward.paired = (adjoint, SNPairing(self.transient.xp, solver.eng, forward,
-                                                 adjoint))
+            eng = self.engine(forward.op) if getattr(solver.eng, "_corner", False) else solver.eng
+            forward.paired = (adjoint, SNPairing(self.transient.xp, eng, forward, adjoint))
         return forward.paired[1]
+
+    def _emission_weight(self, solver, forward, adjoint):
+        """The adjoint seen by an emission with the production shape of
+        ``forward`` under ``solver``'s cross sections, (G, *grid)."""
+        corners = self._pairing(solver, forward, adjoint).corners
+        if corners is None:
+            return adjoint.phi
+        return emission_weight(solver.xp, solver.eng, solver.eng.nsf, *corners, adjoint.phi)
 
     @staticmethod
     def forward_shape(solver, result):
@@ -746,8 +805,15 @@ class SNShapeFamily:
         return shape.phi
 
     @staticmethod
-    def source_importance(solver, adjoint):
-        return adjoint.phi
+    def emission_weight_moves(solver):
+        """Whether the adjoint seen by an emission depends on the shape."""
+        return bool(getattr(solver.eng, "_corner", False))
+
+    def source_importance(self, solver, adjoint, forward=None):
+        """The adjoint seen by the emission of ``forward`` (None: its scalar
+        flux, which it is unless sources vary over a cell's corners)."""
+        return (adjoint.phi if forward is None
+                else self._emission_weight(solver, forward, adjoint))
 
     def time_importance(self, solver, forward, adjoint, kinetics):
         from .quasistatic import _mapped_kinetics
@@ -774,9 +840,32 @@ class SNShapeFamily:
             new_st, old_st = self._sigma_t(solver.eng, (-1,)), self._sigma_t(old, (-1,))
             for g in range(solver.n_groups):
                 extra += float(xp.sum((new_st[g] - old_st[g]) * pairing.excess[g]))
+            if pairing.corners is not None:
+                extra -= self._corner_scattering_change(xp, solver.eng, old, forward, pairing)
             if pairing.moments is not None:
                 extra -= self._moment_scattering_change(solver.eng, old, *pairing.moments)
-        return float(xp.sum(adjoint.phi * loss)) + extra
+        weight = adjoint.phi if pairing.corners is None else pairing.weight.reshape(loss.shape)
+        return float(xp.sum(weight * loss)) + extra
+
+    @staticmethod
+    def _corner_scattering_change(xp, new, old, forward, pairing):
+        """<<psi+, (S_new - S_old) psi>> of the isotropic scattering, corner by
+        corner, less the ``weight`` phi part the caller has taken."""
+        def f(a):
+            return 0.0 if a is None else xp.asarray(a).reshape(-1)
+        cells, total = xp.asarray(new._scb["ac"]), 0.0
+        phi_c, plus_c = pairing.corners
+        for to in range(new.G):
+            for source in range(new.G):
+                a, b = ((e.ss_self[to] if source == to else e.scatter[source][to])
+                        for e in (new, old))
+                if a is b:
+                    continue
+                change = xp.zeros(pairing.weight.shape[1]) + f(a) - f(b)
+                exact = (plus_c[to] * phi_c[source]).mean(axis=1)
+                taken = pairing.weight[to] * xp.asarray(forward.phi[source]).reshape(-1)
+                total += float(xp.sum(change[cells] * (exact - taken[cells])))
+        return total
 
     @staticmethod
     def _moment_scattering_change(new, old, plus, moments):
@@ -789,12 +878,15 @@ class SNShapeFamily:
                     if a is b:
                         continue
                     change = (0.0 if a is None else a) - (0.0 if b is None else b)
-                    total += float(np.sum(plus[to][j] * change * moments[source][j]))
+                    pair = plus[to][j] * moments[source][j]
+                    total += float(np.sum(change * (pair if pair.ndim == 1
+                                                    else pair.mean(axis=1))))
         return total
 
     def project(self, solver, forward, adjoint, kinetics, k0):
         return _effective_kinetics(
-            solver, forward.phi, adjoint.phi, self.loss_importance(solver, forward, adjoint),
+            solver, forward.phi, self._emission_weight(solver, forward, adjoint),
+            self.loss_importance(solver, forward, adjoint),
             self.time_importance(solver, forward, adjoint, kinetics), kinetics, float(k0))
 
     # ---- the corrector: an S_N march started from a shape -------------------------
@@ -862,6 +954,11 @@ def started_sn_stepper(transient, shape, precursors, k0, steady, dt=None, **step
             G = self.G = eng.G
             kin = s.kinetics
             self.accel = "none" if s.step_acceleration == "auto" else s.step_acceleration
+            if (s.step_acceleration == "auto" and getattr(eng, "_corner", False)
+                    and getattr(eng, "T_CMFD_STEP", False)):
+                # corner sources: the plain step did not converge in 200 sweeps
+                # (W / Fx 244, dt 10 ms); accelerated as SNTransientStepper
+                self.accel = "cmfd"
             self.steady, self.k0 = steady, float(k0)
             self._eng, self._eng_prob, self._eng_theta = eng, prob, None
             self._sweeps_done, self._sweeps0 = 0, eng._sweep_count

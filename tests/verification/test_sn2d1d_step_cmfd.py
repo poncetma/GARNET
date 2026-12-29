@@ -7,6 +7,9 @@ a small leaky core (P 1.09-1.11 after five 1 ms steps, W / Fx about 110).
 Measured sweeps per step, plain -> CMFD: triangles 53..29 -> 11..7, SCB
 49..27 -> 10..6, Cartesian 30..18 -> 9..6.
 
+With the corner SCB, the triangles' default since 2026-12-29: 15..10 with the
+corner fluxes mixed (test_the_shape_inside_a_triangle_is_mixed).
+
 Broken on purpose, one ingredient at a time: the coarse operator without the
 time shift, without the axial operator, or fitted to currents of a sweep
 without the time source fails or needs at least twice the sweeps; without the
@@ -75,7 +78,10 @@ def _case(name):
 @pytest.mark.parametrize("name", CASES)
 def test_power_is_the_plain_iterations_in_fewer_sweeps(name):
     build, scheme, kw = _case(name)
-    plain = _march(build, time_scheme=scheme, step_acceleration="none", **kw)
+    # the plain iteration at 0.1 TOL: at TOL it ends up to 8 x TOL off itself
+    # (corner SCB; the accelerated step 3.4 x)
+    plain = _march(build, tol_step=0.1 * TOL, time_scheme=scheme, step_acceleration="none",
+                   **kw)
     solver = build(**kw)
     cmfd = solver.solve(5e-3, 1e-3, tol_step=TOL, steady_kwargs=STEADY,
                         time=TimeControl(scheme=scheme))
@@ -83,8 +89,23 @@ def test_power_is_the_plain_iterations_in_fewer_sweeps(name):
           np.max(np.abs(cmfd.power / plain.power - 1)))
     assert plain.power[-1] > 1.05
     np.testing.assert_allclose(cmfd.power, plain.power, rtol=10 * TOL)
-    assert sum(cmfd.step_iterations) < 0.5 * sum(plain.step_iterations)
+    assert sum(cmfd.step_iterations) < 0.4 * sum(plain.step_iterations)
     assert solver._cmfd_events and {e[0] for e in solver._cmfd_events} == {"ok"}
+
+
+def test_the_shape_inside_a_triangle_is_mixed(monkeypatch):
+    """Corner SCB (the default since 2026-12-29): the CMFD corrects cell means
+    only. With the corner fluxes mixed from sweep to sweep a step takes 10-15
+    sweeps and ends 3.4 x tol_step off a run at tol_step 1e-10. Without
+    (the engine's hook hidden): 21-41 sweeps, and 17-23 x tol_step off."""
+    kw = dict(engine="lu", device="cpu", scheme="scb", scb_form="corner")
+    fine, mixed = _march(_tri, tol_step=1e-10, **kw), _march(_tri, **kw)
+    assert max(mixed.step_iterations) <= 18
+    np.testing.assert_allclose(mixed.power, fine.power, rtol=6 * TOL)
+    monkeypatch.delattr(_Engine2D1D, "t_corner_mix")
+    plain = _march(_tri, **kw)
+    assert sum(plain.step_iterations) > 1.8 * sum(mixed.step_iterations)
+    assert np.max(np.abs(plain.power / fine.power - 1)) > 10 * TOL
 
 
 @pytest.mark.parametrize("build", [_tri, _cart])
@@ -142,7 +163,8 @@ def test_broken_operator_loses_the_acceleration(build, part, monkeypatch):
 def test_the_step_waits_for_small_corrections(monkeypatch):
     """W / Fx = 110: at the first sweep whose change passes, the SCB step is
     still ten times tol_step off."""
-    kw = dict(engine="levels", scheme="scb")
+    # the cell form: with corner sources the change of the corners decides
+    kw = dict(engine="levels", scheme="scb", scb_form="cell")
     exact = _march(_tri, tol_step=1e-11, **kw).power
     good = _march(_tri, **kw).power
     monkeypatch.setattr(_Engine2D1D, "T_CMFD_CORRECTION", None)

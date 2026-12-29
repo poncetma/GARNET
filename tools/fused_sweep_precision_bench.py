@@ -45,7 +45,7 @@ def _solver(case):
         from garnet.benchmarks.takeda import build_takeda1
         p = build_takeda1(case=2, refine=int(a[0]), dz=5.0)
         return TriSN2D1DSolver(p.grid, p.materials, p.material_map, active=p.active,
-                               axial_bc="vacuum", n_polar=4, n_azi=64, scheme="scb",
+                               axial_bc="vacuum", n_polar=4, n_azi=64, scheme="scb", scb_form="cell",
                                engine="levels", device="gpu", sweep="fused",
                                cmfd_solver="mg")
     if kind == "hpmr":
@@ -54,7 +54,7 @@ def _solver(case):
         return TriSN2D1DSolver(p.grid, p.materials, p.material_map, axial_bc="vacuum",
                                active=p.active, mix_material=p.mix_material,
                                mix_weight=p.mix_weight, n_polar=2, n_azi=16,
-                               scheme=a[1], engine="levels", device="gpu",
+                               scheme=a[1], scb_form="cell", engine="levels", device="gpu",
                                sweep="fused", scattering_order=2, cmfd_solver="mg",
                                quadrature_check="warn")
     raise SystemExit(f"unknown case {case!r}")

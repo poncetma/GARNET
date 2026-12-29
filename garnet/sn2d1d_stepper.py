@@ -75,11 +75,11 @@ from .sn_stepper import SNTransientStepper
 from .transient import TransientSNSolver, _time_typed
 from .tri_sn import TriSNTransportSolver
 
-_PLANAR_DEFAULTS = dict(n_polar=3, n_azi=12, scheme="step", acceleration="dsa",
+_PLANAR_DEFAULTS = dict(n_polar=3, n_azi=12, scheme="scb", acceleration="dsa",
                         max_inner=800, engine=None, device="auto", lu_cache="all",
                         cmfd_solver="lu", graphs=True, scattering_order=0,
                         quadrature_check="raise", dsa_rtol=1e-4, dsa_maxiter=100,
-                        sweep="levels", scb_form="cell")
+                        sweep="levels", scb_form=None)
 
 
 class _SteadyResult:
@@ -558,6 +558,14 @@ class _Engine2D1D:
         f = xp.asarray(field, dtype=float).reshape(p.nz, p.nx * p.ny)
         return xp.stack([f[:, self._swept_perm[q]] for q in range(4)])[:, None]
 
+    def t_source_psi(self, g, iso, state):
+        """:meth:`TriSNTransportSolver.t_source_psi`; ``iso`` holds minus the
+        axial leakage (:meth:`t_local_source`), in the corner form by corner."""
+        if not self.corner:
+            return self.t_cell_to_psi(iso)
+        return self.planar.t_source_psi(g, iso, state,
+                                        other=self._corner_leakage(g, state["phi"][g]))
+
     def t_scale(self, state, factor):
         """The stepper rescaled the flux (critical normalization, or a sweep's
         whole-core rebalance): the flux copy follows. The nodal source moments
@@ -576,6 +584,12 @@ class _Engine2D1D:
         """The step CMFD changed the cell fluxes: the corner fluxes follow."""
         if self.corner:
             self.planar.t_prolong(state, phi_old, phi_new)
+
+    def t_corner_mix(self, mixer, state, before, change):
+        return self.planar.t_corner_mix(mixer, state, before, change)
+
+    def t_corner_change(self, state, before):
+        return self.planar.t_corner_change(state, before)
 
     def _amplitude(self):
         """Sum of the scalar flux over cells and groups."""

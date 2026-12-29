@@ -79,9 +79,9 @@ def test_every_path_has_the_same_answer(prisms, kw):
     assert k == pytest.approx(b.k_eff, rel=2e-9)
 
 
-def test_broken_the_leakage_of_the_cell_and_the_default_form(prisms, monkeypatch):
+def test_broken_the_leakage_of_the_cell_and_the_cell_form(prisms, monkeypatch):
     reactor, _, b = prisms
-    assert abs(_steady(reactor).k_eff / b.k_eff - 1.0) > 1e-3
+    assert abs(_steady(reactor, scb_form="cell").k_eff / b.k_eff - 1.0) > 1e-3
     couple = TriSN2D1DSolver._corner_couple
 
     def flat(self, g):

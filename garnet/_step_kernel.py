@@ -251,7 +251,8 @@ class FixedPointDriver:
             source.refresh(S)
             G_S = adapter.sweep(S, source.dsrc, rtol)
             delta = G_S - S
-            change = float(xp.sqrt(xp.sum(delta * delta) / xp.sum(G_S**2)))
+            change = max(float(xp.sqrt(xp.sum(delta * delta) / xp.sum(G_S**2))),
+                         getattr(adapter, "shape_change", 0.0))
             w_delta = adapter.emission(delta)
             amplitude = tr._amplitude_error(fixed_total, w_delta)
             denom = fixed_total - w_delta

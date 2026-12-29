@@ -73,7 +73,8 @@ def test_vacuum_tile_leaks_and_refines_toward_kinf():
     ks = []
     for nrc in (4, 8):
         grid = TriGrid(shape=(nrc, nrc, 2), side=8.0 / nrc)      # same physical size
-        r = TriSNTransportSolver(grid, M1, n_polar=2, n_azi=8,
+        # step approaches from below (corner SCB is off by less, either way)
+        r = TriSNTransportSolver(grid, M1, n_polar=2, n_azi=8, scheme="step",
                                  bc="vacuum").solve(tol_k=1e-6, tol_source=1e-5)
         assert r.converged
         ks.append(r.k_eff)
@@ -163,7 +164,7 @@ def test_levels_engine_matches_lu(scheme):
     active[0, :3, :] = False
     src = rng.random(nr * nc * 2)
     kw = dict(material_map=mmap, active=active, n_polar=2, n_azi=8,
-              bc="vacuum", scheme=scheme)
+              bc="vacuum", scheme=scheme, scb_form="cell")
     s_lu = TriSNTransportSolver(grid, [fuel, absb], engine="lu", **kw)
     s_lv = TriSNTransportSolver(grid, [fuel, absb], engine="levels", **kw)
     for g in range(2):
@@ -221,7 +222,9 @@ def test_3d_axial_slab_converges_to_diffusion():
                                   bc=("periodic", "vacuum")).solve(
             tol_k=1e-7, tol_source=1e-6, max_outer=800)
         assert sn.converged                      # DSA converges the low-leak slab
-        assert sn.k_eff < kd < kinf              # transport leaks more; both < k_inf
+        # (until 2026-12-29 also sn < kd: that held for the step scheme only,
+        # k 0.612 at H = 60 where refinement gives 0.862 and diffusion 0.861)
+        assert max(sn.k_eff, kd) < kinf
         gaps.append(abs(sn.k_eff - kd))
     assert gaps[1] < 0.4 * gaps[0]               # gap closes as leakage drops
 
@@ -276,7 +279,7 @@ def test_3d_levels_engine_matches_lu():
     grid = TriGrid(shape=(5, 5, 2, 4), side=3.0, height=16.0)
     rng = np.random.default_rng(0)
     src = rng.random(5 * 5 * 2 * 4)
-    kw = dict(n_polar=2, n_azi=4, bc="vacuum")
+    kw = dict(n_polar=2, n_azi=4, bc="vacuum", scheme="step")
     lu = TriSNTransportSolver(grid, M1, engine="lu", **kw)
     lv = TriSNTransportSolver(grid, M1, engine="levels", **kw)
     assert np.max(np.abs(lu._sweep(0, src) - lv._sweep(0, src))) < 1e-12
@@ -332,7 +335,7 @@ def test_3d_levels_scb_matches_lu():
     grid = TriGrid(shape=(5, 5, 2, 4), side=3.0, height=16.0)
     rng = np.random.default_rng(0)
     src = rng.random(5 * 5 * 2 * 4)
-    kw = dict(n_polar=2, n_azi=4, bc="vacuum", scheme="scb")
+    kw = dict(n_polar=2, n_azi=4, bc="vacuum", scheme="scb", scb_form="cell")
     lu = TriSNTransportSolver(grid, M1, engine="lu", **kw)
     lv = TriSNTransportSolver(grid, M1, engine="levels", **kw)
     assert np.max(np.abs(lu._sweep(0, src) - lv._sweep(0, src))) < 1e-12

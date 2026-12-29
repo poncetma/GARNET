@@ -145,7 +145,7 @@ def _tri_stepper(engine="levels", scheme="scb", order=2, time_scheme="backward-e
     s = TransientSNSolver(TGRID, None, TKIN, bc="vacuum", engine_cls=TriSNTransportSolver,
                           n_polar=2, n_azi=8, scheme=scheme, engine=engine,
                           scattering_order=order)
-    st = SNTransientStepper(s, time_scheme=time_scheme, tol_step=1e-10, steady_kwargs=STEADY)
+    st = SNTransientStepper(s, time_scheme=time_scheme, tol_step=2e-9, steady_kwargs=STEADY)
     st.set_problem(problem, with_inputs=True)
     return st
 

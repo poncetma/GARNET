@@ -203,7 +203,7 @@ class TriSN2D1DSolver:
                       (implicit coupling) or leakage (lagged) of the current
                       flux, groups Gauss-Seidel; the last sweep is the
                       CMFD's current sweep. Same fixed point.
-    inner_sweeps    : sweeps per group and outer with ``inner="sweep"`` (1).
+    inner_sweeps    : sweeps per group and outer with ``inner="sweep"`` (1; more only with cell-wise sources).
     cmfd_coarsening : "auto" (default) or b: the CMFD on blocks of b x b rhombi
                       (:class:`garnet._coarse_cmfd.AggregatedCMFD`), the layers
                       not coarsened; same fixed point. "auto": the smallest
@@ -223,7 +223,7 @@ class TriSN2D1DSolver:
                       level-sweep implementation (levels engine only;
                       :mod:`garnet._fused_sweep`).
 
-    scb_form        : "cell" (default) or "corner", the form of SCB on the
+    scb_form        : "corner" (default) or "cell", the form of SCB on the
                       planes (:class:`~garnet.tri_sn.TriSNTransportSolver`).
                       With "corner" the axial leakage too is that of every
                       corner; its cell mean is the leakage of the cell flux.
@@ -242,7 +242,7 @@ class TriSN2D1DSolver:
 
     def __init__(self, grid: TriGrid, materials, material_map=None, *, active=None,
                  axial_bc="vacuum", n_polar: int = 3, n_azi: int = 12,
-                 scheme: str = "step", scb_form: str = "cell", engine: str | None = None,
+                 scheme: str = "scb", scb_form: str | None = None, engine: str | None = None,
                  device: str = "auto", acceleration: str = "dsa",
                  max_inner: int = 800, scattering_order: int = 0,
                  axial_diffusion: str = "auto", axial_coupling: str = "implicit",
@@ -399,6 +399,14 @@ class TriSN2D1DSolver:
                  graphs=graphs, scattering_order=scattering_order,
                  quadrature_check=quadrature_check, dsa_rtol=dsa_rtol,
                  dsa_maxiter=dsa_maxiter, sweep=sweep))
+        if (self.inner == "sweep" and self.inner_sweeps > 1
+                and self.planar.scheme == "scb" and self.planar.scb_form == "corner"):
+            # the axial leakage is explicit in a plain sweep: on thin leaky layers
+            # (C5G7 minicore, 7 groups) one amplifies an error 3.3 times, the CMFD
+            # corrects cell means only, and the corner shape diverged
+            raise Unsupported("inner_sweeps > 1 with inner='sweep' diverges with "
+                              "scb_form='corner' where the layers leak: use inner='krylov' "
+                              "(the default), inner_sweeps=1 or scb_form='cell'")
         p = self.planar
         if not np.any(p.nsf[:, s_active]):
             raise ValueError("no active fissile material: k-eigenvalue is undefined")
@@ -1180,6 +1188,8 @@ class TriSN2D1DSolver:
         aniso = p._aniso and not corner          # the corner form holds its moments
         if corner:
             p._corner_start(phi)
+        # the shape inside a triangle is left to the outers: mixed, as in 2-D
+        mixer, share = (p._corner_mixer(nsf), p.CORNER_SHARE) if corner else (None, 0.05)
         if aniso:
             mom = [np.zeros((len(p._mom_l), N)) for _ in range(G)]
         fiss = sum(nsf[g] * phi[g] for g in range(G))
@@ -1202,7 +1212,7 @@ class TriSN2D1DSolver:
                 chi = self._apply_spectrum(self._drift_spectrum(chi_material, fs), chi_material)
                 if corner:
                     p._cfield_cache.clear()            # holds the former spectrum
-            tol = min(1e-3, max(0.05 * prev_rel, 0.01 * tol_k, 1e-10))
+            tol = min(1e-3, max(share * prev_rel, 0.01 * tol_k, 1e-10))
             ta = time.perf_counter()
             phi_L = [x.copy() for x in phi] if outer == 1 else [
                 a + relaxation * (b - a) for a, b in zip(phi_L, phi)]
@@ -1411,6 +1421,12 @@ class TriSN2D1DSolver:
                     and ((ok and residual < tol_source) or unaccelerated_converged)):
                 converged = True
                 break
+            if mixer is not None and not ok:
+                mixer.reset()
+            elif mixer is not None and outer < max_outer:     # never return a mixed flux
+                phi = p._corner_mix(mixer, corner_in, rel)
+                fiss = sum(nsf[g] * phi[g] for g in range(G))
+                total = fiss.sum()
             prev_rel = max(rel, dk)
         flux = np.stack([self.from_stacked(phi[g]) for g in range(G)])
         self.last_moments = ([self.from_stacked(m) for m in mom] if aniso else None)

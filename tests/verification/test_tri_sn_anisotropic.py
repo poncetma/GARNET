@@ -68,18 +68,21 @@ def test_forward_scattering_leaks_more_and_transport_correction_follows():
     # when the cells are halved (same physical size).
     mat = _one_group(0.4, sa=0.02, nsf=0.024)
     tc = transport_corrected(mat, "diagonal")
-    diffs = []
-    for n in (16, 32):
+    # (cell form: its anisotropic source is flat per cell). With corner sources
+    # what remains is the two models' own difference, 2.8 % on both meshes.
+    diffs = {}
+    for n, form in ((16, "cell"), (32, "cell"), (16, "corner")):
         grid = TriGrid(shape=(n, n, 2), side=16.0 / n)
-        kw = dict(n_polar=3, n_azi=12, scheme="scb", engine="levels")
+        kw = dict(n_polar=3, n_azi=12, scheme="scb", scb_form=form, engine="levels")
         k_iso = TriSNTransportSolver(grid, [_one_group(0.0, sa=0.02, nsf=0.024)],
                                      **kw).solve(**TIGHT).k_eff
         k_p1 = TriSNTransportSolver(grid, [mat], scattering_order=1,
                                     **kw).solve(**TIGHT).k_eff
         k_tc = TriSNTransportSolver(grid, [tc], **kw).solve(**TIGHT).k_eff
         assert k_iso - k_p1 > 0.03                     # anisotropy matters
-        diffs.append(abs(k_p1 - k_tc) / (k_iso - k_p1))
-    assert diffs[0] < 0.12 and diffs[1] < 0.6 * diffs[0]
+        diffs[n, form] = abs(k_p1 - k_tc) / (k_iso - k_p1)
+    assert diffs[16, "cell"] < 0.12 and diffs[32, "cell"] < 0.6 * diffs[16, "cell"]
+    assert diffs[16, "corner"] < 0.035
 
 
 def test_quadrature_too_coarse_for_the_harmonics_is_rejected():

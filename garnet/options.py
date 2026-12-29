@@ -26,8 +26,9 @@ class SN:
                        2-D sweeps n_polar x n_azi directions, prisms twice
                        that (both hemispheres).
     scheme           : spatial scheme on triangles, ``"step"`` or ``"scb"``
-                       (``None``: the engine default, step) and on
-                       unstructured meshes. Cartesian S_N is
+                       and on unstructured
+                       meshes (``None``: the engine default, scb in its
+                       corner form; step until 2026-12-29). Cartesian S_N is
                        diamond difference only (``None`` or ``"diamond"``).
     scattering_order : Legendre order of the scattering source (triangular
                        S_N, 2-D and prisms, and triangular 2D/1D, steady;

@@ -49,7 +49,8 @@ def test_equals_the_triangular_2d1d(prisms, scheme, axial, discretization):
     _, reactor, mesh = prisms
     form = dict(tri_engine_scb=True) if scheme == "scb" else {}
     a = _solve(mesh, scheme, axial, discretization, **form)
-    b = _solve(reactor, scheme, axial, discretization)
+    b = _solve(reactor, scheme, axial, discretization,
+               **(dict(scb_form="cell") if scheme == "scb" else {}))
     assert a.converged and a.k_eff == pytest.approx(b.k_eff, rel=2e-9)
     fa = a.flux_numpy[:, _order(mesh, reactor)]
     fb = np.asarray(b.flux_numpy)[:, reactor.active]
@@ -158,12 +159,13 @@ def test_a_missing_part_misses(prisms, part, monkeypatch):
     assert not bad.converged or abs(bad.k_eff / good - 1.0) > 1e-3
 
 
-def _run(model, change, scheme="backward-euler", dt=0.01, steps=3, device="cpu", after=0.0, **kw):
+def _run(model, change, scheme="backward-euler", dt=0.01, steps=3, device="cpu", after=0.0,
+         space=None, **kw):
     return model.transient(steps * dt, dt, method="sn-2d1d", device=device,
                            materials_at=lambda t: change if t > after else {}, tol_step=1e-10,
                            steady_kwargs=dict(tol_k=1e-11, tol_source=1e-10),
                            time=TimeControl(scheme=scheme),
-                           transport=SN2D1D(n_polar=1, n_azi=12), **kw)
+                           transport=SN2D1D(n_polar=1, n_azi=12, scheme=space), **kw)
 
 
 @pytest.mark.parametrize("scheme", ["backward-euler", "bdf2", "crank-nicolson"])
@@ -175,7 +177,7 @@ def test_the_triangular_2d1d_gives_the_same_transient(prisms, scheme, monkeypatc
     fuel = next(m for m in reactor.materials if m.name == name)
     change = {name: fuel.replace(nu_sigma_f=1.004 * np.asarray(fuel.nu_sigma_f),
                                  diffusion=1.02 * np.asarray(fuel.diffusion))}
-    event = dict(after=0.01, event_times=[0.01])
+    event = dict(after=0.01, event_times=[0.01], space="step")
     a, b = _run(mesh, change, scheme, **event), _run(reactor, change, scheme, **event)
     assert abs(b.power[-1] - 1.0) > 1e-2
     np.testing.assert_allclose(a.power, b.power, rtol=1e-7)

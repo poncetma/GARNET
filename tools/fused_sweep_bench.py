@@ -93,7 +93,7 @@ def main(argv):
                 return TriSNTransportSolver(
                     p.grid, p.materials, p.material_map, active=p.active,
                     mix_material=p.mix_material, mix_weight=p.mix_weight, n_polar=4,
-                    n_azi=16, bc="vacuum", scheme="scb", device="gpu", engine="levels",
+                    n_azi=16, bc="vacuum", scheme="scb", scb_form="cell", device="gpu", engine="levels",
                     scattering_order=2, sweep=sweep, lu_cache="group")
             rows += _pair(make, cp, repeat, "r32-2d-scb-P2", True)
         elif case == "3d":
@@ -104,7 +104,7 @@ def main(argv):
                 return TriSNTransportSolver(
                     p.grid, p.materials, p.material_map, active=p.active,
                     mix_material=p.mix_material, mix_weight=p.mix_weight, n_polar=2,
-                    n_azi=16, bc="vacuum", scheme="scb", device="gpu", engine="levels",
+                    n_azi=16, bc="vacuum", scheme="scb", scb_form="cell", device="gpu", engine="levels",
                     scattering_order=2, sweep=sweep, level_cache="group",
                     lu_cache="group")
             rows += _pair(make, cp, repeat, "r8-nz20-3d-scb6-P2", True)
@@ -117,7 +117,7 @@ def main(argv):
                     return TriSN2D1DSolver(
                         p.grid, p.materials, p.material_map, active=p.active,
                         mix_material=p.mix_material, mix_weight=p.mix_weight,
-                        n_polar=2, n_azi=16, scheme=scheme, device="gpu",
+                        n_polar=2, n_azi=16, scheme=scheme, scb_form="cell", device="gpu",
                         axial_bc="vacuum", sweep=sweep).planar
                 rows += _pair(make, cp, repeat, f"planes20-{scheme}-P0", False)
         else:

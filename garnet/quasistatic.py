@@ -568,6 +568,11 @@ class _AmplitudeMarch:
         self.history = []
         self.order = 1               # the order of the last step (the record)
 
+    def rescale(self, factors):
+        """The precursor coordinates change by ``factors`` per family (an
+        emission weight that moves with the shape): the history follows."""
+        self.history = [np.concatenate((y[:1], y[1:] * factors)) for y in self.history]
+
     def advance(self, parameters, dt, amplitude, precursors):
         if self.max_order == 1:
             self.order = 1
@@ -988,9 +993,11 @@ def _coupled_quasistatic(
         """The scalar flux of a shape (diffusion: the shape itself)."""
         return shape if shapes is None else shapes.scalar(solver, shape)
 
-    def qs_iso(solver, adjoint_shape):
-        """The adjoint seen by an isotropic source (diffusion: the adjoint)."""
-        return adjoint_shape if shapes is None else shapes.source_importance(solver, adjoint_shape)
+    def qs_iso(solver, adjoint_shape, forward=None):
+        """The adjoint seen by an isotropic source, with the emission shape of
+        ``forward`` (diffusion: the adjoint)."""
+        return (adjoint_shape if shapes is None
+                else shapes.source_importance(solver, adjoint_shape, forward))
     with profiler.region("reactivity_projection"):
         anchor_raw = qs_project(anchor_solver, forward_flux, adjoint.flux)
     counters["reactivity_projections"] += 1
@@ -1261,7 +1268,31 @@ def _coupled_quasistatic(
                  raw_end.generation_time - start.generation_time,
                  raw_end.beta - start.beta)
         return {"delta": delta, "T0": anchor_importance,
-                "T1": raw_end.time_importance}
+                "T1": raw_end.time_importance,
+                "weight_ratio": emission_weight_ratio(solver, shape["flux"])}
+
+    def emission_weight_ratio(solver, end_flux):
+        """Per family, the effective amount of the interval's starting
+        precursors under the end shape's emission weight over that under the
+        anchor's; None where the weight does not depend on the shape. S_N with
+        corner sources emits the precursors with the present production's
+        corner shape, so the weight they are projected with moves too."""
+        if not getattr(shapes, "emission_weight_moves", lambda s: False)(solver):
+            return None
+        start, end = (_project_spatial_precursors(
+            s, qs_iso(s, adjoint.flux, flux), checkpoint["spatial_precursors"],
+            ctx.kinetics, 1.0)
+            for s, flux in ((checkpoint["current_solver"], anchor_flux), (solver, end_flux)))
+        return np.where(start > 0.0, end / np.where(start > 0.0, start, 1.0), 1.0)
+
+    def moved_precursors(march, effective, ratio, weight, previous):
+        """``effective`` from the emission weight at ``previous`` to that at
+        ``weight`` (fractions of the interval, linear between its ends)."""
+        if ratio is None:
+            return effective
+        factors = (1.0 + weight * (ratio - 1.0)) / (1.0 + previous * (ratio - 1.0))
+        march.rescale(factors)
+        return effective * factors
 
     def remarch_amplitude(correction, first_step, width):
         """Re-march the anchor amplitude with a shape correction over this
@@ -1275,6 +1306,9 @@ def _coupled_quasistatic(
             weight = (float(times[first_step + j]) - t0) / width
             kinetics = _interpolated_kinetics(
                 start, correction["delta"], weight)
+            effective = moved_precursors(
+                remarch, effective, correction["weight_ratio"], weight,
+                (float(times[first_step + j - 1]) - t0) / width)
             value, effective = remarch.advance(
                 kinetics, dt, value, effective)
             factor = (anchor_power_shape_factor * correction["T0"]
@@ -1351,6 +1385,9 @@ def _coupled_quasistatic(
                 weight = (t - replay["t0"]) / replay["width"]
                 parameters = _interpolated_kinetics(
                     start_parameters, replay["delta"], weight)
+                precursors = moved_precursors(
+                    amplitude_march, precursors, replay["weight_ratio"], weight,
+                    (float(times[n - 1]) - replay["t0"]) / replay["width"])
                 power_shape_factor = (
                     replay["q0"] * replay["T0"]
                     / ((1.0 - weight) * replay["T0"]
@@ -1659,7 +1696,7 @@ def _coupled_quasistatic(
                     precursors_follow_flux = False
                     previous_spatial_precursors = spatial_precursors
                     spatial_precursors, _ = _match_spatial_precursor_importance(
-                        shape_solver, qs_iso(shape_solver, adjoint.flux),
+                        shape_solver, qs_iso(shape_solver, adjoint.flux, forward_flux),
                         end_shape["precursors"],
                         precursors, ctx.kinetics,
                         anchor_power_shape_factor * old_time_importance)
@@ -1780,7 +1817,8 @@ def _coupled_quasistatic(
                     counters["max_shape_derivative_correction_ppm"],
                     int(round(1e6 * abs(correction - 1.0))))
                 precursors = _project_spatial_precursors(
-                    shape_solver, qs_iso(shape_solver, adjoint.flux), spatial_precursors,
+                    shape_solver, qs_iso(shape_solver, adjoint.flux, forward_flux),
+                    spatial_precursors,
                     ctx.kinetics,
                     power_shape_factor * raw.time_importance)
                 if new_unit_power_shape is None:

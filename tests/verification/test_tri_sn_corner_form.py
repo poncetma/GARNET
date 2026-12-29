@@ -202,7 +202,7 @@ def test_refusals(core):
         _solver(reactor, scb_form="linear")
     with pytest.raises(ValueError, match="scheme='scb'"):
         _solver(reactor, scheme="step")
-    with pytest.raises(ValueError, match="fused"):
+    with pytest.raises(ValueError, match="corner form"):
         _solver(reactor, engine="levels", sweep="fused")
     result = _solver(reactor, engine="levels").solve()
     k = reactor.steady("sn", device="cpu", transport=SN(scheme="scb"),

@@ -29,12 +29,13 @@ def _sn(scheme, **kw):
 @pytest.mark.parametrize("scheme", SCHEMES)
 def test_equals_the_triangular_engine(scheme, adjoint):
     """A hex lattice with a drum (volume-mixed cells), no cell split; the
-    engine's own form of SCB."""
+    engine's "cell" form of SCB."""
     lattice = _lattice(3)
     reactor, mesh = lattice.build(), lattice.refine_mesh(levels=0)
     a = mesh.steady("sn", adjoint=adjoint, solver_kwargs={"tri_engine_scb": True},
                     **_sn(scheme))
-    b = reactor.steady("sn", adjoint=adjoint, **_sn(scheme))
+    b = reactor.steady("sn", adjoint=adjoint, **_sn(scheme),
+                       solver_kwargs={"scb_form": "cell"} if scheme == "scb" else None)
     assert a.converged and a.k_eff == pytest.approx(b.k_eff, rel=1e-9)
     fa = a.flux_numpy[:, _order(mesh, reactor)]
     fb = np.asarray(b.flux_numpy)[:, reactor.active]

@@ -107,7 +107,7 @@ def run(method, o):
     common = dict(active=p.active, mix_material=p.mix_material, mix_weight=p.mix_weight,
                   scheme=o["scheme"], engine="levels" if o["device"] != "cpu" else None,
                   device=o["device"], scattering_order=order, cmfd_solver=o["cmfd"],
-                  n_azi=naz)
+                  n_azi=naz, scb_form="cell")          # fused: cell form only
     t1 = time.perf_counter()
     if method == "2d1d":
         from garnet.sn_2d1d import TriSN2D1DSolver

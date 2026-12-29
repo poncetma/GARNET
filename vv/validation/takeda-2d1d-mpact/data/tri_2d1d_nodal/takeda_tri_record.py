@@ -10,7 +10,7 @@ commit from abf10d0 (2026-12-02, the first with the nodal axial solver) on.
 
 Same call as run_takeda2d1d: TriSN2D1DSolver directly (not the model API) on
 build_takeda1(case, refine=n, dz=dz), n_polar=4, n_azi=64, scheme="scb",
-axial_solver="sp3", axial_discretization="nodal", sweep="fused",
+scb_form="cell", axial_solver="sp3", axial_discretization="nodal", sweep="fused",
 engine="levels", cmfd_solver="mg", device="gpu"; solve(tol_k=1e-7,
 tol_source=1e-6, max_outer=300). ``--set KEY=VALUE`` adds/overrides a solver
 keyword (e.g. cmfd_coarsening=4), ``--cmfd KEY=VALUE`` a cmfd_options entry
@@ -161,7 +161,9 @@ def main(argv=None):
 
     from garnet.benchmarks.takeda import REFERENCE_K, build_takeda1
 
-    kwargs = dict(axial_bc="vacuum", n_polar=4, n_azi=64, scheme="scb", axial_solver="sp3",
+    kwargs = dict(axial_bc="vacuum", n_polar=4, n_azi=64, scheme="scb",
+                  scb_form="cell",          # the record's; fused has no corner form
+                  axial_solver="sp3",
                   axial_discretization="nodal", sweep="fused", engine="levels",
                   cmfd_solver="mg", device=a.device)
     kwargs.update(_pairs(a.set))

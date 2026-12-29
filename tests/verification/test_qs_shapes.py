@@ -430,7 +430,7 @@ def test_sn_projection_breaks(broken, monkeypatch):
     assert errors[1] / errors[2] < 3.0
 
 
-def _sn_iqs_error(engine, shape_dt_steps, problem=None, t_end=0.04, dt=0.01):
+def _sn_iqs_error(engine, shape_dt_steps, problem=None, t_end=0.04, dt=0.01, at_shapes=False):
     import test_transient_tri_sn_levels as TS
     from garnet._qs_shapes import SNShapeFamily
     from garnet.coupling import CouplingContext
@@ -448,7 +448,10 @@ def _sn_iqs_error(engine, shape_dt_steps, problem=None, t_end=0.04, dt=0.01):
         ctx, t_end, dt, shape_dt=shape_dt_steps * dt, shape_method="iqs",
         problem_at=lambda t: (tuple(problem(t)) + (None, None))[:4],
         shapes=SNShapeFamily(make(), dict(tol_step=1e-9)))
-    return float(np.max(np.abs(np.asarray(iqs.power) / np.asarray(full.power) - 1)))
+    error = np.abs(np.asarray(iqs.power) / np.asarray(full.power) - 1)
+    # ``at_shapes``: at the shape updates only, not between them, where the
+    # shape is interpolated
+    return float(np.max(error[::shape_dt_steps] if at_shapes else error))
 
 
 @pytest.mark.parametrize("engine", ["tri-scb", "cartesian", "cartesian-reflective",
@@ -456,8 +459,11 @@ def _sn_iqs_error(engine, shape_dt_steps, problem=None, t_end=0.04, dt=0.01):
                                     "tri-scb-p2-blend"])
 def test_sn_iqs_is_the_sn_transient_at_shape_dt_dt(engine):
     """IQS with S_N shapes and shape_dt == dt reproduces the S_N full
-    transient: tri SCB 5.7e-11, Cartesian 4.7e-10, the moving absorber blend
-    (operator changed every step) 9.5e-11."""
+    transient: Cartesian 4.7e-10; with corner SCB (the default since
+    2026-12-29) triangles 9.8e-10, prisms 1.4e-9, the moving absorber blend
+    (operator changed every step) 1.1e-9. Broken: the precursors marched with
+    the emission weight of the interval's start (its corner shape moves):
+    7.6e-7 to 8.3e-6, and 2.6e-4 to 7.9e-4 with the blend."""
     import test_transient_tri_sn_levels as TS
     problem = TS._moving_blend if engine.endswith("blend") else None
     assert _sn_iqs_error(engine.replace("-blend", ""), 1, problem) < 5e-9
@@ -484,17 +490,22 @@ def test_broken_angular_generation_time_alone_misses_the_transient(engine, monke
 @pytest.mark.parametrize("engine", ["tri-scb", "tri-scb-p2", "cartesian", "prism-scb"])
 def test_angular_weight_beats_the_scalar_one_at_coarse_shapes(engine, monkeypatch):
     """shape_dt = 2 dt: the angular weight against the scalar one in every
-    term (the weight before 2026-12-28)."""
+    term (the weight before 2026-12-28), at the shape updates. Corner SCB on
+    triangles 5e-5 against 1.1e-4, the cell form 3e-5 against 3.9e-4. The step
+    inside the first interval is off by 1e-3 to 3e-3 with either (1.8e-3
+    angular, 1.1e-3 scalar with corners): its shape is interpolated."""
     from garnet import _qs_shapes
-    angular = _sn_iqs_error(engine, 2, t_end=0.08)
+    angular = _sn_iqs_error(engine, 2, t_end=0.08, at_shapes=True)
 
     def scalar(self, xp, eng, forward, adjoint):
+        self.corners = None                  # cell means in every term
         self.product = [xp.asarray(adjoint.phi[g] * forward.phi[g]).reshape(-1)
                         for g in range(eng.G)]
         self.excess = [0.0 * p for p in self.product]
         self.rate_excess, self.moments = 0.0, None
     monkeypatch.setattr(_qs_shapes.SNPairing, "__init__", scalar)
-    exact, coarse = _sn_iqs_error(engine, 1), _sn_iqs_error(engine, 2, t_end=0.08)
+    exact = _sn_iqs_error(engine, 1)
+    coarse = _sn_iqs_error(engine, 2, t_end=0.08, at_shapes=True)
     print("coarse", engine, angular, coarse)
     assert exact < 5e-9                      # the scalar weight is consistent too
     assert angular < 0.8 * coarse

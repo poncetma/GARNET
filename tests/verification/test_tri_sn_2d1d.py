@@ -28,7 +28,7 @@ import numpy as np
 import pytest
 from scipy.special import eval_legendre
 
-from garnet import Material, TriGrid
+from garnet import Material, TriGrid, Unsupported
 from garnet.sn_2d1d import TriSN2D1DSolver, stacked_plane_layout
 from garnet.tri_sn import TriSNTransportSolver
 
@@ -223,6 +223,12 @@ def unit_production(flux, mats, material_map, active):
     return flux / total
 
 
+def _step_solver(*args, **kw):
+    """The step scheme (the default until 2026-12-29), which the dense references
+    and the recorded limits of this module are for."""
+    return TriSN2D1DSolver(*args, **dict(dict(scheme="step"), **kw))
+
+
 def small_problem(nz=3):
     grid = TriGrid((2, 2, 2, nz), 2.1, height=2.7 * nz / 2)
     material_map = np.zeros(grid.shape, int)
@@ -239,7 +245,7 @@ def test_isotropic_matches_dense_angular_eigenproblem(engine, coupling):
     mats = isotropic_materials()
     grid, material_map, active = small_problem()
     axial_bc = ("reflective", "vacuum")
-    solver = TriSN2D1DSolver(grid, mats, material_map, active=active, n_polar=1, n_azi=4,
+    solver = _step_solver(grid, mats, material_map, active=active, n_polar=1, n_azi=4,
                              engine=engine, axial_bc=axial_bc, axial_coupling=coupling)
     result = solver.solve(tol_k=1e-11, tol_source=1e-9,
                           **({"relaxation": 0.7} if coupling == "lagged" else {}))
@@ -262,7 +268,7 @@ def test_p2_scattering_matches_dense_legendre_eigenproblem(engine):
     axial_bc = ("vacuum", "vacuum")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        solver = TriSN2D1DSolver(grid, mats, material_map, active=active, n_polar=1,
+        solver = _step_solver(grid, mats, material_map, active=active, n_polar=1,
                                  n_azi=4, engine=engine, axial_bc=axial_bc,
                                  scattering_order=2, quadrature_check="warn")
     assert solver.axial_diffusion == "outscatter"
@@ -347,7 +353,7 @@ def test_implicit_coupling_outer_iterations_do_not_grow_with_thin_layers():
         zc = (np.arange(nz) + .5) * 4.0 / nz
         material_map = np.zeros(grid.shape, int)
         material_map[1, 1, :, zc > 3.0] = 1
-        solver = TriSN2D1DSolver(grid, mats, material_map, n_polar=1, n_azi=4,
+        solver = _step_solver(grid, mats, material_map, n_polar=1, n_azi=4,
                                  axial_bc=("reflective", "vacuum"))
         result = solver.solve(tol_k=1e-10, tol_source=1e-8, max_outer=60)
         assert result.converged
@@ -380,7 +386,7 @@ def dense_plane_response_reference(grid, mats, material_map, active, scheme, axi
     for k in range(Z):
         plane = TriSNTransportSolver(
             TriGrid(grid.shape[:3], grid.side), mats, layer_maps[:, k].reshape(grid.shape[:3]),
-            active=active, scheme=scheme, engine="lu", n_polar=n_polar, n_azi=n_azi,
+            active=active, scheme=scheme, scb_form="cell", engine="lu", n_polar=n_polar, n_azi=n_azi,
             require_fissile=False)
         for g in range(G):
             for r, cell in enumerate(cells):
@@ -420,7 +426,8 @@ def test_matches_dense_plane_responses_with_upscatter(scheme, axial_bc):
     k_ref, flux_ref = dense_plane_response_reference(grid, mats, material_map, active,
                                                      scheme, axial_bc)
     result = TriSN2D1DSolver(grid, mats, material_map, active=active, n_polar=1, n_azi=4,
-                             scheme=scheme, axial_bc=axial_bc).solve(tol_k=1e-11,
+                             scheme=scheme, scb_form="cell",
+                             axial_bc=axial_bc).solve(tol_k=1e-11,
                                                                      tol_source=1e-9)
     assert result.converged
     assert result.k_eff == pytest.approx(k_ref, abs=1e-9)
@@ -474,7 +481,8 @@ def test_plane_currents_are_conservative_for_signed_sources(scheme, engine):
     material_map = np.zeros(grid.shape, int)
     material_map[1, 1] = 1
     plane = TriSNTransportSolver(grid, isotropic_materials(), material_map, active=active,
-                                 scheme=scheme, engine=engine, n_polar=1, n_azi=4)
+                                 scheme=scheme, scb_form="cell", engine=engine,
+                                 n_polar=1, n_azi=4)
     source = np.where(active, np.arange(grid.n_cells).reshape(grid.shape) / 5 - 1, 0.0)
     assert source.min() < 0 < source.max()
     flux, directed = plane._sweep_currents(0, source.ravel())
@@ -885,7 +893,7 @@ def test_sp3_axial_matches_dense_eigenproblem(engine, order, axial_bc):
     grid, material_map, active = small_problem(nz=4)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        solver = TriSN2D1DSolver(grid, mats, material_map, active=active, n_polar=1,
+        solver = _step_solver(grid, mats, material_map, active=active, n_polar=1,
                                  n_azi=4, engine=engine, axial_bc=axial_bc,
                                  scattering_order=order, quadrature_check="warn",
                                  axial_solver="sp3")
@@ -906,7 +914,7 @@ def test_sp3_axial_matches_dense_eigenproblem(engine, order, axial_bc):
                                rtol=1e-7, atol=1e-12)
     assert result.transport_residual < 1e-8
     # and the closure matters: the diffusion-axial solution is far away
-    diffusion = TriSN2D1DSolver(grid, mats, material_map, active=active, n_polar=1,
+    diffusion = _step_solver(grid, mats, material_map, active=active, n_polar=1,
                                 n_azi=4, engine=engine, axial_bc=axial_bc,
                                 scattering_order=order, quadrature_check="warn")
     k_diffusion = diffusion.solve(tol_k=1e-10, tol_source=1e-8).k_eff
@@ -1022,7 +1030,7 @@ _TAKEDA_CORE_REF = {"diffusion": 0.302001183, "sp3": 0.304914580}
 
 def _nodal_solver(nz, axial, **kw):
     grid, mats, mm = _takeda_data_core(nz)
-    return TriSN2D1DSolver(grid, mats, mm, n_polar=1, n_azi=4, axial_bc="vacuum",
+    return _step_solver(grid, mats, mm, n_polar=1, n_azi=4, axial_bc="vacuum",
                            axial_solver=axial, cmfd_eigen=kw.pop("cmfd_eigen", "power"), **kw)
 
 
@@ -1081,6 +1089,18 @@ def test_nodal_fixed_point_is_consistent(axial):
     assert pos.k_eff == pytest.approx(r.k_eff, abs=1e-9)
 
 
+def test_the_drift_split_of_the_corner_form():
+    """Corner sources: every corner is a column under the axial operator of its
+    cell, so the one-sided drift moves the leakage's shape inside a triangle
+    and k a little (5e-5 at 6 thick layers of this very leaky core), where the
+    cell form keeps the answer. Both converge."""
+    k = [_nodal_solver(6, "sp3", axial_discretization="nodal", scheme="scb",
+                       axial_drift_positive=positive).solve(tol_k=1e-10, tol_source=1e-9)
+         for positive in (False, True)]
+    assert all(r.converged for r in k)
+    assert 1e-6 < abs(k[1].k_eff / k[0].k_eff - 1.0) < 1e-4
+
+
 def test_nodal_z_invariant_reflective_layers_recover_the_2d_solver():
     """Identical layers, reflective ends: the nodal axial currents vanish and
     every plane is the 2D problem. Negative control: vacuum (Marshak) laws
@@ -1120,7 +1140,7 @@ def test_sweep_inner_matches_dense_angular_eigenproblem(engine, coupling):
     mats = isotropic_materials()
     grid, material_map, active = small_problem()
     axial_bc = ("reflective", "vacuum")
-    solver = TriSN2D1DSolver(grid, mats, material_map, active=active, n_polar=1, n_azi=4,
+    solver = _step_solver(grid, mats, material_map, active=active, n_polar=1, n_azi=4,
                              engine=engine, axial_bc=axial_bc, axial_coupling=coupling,
                              inner="sweep")
     result = solver.solve(tol_k=1e-11, tol_source=1e-9, max_outer=400,
@@ -1145,7 +1165,7 @@ def test_sweep_inner_with_p2_scattering_matches_dense_legendre_eigenproblem(engi
     axial_bc = ("vacuum", "vacuum")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        solver = TriSN2D1DSolver(grid, mats, material_map, active=active, n_polar=1,
+        solver = _step_solver(grid, mats, material_map, active=active, n_polar=1,
                                  n_azi=4, engine=engine, axial_bc=axial_bc,
                                  scattering_order=2, quadrature_check="warn", inner="sweep")
     result = solver.solve(tol_k=1e-11, tol_source=1e-9, max_outer=400)
@@ -1166,7 +1186,7 @@ def test_sweep_inner_seven_groups_with_upscatter_matches_the_krylov_inner(sweeps
     sweep inner reaches the Krylov inner's fixed point."""
     grid, mats, mm, active = _c5g7_rodded(nz=4)
     kw = dict(active=active, axial_bc="vacuum", n_polar=2, n_azi=8, scheme="scb",
-              axial_solver="sp3", axial_discretization="nodal")
+              scb_form="corner" if sweeps == 1 else "cell", axial_solver="sp3", axial_discretization="nodal")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         ref = TriSN2D1DSolver(grid, mats, mm, **kw).solve(tol_k=1e-10, tol_source=1e-9)
@@ -1174,6 +1194,10 @@ def test_sweep_inner_seven_groups_with_upscatter_matches_the_krylov_inner(sweeps
         r = s.solve(tol_k=1e-10, tol_source=1e-9, max_outer=400)
     assert ref.converged and r.converged
     assert r.k_eff == pytest.approx(ref.k_eff, abs=1e-9)
+    if sweeps == 2:                    # the corner form diverged here
+        with pytest.raises(Unsupported, match="inner_sweeps"):
+            TriSN2D1DSolver(grid, mats, mm, inner="sweep", inner_sweeps=2,
+                            **dict(kw, scb_form="corner"))
     np.testing.assert_allclose(r.flux / r.flux.max(), ref.flux / ref.flux.max(), atol=1e-7)
 
 

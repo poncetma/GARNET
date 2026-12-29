@@ -159,10 +159,12 @@ def test_cartesian_planes(axial):
 
 
 def test_tri_nodal_planes():
-    """The nodal axial closure on the tri planes: equilibrium (2e-11) and the
-    reflective identical-layers identity (7e-9)."""
+    """The nodal axial closure on the tri planes: equilibrium (8e-10; 1.5e-8
+    from the looser steady state of the other tests) and the reflective
+    identical-layers identity (7e-9)."""
     kw = dict(axial_discretization="nodal")
-    steady = _run_kw("vacuum", lambda t: ([FUEL, ABSORBER], LAYERS), **kw)
+    steady = _run_kw("vacuum", lambda t: ([FUEL, ABSORBER], LAYERS),
+                     steady=dict(tol_k=1e-11, tol_source=1e-10), **kw)
     np.testing.assert_allclose(steady.power, 1.0, rtol=0, atol=5e-9)
     uniform = _run_kw("reflective", lambda t: ([FUEL if t <= 0 else HOT, ABSORBER], LAYERS), **kw)
     planar = TransientSNSolver(
@@ -172,10 +174,10 @@ def test_tri_nodal_planes():
     np.testing.assert_allclose(uniform.power, planar.power, rtol=1e-7)
 
 
-def _run_kw(axial_bc, problem, tol_step=1e-9, **kw):
+def _run_kw(axial_bc, problem, tol_step=1e-9, steady=STEADY, **kw):
     grid = TriGrid((NR, NC, 2, NZ), 1.7, height=6.0)
     return TransientSN2D1DSolver(grid, problem, KIN, active=ACTIVE, axial_bc=axial_bc, **SN,
-                                 **kw).solve(N * DT, DT, **_typed(tol_step=tol_step, steady_kwargs=STEADY))
+                                 **kw).solve(N * DT, DT, **_typed(tol_step=tol_step, steady_kwargs=steady))
 
 
 # --------------------------------------------- a near-critical 60 cm core (3-D)

@@ -51,7 +51,7 @@ def _kdiff(grid, mmap, active):
 
 def _ksn(grid, mmap, active):
     return TriSNTransportSolver(grid, [FUEL, ABSB], mmap, active=active,
-                                scheme="scb", bc="vacuum", **QUAD).solve(
+                                scheme="scb", scb_form="cell", bc="vacuum", **QUAD).solve(
         tol_k=1e-7, tol_source=1e-6).k_eff
 
 

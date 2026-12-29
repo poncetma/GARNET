@@ -41,7 +41,7 @@ def main(argv):
     t0 = time.perf_counter()
     s = TriSNTransportSolver(p.grid, p.materials, p.material_map, active=p.active,
                              mix_material=p.mix_material, mix_weight=p.mix_weight,
-                             n_polar=4, n_azi=16, bc="vacuum", scheme="scb",
+                             n_polar=4, n_azi=16, bc="vacuum", scheme="scb", scb_form="cell",
                              device="gpu", engine="levels", scattering_order=2,
                              sweep=sweep, cmfd_eigen=cmfd)
     t_setup = time.perf_counter() - t0

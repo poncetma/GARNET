@@ -96,6 +96,8 @@ def run(method, o):
     common = dict(scheme=o["scheme"], device=o["device"], n_azi=naz,
                   engine="levels" if o["device"] != "cpu" else None,
                   cmfd_solver="mg" if o["device"] != "cpu" else "lu")
+    # the fused sweep has the cell form of SCB only (the corner form is the default)
+    extra_kw = dict({"scb_form": "cell"}, **_kv(o["extra"]))
     t1 = time.perf_counter()
     if method == "2d1d":
         from garnet.sn_2d1d import TriSN2D1DSolver
@@ -103,7 +105,7 @@ def run(method, o):
                                  axial_bc="vacuum", n_polar=npol, axial_solver=o["axial"],
                                  sweep=o["sweep"], axial_discretization=o["disc"],
                                  cmfd_shift=float(o["shift"]),
-                                 cmfd_options=_kv(o["cmfd"]), **_kv(o["extra"]), **common)
+                                 cmfd_options=_kv(o["cmfd"]), **extra_kw, **common)
         t_setup = time.perf_counter() - t1
         r = solver.solve(tol_k=float(o["tol_k"]), tol_source=float(o["tol_source"]),
                          max_outer=int(o["max_outer"]), verbose=True)
@@ -149,7 +151,7 @@ def run(method, o):
         solver = TriSNTransportSolver(p.grid, p.materials, p.material_map, active=active,
                                       bc="vacuum", n_polar=npol, level_cache="group",
                                       axial_corners=2, sweep=o["sweep"],
-                                      cmfd_eigen="wielandt", **_kv(o["extra"]), **common)
+                                      cmfd_eigen="wielandt", **extra_kw, **common)
         t_setup = time.perf_counter() - t1
         r = solver.solve(tol_k=float(o["tol_k"]), tol_source=float(o["tol_source"]),
                          max_outer=int(o["max_outer"]), verbose=True)

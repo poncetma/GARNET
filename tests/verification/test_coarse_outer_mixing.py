@@ -34,7 +34,7 @@ def _cartesian(b):
                              device=DEVICE)
 
 
-def _triangular(b, order=0):
+def _triangular(b, order=0, **solver):
     """Two groups with upscatter, thick triangles; ``order`` = 1 adds P1."""
     st = 6.0
     s0 = np.array([[0.80, 0.12], [0.02, 0.85]]) * st
@@ -45,7 +45,8 @@ def _triangular(b, order=0):
     return TriSNTransportSolver(TriGrid(shape=(8, 8, 2), side=1.5), mat, n_polar=1,
                                 n_azi=4, bc="vacuum", outer_acceleration="cmfd",
                                 cmfd_coarsening=b, scattering_order=order,
-                                engine="lu" if DEVICE == "cpu" else "levels", device=DEVICE)
+                                engine="lu" if DEVICE == "cpu" else "levels", device=DEVICE,
+                                **solver)
 
 
 def _shape(r):
@@ -69,19 +70,32 @@ def test_cartesian_coarse_cmfd_converges_on_thick_cells(monkeypatch):
 
 @pytest.mark.parametrize("order", [0, 1])
 def test_triangular_coarse_cmfd_outers_are_mixed(monkeypatch, order):
-    """b = 4 with upscatter, isotropic and P1: 27 outers against 93 with the
+    """Step scheme, b = 4 with upscatter, isotropic and P1: 27 outers against 93 with the
     mixing off (isotropic; 89 for P1), same k and flux as the per-triangle
     CMFD. Not covered: the P1 moments' rescaling to the mixed flux, which moves
     neither the fixed point nor, here, the outer count (removed on purpose, the
     test still passes)."""
-    ref = _triangular(1, order).solve(**TIGHT)
-    r = _triangular(4, order).solve(**TIGHT)
+    ref = _triangular(1, order, scheme="step").solve(**TIGHT)
+    r = _triangular(4, order, scheme="step").solve(**TIGHT)
     assert ref.converged and r.converged
     assert r.k_eff == pytest.approx(ref.k_eff, abs=1e-9)
     np.testing.assert_allclose(_shape(r), _shape(ref), rtol=1e-6)
     monkeypatch.setattr(CoarseOuterMixer, "DEPTH", 1)
-    plain = _triangular(4, order).solve(**TIGHT)
+    plain = _triangular(4, order, scheme="step").solve(**TIGHT)
     assert 2 * r.outer_iterations <= plain.outer_iterations
+
+
+@pytest.mark.parametrize("b", [1, 4])
+def test_corner_fluxes_are_mixed(monkeypatch, b):
+    """Corner SCB: no CMFD sees the shape inside a triangle, so the corner
+    fluxes are mixed with the per-triangle CMFD too. 36 and 50 outers for b = 1
+    and 4 against 133 and more than 300 with the mixing off."""
+    r = _triangular(b).solve(**TIGHT)
+    assert r.converged and r.outer_iterations <= 70
+    monkeypatch.setattr(CoarseOuterMixer, "DEPTH", 1)
+    plain = _triangular(b).solve(**TIGHT)
+    assert plain.outer_iterations > 2 * r.outer_iterations
+    assert r.k_eff == pytest.approx(plain.k_eff, abs=2e-8)
 
 
 def test_p1_case_is_not_the_isotropic_one():

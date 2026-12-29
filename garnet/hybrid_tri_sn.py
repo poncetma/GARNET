@@ -206,6 +206,7 @@ class HybridTriSNDiffusionSolver:
             self.sn = TriSNTransportSolver(grid, mats, material_map=mmap,
                                            active=self.sn_mask, n_polar=n_polar,
                                            n_azi=n_azi, bc="vacuum", scheme="scb",
+                                           scb_form="cell",
                                            require_fissile=False,
                                            mix_material=mix_material,
                                            mix_weight=mix_weight,

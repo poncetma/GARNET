@@ -173,24 +173,24 @@ is a discrete-ordinates solver on convex polygons, hanging nodes included, and
 on 3-D meshes made of whole layers of them (`Model.refine` and
 `HexLattice.refine_mesh` without `axial=True`), on the CPU and the GPU. Scattering is isotropic; forward and adjoint.
 
-- **`scheme="step"`** (default): one unknown per cell, upwind, first order.
-- **`scheme="scb"`**: simple corner balance, one unknown per polygon corner,
+- **`scheme="step"`** (the default until 2026-12-29): one unknown per cell, upwind, first order.
+- **`scheme="scb"`** (default): simple corner balance, one unknown per polygon corner,
   second order. A hanging node is one more corner of the coarse cell, so the
   corners on both sides of a face match one to one and nothing is
   interpolated. A square with one hanging node has five corners.
 
-SCB here differs from `TriSNTransportSolver`'s in two ways. The scattering and
+SCB here is the form `TriSNTransportSolver` calls `scb_form="corner"`, its
+default since 2026-12-29 (steady and transient, triangles and prisms, planes of
+2D/1D, CPU and GPU); the two solvers agree to round-off. The former default,
+`scb_form="cell"`, differs in two ways. The scattering and
 fission source is taken corner by corner, not flat over the cell. In triangles
 the faces between corners carry the mean of the three corners, not the average
 of two, with which the scheme falls to first order on fine triangular meshes
 (measured against the exact flux in an absorber).
-`solver_kwargs={"tri_engine_scb": True}` restores the engine's form, and
-then, as with step, k agrees with it to 1e-6 pcm. The engine has the new form as
-`TriSNTransportSolver(scb_form="corner")` (steady, triangles and prisms, CPU and
-GPU), which agrees with the mesh solver as closely. Error in k on a seven-hexagon
+`solver_kwargs={"tri_engine_scb": True}` gives that former form here. Error in k on a seven-hexagon
 core with one drum, against the Richardson limit of the new form:
 
-| lattice `refine` | engine's SCB | mesh SCB |
+| lattice `refine` | "cell" form | "corner" form |
 |---|---|---|
 | 3 | -7881 pcm | -709 pcm |
 | 6 | -2970 pcm | -102 pcm |

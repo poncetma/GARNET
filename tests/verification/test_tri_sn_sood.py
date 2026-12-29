@@ -72,11 +72,11 @@ def test_anisotropic_one_group_slabs_are_critical(number):
 
 def test_anisotropic_cylinders_track_their_isotropic_control():
     err = {n: _k(build_sood_problem(n, 32)) - 1.0 for n in (13, 36, 37)}
-    # SCB at 32 cells across the diameter: -388 / -358 / -231 pcm (all three
-    # converge to within 6 pcm of k = 1)
-    assert all(-450e-5 < e < 0.0 for e in err.values())
+    # corner SCB at 32 cells across the diameter: -31 / -41 / -111 pcm (-29 /
+    # -33 / -62 at 64; the cell form -388 / -358 / -231)
+    assert all(-130e-5 < e < 0.0 for e in err.values())
     assert abs(err[36]) <= abs(err[13]) + 20e-5
-    assert abs(err[37]) <= abs(err[13]) + 20e-5
+    assert abs(err[37]) <= abs(err[13]) + 100e-5
     case = build_sood_problem(37, 32)
     fuel = case.materials[0]
     assert _k(case, fuel=_isotropic(fuel), order=0) - 1.0 > 15000e-5

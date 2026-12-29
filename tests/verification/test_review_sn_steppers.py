@@ -408,7 +408,8 @@ def test_2d1d_converging_oscillation_stays_picard(monkeypatch):
         TriGrid((3, 4, 2, NZ), 1.7, height=6.0),
         lambda t: ([FUEL, ABSORBER, HOT], LAYERS if t <= 0 else top), KIN, active=ACTIVE,
         axial_bc="vacuum",
-                                   step_acceleration="none", n_polar=2, n_azi=8, device="cpu")
+                                   step_acceleration="none", n_polar=2, n_azi=8, device="cpu",
+        scheme="step")             # the scheme the counts below were measured on
     stepper = solver.stepper(tol_step=tol_step,
                              steady_kwargs=dict(tol_k=1e-11, tol_source=1e-9))
     result = march(stepper, 5e-3, 1e-3)

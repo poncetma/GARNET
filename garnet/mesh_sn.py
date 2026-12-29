@@ -129,7 +129,7 @@ class MeshSNTransportSolver:
     planar = False                  # 2D/1D (garnet.mesh_2d1d): ordinates without an axial part
 
     def __init__(self, mesh, materials, material_map=None, *, boundary_conditions=None, bc=None,
-                 n_polar=None, n_azi: int = 12, scheme: str = "step",
+                 n_polar=None, n_azi: int = 12, scheme: str = "scb",
                  tri_engine_scb: bool = False,
                  acceleration: str = "dsa-gmres", outer_acceleration: str = "cmfd",
                  mix_material=None, mix_weight=None, adjoint: bool = False,

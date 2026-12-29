@@ -386,8 +386,9 @@ def test_triangular_sn_at_rest_is_the_solver_without_flow():
     moving = run(PrecursorFlow(g2, _velocity(g2, uy=30.0), fluid=mm == 0, loop=ExternalLoop(2.0)))
     assert still.k0 == plain.k0
     np.testing.assert_array_equal(still.power, plain.power)
-    # measured 235.7 pcm: the drift matters in these comparisons
-    assert 1e5 * (plain.k0 - moving.k0) / plain.k0 == pytest.approx(235.7, abs=1.0)
+    # measured 238.06 pcm (235.7 with the step scheme, the default until
+    # 2026-12-29): the drift matters in these comparisons
+    assert 1e5 * (plain.k0 - moving.k0) / plain.k0 == pytest.approx(238.06, abs=1.0)
 
 
 # ----------------------------------------------------- axial flow in 2D/1D
@@ -404,9 +405,11 @@ def _axial_core(kind):
     return g, mm
 
 
-# measured drift effects (pcm) and null-transient floors at tol_step
+# measured drift effects (pcm) and null-transient floors at tol_step; the
+# triangles with the corner SCB, the default since 2026-12-29 (step: 137.08 and
+# 130.57; k0 0.330 against 0.440 with the corners and 0.407 on a refined mesh)
 AXIAL_CASES = {("cartesian", "fd"): (137.31, 1e-10), ("cartesian", "nodal"): (133.55, 1e-8),
-               ("triangular", "fd"): (137.08, 1e-10), ("triangular", "nodal"): (130.57, 1e-7)}
+               ("triangular", "fd"): (138.34, 1e-10), ("triangular", "nodal"): (134.35, 1e-7)}
 
 
 @pytest.mark.parametrize("kind,axial", list(AXIAL_CASES))

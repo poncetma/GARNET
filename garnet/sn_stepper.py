@@ -222,6 +222,7 @@ class SNTransientStepper(KineticsStepper):
         if type(given) is not type(eng) or getattr(given, "xp", None) is not eng.xp:
             raise ValueError("initial_steady was solved by another S_N engine or device")
         same = (getattr(given, "scheme", None) == getattr(eng, "scheme", None)
+                and getattr(given, "_corner", False) == getattr(eng, "_corner", False)
                 and getattr(given, "_aniso", False) == getattr(eng, "_aniso", False))
         for name in ("mu", "eta", "xi", "w"):
             a, b = getattr(given, name, None), getattr(eng, name, None)
@@ -278,6 +279,17 @@ class SNTransientStepper(KineticsStepper):
             rates.append(r)
         return rates, st, source
 
+    def _event_terms(self, eng):
+        """:meth:`_local_terms` at the current state, and the emission in the
+        layout of psi: by corner in the corner form (one value per cell for
+        all three put Crank-Nicolson, which does not damp a wrong shape inside
+        a cell, 36 % off after a jump of Sigma_t)."""
+        iso, st, source = self._local_terms(eng, self._phi, self._C_hist[0])
+        spread = getattr(eng, "t_source_psi", None)
+        return iso, st, source, [
+            eng.t_cell_to_psi(iso[g]) if spread is None else spread(g, iso[g], self._state[g])
+            for g in range(self.G)]
+
     def _reseed_theta(self, eng, before, dt):
         """Re-seed the theta-method at an event, as the diffusion transient:
         F^n at the event's right side, from this step's (end-of-step)
@@ -291,14 +303,14 @@ class SNTransientStepper(KineticsStepper):
         pre-event engine."""
         G, kin = self.G, self.solver.kinetics
         phi, psi = self._phi, self._psi
-        iso_a, st_a, source = self._local_terms(eng, phi, self._C_hist[0])
-        iso_b, st_b, _ = before
+        iso_a, st_a, source, src_a = self._event_terms(eng)
+        iso_b, st_b, _, src_b = before
         inc_phi, inc_psi = [], []
         for g in range(G):
             d_iso, d_st = iso_a[g] - iso_b[g], st_a[g] - st_b[g]
             vdt = float(kin.velocities[g]) * dt
             inc_phi.append(vdt * (self._rate_end[g] + d_iso - d_st * phi[g]))
-            rate = eng.t_cell_to_psi(d_iso) - eng.t_cell_to_psi(d_st) * psi[g]
+            rate = src_a[g] - src_b[g] - eng.t_cell_to_psi(d_st) * psi[g]
             if self._rate_end_psi is not None:
                 rate = rate + self._rate_end_psi[g]
             inc_psi.append(vdt * rate)
@@ -604,8 +616,7 @@ class SNTransientStepper(KineticsStepper):
         # the pre-event local terms come from the engine as it stands, before
         # it is brought to this step's materials (possibly in place).
         reseed, self._restart_pending = self._restart_pending, False
-        before = (self._local_terms(self._eng, self._phi, self._C_hist[0])
-                  if reseed else None)
+        before = self._event_terms(self._eng) if reseed else None
         sch_psi, sch_phi = self._sch_psi, self._sch_phi
         scheme = sch_psi                          # precursors use the psi scheme
         self._prepare_widths(n, dt)
@@ -764,6 +775,16 @@ class _SNStepAdapter:
         self.scatter = stepper._scatter
         self._amplitudes = []            # per sweep (trace), for coarse()
         self.correction_limit = getattr(eng, "T_CMFD_CORRECTION", None)
+        # corner form with the step CMFD: the CMFD corrects cell means only,
+        # the shape inside a triangle is mixed from sweep to sweep (2026-12-29)
+        self._corners = (accel == "cmfd" and hasattr(eng, "t_corner_mix")
+                         and bool(getattr(eng, "corner", getattr(eng, "_corner", False))))
+        if self._corners and self.correction_limit is not None:
+            # 5 tol_step let steps end up to 18 tol_step off (2D/1D, tol_step 1e-5
+            # to 1e-7), 1 at most 6.2, for 0-4 sweeps more
+            self.correction_limit = min(self.correction_limit, 1.0)
+        self._mixer = self._before = None
+        self.shape_change = 0.0
 
     def sweep(self, S, dsrc, rtol):
         """Every group with the fission source S (Gauss-Seidel over the
@@ -772,6 +793,10 @@ class _SNStepAdapter:
         st, xp, eng, G = self.stepper, self.xp, self.eng, self.stepper.G
         w_fis, scatter, psi_old, state = self.w_fis, self.scatter, self.psi_old, st._state
         phi = st._phi
+        if self._corners:
+            self._before = list(state[0]["phi"])
+            if any(f is None for f in self._before):
+                self._before = None
         phi_new = [None] * G
         psi_new = [None] * G
         for g in range(G):
@@ -785,6 +810,9 @@ class _SNStepAdapter:
             phi_new[g] = xp.asarray(p)
             psi_new[g] = ps
         st._phi, st._psi = phi_new, psi_new
+        if self._corners:
+            self.shape_change = (np.inf if self._before is None
+                                 else eng.t_corner_change(state, self._before))
         return st._fission_source(phi_new) / st.k0
 
     def emission(self, x):
@@ -840,6 +868,12 @@ class _SNStepAdapter:
             if hasattr(eng, "t_prolong"):
                 eng.t_prolong(st._state, st._phi, new_phi)
             st._phi = new_phi
+            if self._corners and self._before is not None:
+                mixed, self._mixer = eng.t_corner_mix(self._mixer, st._state, self._before,
+                                                      max(change, self.shape_change))
+                st._phi = [xp.asarray(p).reshape(q.shape) for p, q in zip(mixed, new_phi)]
+                return st._fission_source(st._phi) / st.k0
+        self._mixer = None                       # another map: a fresh history
         return S_c
 
     def trace(self, sweep, change, amplitude, t0):

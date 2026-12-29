@@ -79,12 +79,12 @@ def _problem(case, n):
     return _PROBLEMS[case, n]
 
 
-def _coarse(case=1, n=3, axial="sp3", max_outer=60, **kw):
+def _coarse(case=1, n=3, axial="sp3", max_outer=60, form="cell", **kw):
     p = _problem(case, n)
     # the records are the cell-wise CMFD's
     kw = dict(dict(engine="levels", sweep="levels", cmfd_solver="lu", cmfd_coarsening=1), **kw)
     s = TriSN2D1DSolver(p.grid, p.materials, p.material_map, active=p.active,
-                        axial_bc="vacuum", n_polar=1, n_azi=8, scheme="scb",
+                        axial_bc="vacuum", n_polar=1, n_azi=8, scheme="scb", scb_form=form,
                         axial_solver=axial, axial_discretization="nodal", **kw)
     return s, s.solve(max_outer=max_outer, **TOL)
 
@@ -97,6 +97,17 @@ def test_void_channel_nodal_sp3_coarse_record():
     assert r.k_eff == pytest.approx(K_CASE1_COARSE, abs=2e-8)
     assert r.outer_iterations <= OUTERS_CASE1_COARSE + 1
     assert s.drift_relaxation_switches == 1
+
+
+def test_void_channel_with_corner_sources():
+    """The corner form, the default since 2026-12-29 (the records of this module
+    are the cell form's): on this coarse mesh within 13 pcm of the cell form's
+    n = 10 value, where the cell form is 1500 pcm off."""
+    _, r = _coarse(form="corner")
+    assert r.converged and r.outer_iterations <= 17                    # 16
+    assert r.k_eff == pytest.approx(0.9596444410, abs=2e-8)
+    assert abs(1.0 / r.k_eff - 1.0 / K_CASE1_DOC) < 2e-4 < abs(
+        1.0 / K_CASE1_COARSE - 1.0 / K_CASE1_DOC)
 
 
 def test_void_channel_automatic_blocks_keep_the_record():
@@ -115,7 +126,9 @@ def test_void_channel_coarse_record_is_engine_and_sweep_independent():
     sweep takes ~8 s per outer)."""
     _, lu = _coarse(engine="lu")
     assert lu.converged and lu.outer_iterations <= OUTERS_CASE1_COARSE + 1
-    assert lu.k_eff == pytest.approx(K_CASE1_COARSE, abs=1e-12)
+    # against the levels engine itself (3e-16): the k of both has moved 1e-11 from
+    # the record since (7ac37ec, seen 2026-12-29)
+    assert lu.k_eff == pytest.approx(_coarse()[1].k_eff, abs=1e-12)
     _, lev = _coarse(n=2, max_outer=2)
     _, fus = _coarse(n=2, max_outer=2, sweep="fused")
     assert len(fus.k_history) == len(lev.k_history) == 2
@@ -154,7 +167,7 @@ def test_void_channel_nodal_sp3_documented_value_gpu():
     p = _problem(1, 10)
     s = TriSN2D1DSolver(p.grid, p.materials, p.material_map, active=p.active,
                         axial_bc="vacuum", n_polar=4, n_azi=64, axial_solver="sp3",
-                        axial_discretization="nodal", scheme="scb", sweep="fused",
+                        axial_discretization="nodal", scheme="scb", scb_form="cell", sweep="fused",
                         engine="levels", cmfd_solver="mg", device=DEVICE,
                         cmfd_coarsening=1)
     r = s.solve(max_outer=60, **TOL)

@@ -108,12 +108,12 @@ def _step(t):
 
 
 def _run(problem=_step, engine="levels", scheme="scb", ac=2, order=0, accel="auto",
-         time_scheme="backward-euler", t_end=0.03, **kw):
+         time_scheme="backward-euler", t_end=0.03, scb_form="cell", tol_step=1e-10, **kw):
     s = TransientSNSolver(GRID, problem, KIN, bc="vacuum", engine_cls=TriSNTransportSolver,
                           device=DEVICE if engine == "levels" else "cpu", scheme=scheme,
                           engine=engine, axial_corners=ac, scattering_order=order,
-                          step_acceleration=accel, **_sn(order))
-    return s.solve(t_end, 0.01, tol_step=1e-10, steady_kwargs=STEADY,
+                          step_acceleration=accel, scb_form=scb_form, **_sn(order))
+    return s.solve(t_end, 0.01, tol_step=tol_step, steady_kwargs=STEADY,
                    time=TimeControl(scheme=time_scheme), **kw)
 
 
@@ -122,10 +122,11 @@ THETA = [0.3, 0.5]
 
 
 def _engine(engine, scheme, ac, order=0):
+    """With one source per cell (the corner form: test_tri_sn_corner_form.py)."""
     return TriSNTransportSolver(GRID, BASE, MMAP, bc="vacuum", scheme=scheme, engine=engine,
                                 axial_corners=ac, scattering_order=order,
                                 device=DEVICE if engine == "levels" else "cpu",
-                                sigma_t_shift=THETA, **_sn(order))
+                                sigma_t_shift=THETA, scb_form="cell", **_sn(order))
 
 
 def _inputs(eng):
@@ -365,6 +366,13 @@ def test_null_transient_holds(scheme, ac, order):
     np.testing.assert_allclose(r.power, 1.0, rtol=0, atol=1e-10)
 
 
+@pytest.mark.parametrize("order", [0, 2])
+@pytest.mark.parametrize("ac", [1, 2])
+def test_null_transient_holds_with_corner_sources(ac, order):
+    r = _run(lambda t: (BASE, MMAP), ac=ac, order=order, scb_form="corner", tol_step=2e-9)
+    np.testing.assert_allclose(r.power, 1.0, rtol=0, atol=2e-9)
+
+
 def test_broken_isotropic_seed_drifts(monkeypatch):
     seed = TriSNTransportSolver.t_seed_psi
 
@@ -417,7 +425,7 @@ def _checkpoint_roundtrip():
 
     s = TransientSNSolver(GRID, ramp, KIN, bc="vacuum", engine_cls=TriSNTransportSolver,
                           device=DEVICE, scheme="scb", engine="levels", axial_corners=2,
-                          scattering_order=2, **SN_PL)
+                          scb_form="cell", scattering_order=2, **SN_PL)
     st = SNTransientStepper(s, tol_step=1e-10, steady_kwargs=STEADY, time_scheme="bdf2")
     st.initialize(0.01)
     st.advance(0.01)

@@ -346,6 +346,29 @@ The work plan and its rationale are in
 
 ### Changed
 
+- **Corner SCB is the default S_N scheme on triangles and unstructured meshes**
+  (`method="sn"` and `"sn-2d1d"`, steady and transient; the step scheme
+  before): k, drum worths and P(t) of runs that did not name a scheme change,
+  by hundreds to thousands of pcm on coarse meshes. For the former results pass
+  `SN(scheme="step")`. `scheme="scb"` on triangles now means the corner form;
+  `solver_kwargs={"scb_form": "cell"}` gives the former one, and
+  `sweep="fused"` needs it or `scheme="step"`. Cartesian S_N is unchanged
+  ([docs](docs/mesh_solvers.md#mesh-s_n)).
+- **Corner SCB: fewer outer iterations.** The corner fluxes are mixed from outer
+  to outer (Anderson), in 2D/1D too: HP-MR (refine 4) 8 instead of 12 outers,
+  triangles 9 mean free paths across 36 instead of 133; same k. Accelerated time
+  steps mix them from sweep to sweep: 15 sweeps instead of 41 on a small 2D/1D
+  core.
+- **2D/1D `inner="sweep"` with `inner_sweeps > 1` refuses the corner form:** it
+  diverges on thin, leaky layers. Use the default `inner="krylov"`, one sweep, or
+  `solver_kwargs={"scb_form": "cell"}`.
+- **S_N kinetics parameters with the corner SCB** (`sn_effective_kinetics` and
+  the quasi-static S_N projection) weight fission, delayed emission and
+  scattering corner by corner, so a projected reactivity is second-order
+  accurate again. The one-group adjoint flux of the corner form is not
+  the forward flux (its k is): the adjoint is the exact transpose of a scheme
+  that is not symmetric.
+
 - **CMFD block sizes are chosen automatically:** `cmfd_coarsening="auto"` is
   the default on triangles, prisms and in 2D/1D (steady solve only), and
   `cmfd_two_level="auto"` on prisms (transient step). Meshes up to 5000 cells

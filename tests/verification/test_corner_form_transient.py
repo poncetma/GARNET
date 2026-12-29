@@ -30,14 +30,15 @@ def _core(kinetics, method, mesh=False):
 
 
 def _run(model, method="sn", dt=1e-3, steps=3, hot=1.004, engine=None, scheme="backward-euler",
-         tol_step=1e-9, solver_kwargs=None, device="cpu", **kw):
+         tol_step=1e-9, solver_kwargs=None, device="cpu", after=0.0, diffusion=1.0, **kw):
     fuel = max(model.materials, key=lambda m: np.max(m.nu_sigma_f))
-    new = fuel.replace(nu_sigma_f=np.asarray(fuel.nu_sigma_f) * hot)
+    new = fuel.replace(nu_sigma_f=np.asarray(fuel.nu_sigma_f) * hot,
+                       diffusion=np.asarray(fuel.diffusion) * diffusion)
     triangular = type(model).__name__ != "MeshModel"
     transport = (SN if method == "sn" else SN2D1D)(scheme="scb", n_polar=1, n_azi=12,
                                                    engine=engine)
     return model.transient(
-        steps * dt, dt, materials_at=lambda t: {fuel.name: new} if t > 0 else {}, method=method,
+        steps * dt, dt, materials_at=lambda t: {fuel.name: new} if t > after else {}, method=method,
         device=device, tol_step=tol_step, steady_kwargs=STEADY, transport=transport,
         time=TimeControl(scheme=scheme), solver_kwargs=dict(
             dict(scb_form="corner") if triangular else {}, **(solver_kwargs or {})), **kw).power
@@ -49,6 +50,26 @@ def test_equals_the_mesh_engine(method, scheme):
     a, b = (_run(_core(PROMPT, method, mesh), method, scheme=scheme) for mesh in (False, True))
     assert b[-1] > 1.05
     np.testing.assert_allclose(a, b, rtol=1e-7)
+
+
+@pytest.mark.parametrize("method", ["sn", "sn-2d1d"])
+def test_crank_nicolson_restarts_by_corner(method, monkeypatch):
+    """Sigma_t jumps at a time step: the restart's rate needs the scattering of
+    every corner, as its collisions. Broken (until 2026-12-29): one value per
+    cell, whose wrong shape Crank-Nicolson never damps."""
+    kw = dict(scheme="crank-nicolson", after=1e-3, event_times=[1e-3], diffusion=1.02,
+              hot=1.02)
+    a, b = (_run(_core(PROMPT, method, mesh), method, **kw) for mesh in (False, True))
+    assert abs(b[-1] - 1.0) > 1e-3
+    np.testing.assert_allclose(a, b, rtol=1e-7)
+    from garnet.sn2d1d_stepper import _Engine2D1D
+    engine = TriSNTransportSolver if method == "sn" else _Engine2D1D
+    monkeypatch.setattr(engine, "t_source_psi", lambda self, g, iso, state: self.t_cell_to_psi(iso))
+    try:
+        broken = _run(_core(PROMPT, method), method, max_sweeps=60, **kw)
+    except RuntimeError:
+        return
+    assert np.max(np.abs(broken / b - 1)) > 1e-4
 
 
 @pytest.mark.parametrize("method", ["sn", "sn-2d1d"])

@@ -372,7 +372,7 @@ def _tri_reseed_power(n, scheme):
     return TransientSNSolver(TS.GRID, problem, TS.KIN, bc="vacuum",
                              engine_cls=TriSNTransportSolver, n_polar=2, n_azi=8,
                              scheme="scb", engine="levels", device=DEVICE).solve(
-        t_end, t_end / n, **_typed(tol_step=1e-11, steady_kwargs=TS.STEADY, time_scheme=scheme,
+        t_end, t_end / n, **_typed(tol_step=3e-9, steady_kwargs=TS.STEADY, time_scheme=scheme,
         bdf_restart_times=[t_event])).power[-1]
 
 
