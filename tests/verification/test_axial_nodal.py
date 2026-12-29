@@ -355,20 +355,31 @@ def test_a_face_without_a_drift_keeps_the_two_point_current(flux, kept):
         np.testing.assert_allclose(leak, np.diff(expected - two_point, axis=1) / widths, atol=1e-14)
 
 
-def test_coarse_reflector_with_negative_fluxes_does_not_overflow():
+@pytest.mark.parametrize("pins, blocks", [(24, 3), (24, 1), (25, "auto"), (24, None)])
+def test_coarse_reflector_with_negative_fluxes_does_not_overflow(pins, blocks):
     """The outer corner of C5G7-3D (24 x 24 pins, 2 cells per pin, S2x8, NEM):
     252 cells have a negative fast flux. Broken (see above): "Singular matrix"
-    on the second outer. With 3 x 3 CMFD blocks it converges in 16 outers."""
+    on the second outer. With 3 x 3 CMFD blocks it converges in 16 outers. The
+    solver goes over to them by itself from b = 1, and from the 4 x 4 of "auto"
+    to 8 x 8 where neither divides the mesh (25 pins: 50 cells, 23 outers). Broken (None, no fallback): the CMFD step is
+    rejected on every outer and 30 do not converge."""
     from garnet import Grid
     from garnet.benchmarks.c5g7 import build_c5g7_3d
     from garnet.cart_2d1d import CartSN2D1DSolver
     p = build_c5g7_3d("unrodded", refine=2, dz=7.14, full_core=False)
-    n = 48
+    n = 2 * pins
     mm = np.asarray(p.material_map)[-n:, -n:, :]
     h = [L / m for L, m in zip(p.grid.size, p.grid.shape)]
     s = CartSN2D1DSolver(Grid(shape=mm.shape, size=tuple(x * m for x, m in zip(h, mm.shape))),
                          p.materials, mm, axial_bc=("reflective", "vacuum"), n_polar=2, n_azi=8,
-                         axial_discretization="nodal", cmfd_coarsening=3)
+                         axial_discretization="nodal", cmfd_coarsening=blocks or 1)
+    if blocks is None:
+        s.CMFD_FALLBACK = None
     r = s.solve(tol_k=1e-6, tol_source=1e-5, max_outer=30)
-    assert r.converged and np.asarray(r.flux)[0].min() < 0.0
-    assert r.k_eff == pytest.approx(0.2588876, abs=5e-6)
+    assert np.asarray(r.flux)[0].min() < 0.0
+    if blocks is None:
+        assert not r.converged and s.cmfd_undefined_drift == 30
+        return
+    assert r.converged and s.cmfd_blocks == {24: 3, 25: 8}[pins]
+    assert s.cmfd_undefined_drift == (blocks != 3)
+    assert r.k_eff == pytest.approx({24: 0.2588876, 25: 0.3084456}[pins], abs=5e-6)

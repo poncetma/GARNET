@@ -36,7 +36,7 @@ from .backend import asnumpy, get_backend
 from .grid import Grid
 from .sn import (_QUADS, _wavefront_launch, _wavefront_ordinate_sum, diffusion_matrix,
                  quadrature_2d)
-from .sn_2d1d import TriSN2D1DSolver
+from .sn_2d1d import TriSN2D1DSolver, _lattice_blocks
 from .solver import Fields
 from .tri_sn import TriSNTransportSolver
 
@@ -609,11 +609,11 @@ class CartSN2D1DSolver(TriSN2D1DSolver):
         self.radial_bc = radial_bc
         super().__init__(grid, materials, material_map, **kw)
 
-    def _coarse_aggregation(self, r):
-        """Coarse column of every radial column: r x r blocks of cells."""
-        nx, ny = self.radial_shape
+    def _coarse_aggregation(self, r, whole=False):
+        """Coarse column of every radial column: r x r blocks of cells (see
+        the base class for ``whole``)."""
         i, j = np.nonzero(self.footprint)
-        return (i // r) * (-(-ny // r)) + (j // r)
+        return _lattice_blocks(i, j, self.radial_shape, r, whole)
 
     @staticmethod
     def _check_grid(grid):

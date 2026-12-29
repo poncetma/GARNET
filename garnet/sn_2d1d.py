@@ -81,6 +81,13 @@ class TriSN2D1DResult:
 AXIAL_ORDER = {"diffusion": 0, "sp3": 1, "sdp1": 1, "sp5": 2, "sdp2": 2}
 
 
+def _lattice_blocks(i, j, shape, b, whole=False):
+    """Block id of the lattice positions (i, j): b x b, partial at the end of
+    the lattice, or (``whole``) the last partial one part of its neighbour."""
+    ni, nj = (max(1, n // b) if whole else -(-n // b) for n in shape[:2])
+    return np.minimum(i // b, ni - 1) * nj + np.minimum(j // b, nj - 1)
+
+
 def axial_cross_sections(mats, st, rule, order, grid, material_map, mix_material,
                          mix_weight, cells):
     """(rule, D, sigma_l) of the axial equations. ``st``: Sigma_t of the cells
@@ -211,6 +218,12 @@ class TriSN2D1DSolver:
                       :data:`garnet._coarse_cmfd.HOST_MAX_CELLS` coarse cells
                       and at least 100 blocks per layer; 1 with ``cmfd_eigen="power"`` or the lagged axial
                       coupling. Until 2026-12-28 the default was 1.
+                      With "auto" or 1, a solve that meets a negative flux
+                      sum on a face (no drift: the step would be rejected on
+                      every outer) goes on by itself with blocks of
+                      :attr:`CMFD_FALLBACK` cells, doubled as long as they do
+                      not average it out (:attr:`cmfd_blocks`: the size it
+                      ended with).
     cmfd_solver     : "lu" (default) or "mg", passed to the planar solver's
                       CMFD solver factory (the CMFD is 3D here).
     sweep           : "levels" (default) or "fused", the planar solver's
@@ -224,6 +237,8 @@ class TriSN2D1DSolver:
     #: moving fuel: F -> per-group extra emission (garnet.precursor_drift),
     #: set by the 2D/1D transient for its t = 0 eigenproblem
     delayed_drift = None
+    #: first block size after an undefined drift (None: never enlarge)
+    CMFD_FALLBACK = 3
     _chi_drift = None
     last_drift_spectrum = None
 
@@ -415,6 +430,7 @@ class TriSN2D1DSolver:
                                      for (src, src_act, _n, _na, Lv, *_r)
                                      in self._face_families()]
         # ---- coarse-mesh CMFD (garnet._coarse_cmfd) ----------------------------
+        self._own_blocks = cmfd_coarsening in ("auto", 1)       # the solve may enlarge them
         if cmfd_coarsening == "auto":
             cmfd_coarsening = 1
             if self.axial_coupling == "implicit" and self.cmfd_eigen == "wielandt":
@@ -427,8 +443,9 @@ class TriSN2D1DSolver:
         r = int(cmfd_coarsening)
         if r < 1:
             raise ValueError("cmfd_coarsening must be >= 1")
-        self.cmfd_coarsening = r
+        self.cmfd_coarsening = self.cmfd_blocks = r
         self._coarse = None
+        self._coarse_backend = cmfd_coarse_backend
         if r > 1:
             # coarsened: the coarse class's own Wielandt solve, whatever
             # cmfd_eigen says (until 2026-12-27 a ValueError for "power")
@@ -437,6 +454,20 @@ class TriSN2D1DSolver:
             from ._coarse_cmfd import AggregatedCMFD
             self._coarse = AggregatedCMFD(self, self._coarse_aggregation(r),
                                           backend=cmfd_coarse_backend)
+        self._coarse_first = self._coarse
+
+    def _enlarge_blocks(self):
+        """Go over to larger CMFD blocks after an undefined drift (see
+        ``cmfd_coarsening``); False when there are none to go to."""
+        b = self.CMFD_FALLBACK if self.cmfd_blocks == 1 else 2 * self.cmfd_blocks
+        if (not self._own_blocks or b is None or self.CMFD_FALLBACK is None
+                or self.axial_coupling != "implicit" or 2 * b > min(self.radial_shape[:2])):
+            return False
+        from ._coarse_cmfd import AggregatedCMFD
+        self._coarse = AggregatedCMFD(self, self._coarse_aggregation(b, whole=True),
+                                      backend=self._coarse_backend)
+        self.cmfd_blocks = b
+        return True
 
     # ---- geometry hooks (triangular here; garnet.cart_2d1d for Cartesian) -----
     @staticmethod
@@ -463,14 +494,15 @@ class TriSN2D1DSolver:
             sweep=sweep if (engine or ("levels" if device != "cpu" else "lu")) == "levels"
             else "levels", **kw)
 
-    def _coarse_aggregation(self, b):
+    def _coarse_aggregation(self, b, whole=False):
         """Coarse column of every active radial column for a coarse-mesh CMFD:
         blocks of b x b rhombi (the triangle pair (i, j, 0), (i, j, 1)), i.e.
         lattice parallelograms of 2 b^2 triangles; partial at the footprint
-        edge."""
+        edge. ``whole``: a partial block at the end of the lattice joins its
+        neighbour (alone it can hold nothing but the negative fluxes of a
+        vacuum edge)."""
         i, j, _t = np.nonzero(self.footprint)
-        nb = -(-self.radial_shape[1] // b)
-        return (i // b) * nb + (j // b)
+        return _lattice_blocks(i, j, self.radial_shape, b, whole)
 
     def _face_families(self):
         """CMFD radial face families of the planar solver (StackedCMFD)."""
@@ -878,7 +910,12 @@ class TriSN2D1DSolver:
         shift, BiCGStab group solves, host power iteration). Returns
         (phi, k, ok)."""
         if self._coarse is not None:
-            return self._coarse.update(phi_h, cmfd_inputs, k, tol_c, self.cmfd_shift)
+            while True:
+                undefined = self.cmfd_undefined_drift
+                out = self._coarse.update(phi_h, cmfd_inputs, k, tol_c, self.cmfd_shift)
+                if (out[2] or self.cmfd_undefined_drift == undefined
+                        or not self._enlarge_blocks()):
+                    return out
         p, G = self.planar, self.G
         if self.cmfd_eigen == "wielandt":
             c = self._device_cmfd()
@@ -886,8 +923,11 @@ class TriSN2D1DSolver:
                 # flux sums <= 0 on some face (negative diamond-difference
                 # fluxes): no consistent CMFD operator, and the recovery chain
                 # below would only repeat the failure (job 464846: 2 min an
-                # outer on C5G7). Reject the step; the outer goes on unaccelerated.
+                # outer on C5G7). Blocks of cells average the fluxes out; without
+                # them reject the step, the outer goes on unaccelerated.
                 self.cmfd_undefined_drift += 1
+                if self._enlarge_blocks():
+                    return self._cmfd_step(facs, phi_h, k, tol_c, cmfd_inputs, nsf, chi, scat)
                 return phi_h, k, False
             before = c.iterations["shifted"]
             phi_c, k_c, ok, _ = c.eigensolve(facs, phi_h, k, tol_c, self.cmfd_shift)
@@ -1031,6 +1071,8 @@ class TriSN2D1DSolver:
         timing = dict(planes=0.0, current_sweeps=0.0, cmfd_assembly=0.0,
                       cmfd_power=0.0, axial_leakage=0.0, nodal=0.0)
         ts = time.perf_counter()
+        if self.cmfd_blocks != self.cmfd_coarsening:      # a former solve enlarged them
+            self._coarse, self.cmfd_blocks = self._coarse_first, self.cmfd_coarsening
         phi, k = self._diffusion_start()
         timing["diffusion_start"] = time.perf_counter() - ts
         nsf = [p.nsf[g].reshape(-1) for g in range(G)]
