@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import kernels
 from .linalg import FGMRESWorkspace, fgmres
 from .multigroup import (AdjointCoarseCorrectionPreconditioner,
                          EnergyGroupGaussSeidelPreconditioner,
@@ -115,3 +116,105 @@ class MonolithicDiffusionStep:
             if np.ndim(extra):
                 out[g] -= extra if self.rhs_weight is None else self.rhs_weight * extra
         return out
+
+
+class FixedPointOwner:
+    """What :class:`garnet._step_kernel.FixedPointDriver` reads from and counts
+    on its stepper, for the diffusion step (whose march is not a
+    KineticsStepper): the same constants, and the safeguards that acted."""
+
+    def __init__(self):
+        from .kinetics_stepper import KineticsStepper as shared
+        self.CYCLE_SWEEPS = shared.CYCLE_SWEEPS
+        self.REFLECT_RATIO = shared.REFLECT_RATIO
+        self.FALLBACK_CLAMPS = shared.FALLBACK_CLAMPS
+        self._relaxed_rebalance = shared._relaxed_rebalance
+        self.cycle_switches = self.rebalance_relaxations = 0
+        self.anderson_restarts = self.rebalance_fallbacks = 0
+
+    def counts(self):
+        return dict(cycle_switches=self.cycle_switches,
+                    rebalance_relaxations=self.rebalance_relaxations,
+                    anderson_restarts=self.anderson_restarts)
+
+
+class DiffusionStepAdapter:
+    """One fixed-point diffusion step: the sweep, the whole-core emission and
+    the rescaling, for the loop of ``TransientSolver`` and for the shared
+    :class:`~garnet._step_kernel.FixedPointDriver` alike (its adapter and,
+    with ``refresh``/``dsrc``, its source). A sweep is ``n_sub`` Gauss-Seidel
+    passes over the groups with the fission source held fixed; ``phi`` (the
+    march's own list, or the views of the batch's stack) is updated in place.
+    Built per step; holds the step's operators and sources."""
+
+    def __init__(self, solver, phi, ops, preconds, fallback_preconds, workspaces, lin_kw, *,
+                 carried_flux, time_history_weight, fission_weights, emission_weight,
+                 rhs_weight, sigma_s, batch, n_sub, fission_source, delayed, count_inner):
+        self.solver, self.xp, self.phi = solver, solver.xp, phi
+        self.ops, self.preconds = ops, preconds
+        self.lin_kw, self.batch, self.n_sub = lin_kw, batch, n_sub
+        self.carried_flux, self.time_history_weight = carried_flux, time_history_weight
+        self.fission_weights, self.emission_weight = fission_weights, emission_weight
+        self.rhs_weight = rhs_weight
+        self.rhs_scale = rhs_weight if rhs_weight is not None else 1.0
+        self.sigma_s = sigma_s
+        self._fission_source, self._delayed, self._count = fission_source, delayed, count_inner
+        self.dsrc = None
+        self.group_kw = []
+        for g in range(len(phi)):
+            kw = {} if workspaces is None else {"workspace": workspaces[g]}
+            if fallback_preconds is not None:
+                kw.update(fallback_precond=fallback_preconds[g], residual_replace_every=32)
+            kw.update(lin_kw)      # an expert override in linsolve_kwargs wins
+            self.group_kw.append(kw)
+
+    def refresh(self, S):
+        """The delayed source per group for the iterate S (constant within
+        the step unless the fuel moves)."""
+        self.dsrc = self._delayed(S)
+
+    def sweep(self, S, dsrc, rtol):
+        """Every group with the fission source S; returns G(S) = nuSigma_f
+        phi / k0 of the swept flux."""
+        xp, phi, batch, G = self.xp, self.phi, self.batch, len(self.phi)
+        for _ in range(self.n_sub):
+            for g in range(G):
+                q = xp.asarray(self.time_history_weight[g] * self.carried_flux[g]
+                               + self.fission_weights[g] * S + dsrc[g],
+                               dtype=self.solver.dtype)
+                if batch is not None:
+                    # One kernel for the whole in-scatter row. The flux
+                    # stack is updated in place group by group below, so
+                    # this reads the new flux for g' < g and the old one
+                    # for g' > g -- the same Gauss-Seidel sweep.
+                    kernels.group_accumulate(xp, q, batch["scatter_to_from"][g], batch["phi"])
+                else:
+                    for source_group in range(G):
+                        s = self.sigma_s[source_group][g]
+                        if source_group != g and s is not None:
+                            q += s * phi[source_group]
+                if self.rhs_weight is not None:
+                    q = q * self.rhs_weight
+                op = self.ops[g]
+                sol, n_it = self.solver._linsolve(op.apply, q, phi[g], op.inv_diag, xp,
+                                                  rtol=rtol, precond=self.preconds[g],
+                                                  **self.group_kw[g])
+                if batch is None:
+                    phi[g] = sol
+                else:
+                    phi[g][...] = sol       # write back into the stack
+                self._count(n_it)
+        return self._fission_source()
+
+    def emission(self, x):
+        return float(self.xp.sum(self.emission_weight * x * self.rhs_scale))
+
+    def rescale(self, factor):
+        for g in range(len(self.phi)):
+            self.phi[g] *= factor
+
+    def coarse(self, G_S, change):
+        return None
+
+    def trace(self, sweep, change, amplitude, t0):
+        pass

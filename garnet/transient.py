@@ -50,7 +50,8 @@ from .linalg import (clip_roundoff_negatives, get_linear_solver,
 from .materials import Kinetics
 from .precursor_drift import DRIFT_STEADY_TOLERANCE
 from ._kinetics import DelayedEmission
-from ._diffusion_step import (MonolithicDiffusionStep, map_kinetic_fields,
+from ._diffusion_step import (DiffusionStepAdapter, FixedPointOwner,
+                              MonolithicDiffusionStep, map_kinetic_fields,
                               time_weights)
 from .sn import SNTransportSolver
 from .spn import SDPNGroupOperator, _SDPN_G, _SPN_C, _SPN_G, _marshak_applies
@@ -399,6 +400,26 @@ def _time_typed(*, deprecate_loose):
     return deco
 
 
+def _shared_step_driver(step_driver, step_solver, ftm_kwargs, adaptive_bdf, adaptive_ftm):
+    """Whether ``step_driver`` asks for the shared within-step driver
+    (:class:`garnet._step_kernel.FixedPointDriver`); refuses what has no
+    fixed-point step for it to run."""
+    if step_driver not in ("own", "shared"):
+        raise ValueError(f"step_driver must be 'own' or 'shared', not {step_driver!r}")
+    if step_driver == "own":
+        return False
+    if str(step_solver).lower() == "monolithic":
+        raise Unsupported("step_driver='shared' is the fixed-point step's: a monolithic step "
+                          "(step_solver='monolithic') does not iterate on the fission source")
+    for name, given in (("adaptive_bdf", adaptive_bdf), ("adaptive_ftm", adaptive_ftm),
+                        ("FTM frequency_iterations",
+                         (ftm_kwargs or {}).get("frequency_iterations") or None)):
+        if given is not None:
+            raise Unsupported(f"step_driver='shared' does not support {name}, which needs "
+                              f"step_solver='monolithic'")
+    return True
+
+
 def _requests_ftm(time_scheme, time_weight, ftm_kwargs, adaptive_ftm):
     """Whether a diffusion solve asks for the FTM family (frequency-transform
     schemes, their controls, adaptive FTM)."""
@@ -615,6 +636,9 @@ class TransientResult:
     # (flow-weighted mean) concentrations at t = 0 and every accepted step.
     precursor_inlet: list = field(default_factory=list)
     precursor_outlet: list = field(default_factory=list)
+    # step_driver="shared": the driver's safeguards that acted (cycle_switches,
+    # rebalance_relaxations, anderson_restarts); empty with "own".
+    step_driver_counts: dict = field(default_factory=dict)
 
     @property
     def flux_numpy(self) -> np.ndarray:
@@ -928,6 +952,7 @@ class TransientSolver:
               max_feedback_iterations: int = 12,
               verbose: bool = False,
               adaptive_ftm: dict | None = None,
+              step_driver: str = "own",
               _march_only: bool = False) -> TransientResult:
         """March from the steady state at t=0 to ``t_end``.
 
@@ -1183,6 +1208,15 @@ class TransientSolver:
             the C5G7-TD and TWIGL validations, which have not been re-measured;
             the HP-MR benchmark harness passes 6 explicitly. Raising the default
             is the right change once those are checked.
+        step_driver : ``"own"`` (default) iterates the fixed-point step in this
+            loop; ``"shared"`` hands it to the transport steppers' driver
+            (:class:`garnet._step_kernel.FixedPointDriver`), the same
+            iteration for ``anderson_depth >= 2``; with ``anderson_depth=1``
+            it also switches a Picard 2-cycle to Anderson over two pairs and
+            relaxes an overshooting rebalance (``result.step_driver_counts``).
+            The FTM schemes then march on :func:`garnet.time_march.march` too,
+            not on the frozen loop. A monolithic step, and what needs one
+            (the adaptive controllers, FTM frequency refinement), is refused.
         initial_steady : optional compatible time-zero diffusion eigenpair.
             Supplying it skips the repeated eigenvalue solve and starts from
             its flux and k_eff. The caller owns physical compatibility: it must
@@ -1228,6 +1262,14 @@ class TransientSolver:
                                   xp, self.dtype)
         # None: rebalance the steps whose field moves (precursor drift) only
         rebalance = None if rebalance is None else bool(rebalance)
+        step_owner = step_iteration = None
+        if _shared_step_driver(step_driver, step_solver, ftm_kwargs, adaptive_bdf,
+                               adaptive_ftm):
+            from ._step_kernel import FixedPointDriver
+            step_owner = FixedPointOwner()
+            step_iteration = FixedPointDriver(step_owner, tol_step=tol_step,
+                                              max_sweeps=max_sweeps,
+                                              anderson_depth=anderson_depth)
         if is_ftm and scheme.frequency_iterations:
             if step_solver != "monolithic":
                 raise ValueError("frequency refinement currently requires monolithic steps")
@@ -1996,7 +2038,6 @@ class TransientSolver:
         macro_width = None
         mix_m = None
         mix_w = None
-        n_it = None
         next_dt = None
         next_order_n = None
         order_changed = None
@@ -2011,17 +2052,12 @@ class TransientSolver:
         predicted_precursors = None
         probe = None
         proposed_dt = None
-        q = None
         ratio = None
         reason = None
         refinement_population = None
         rhs_scale = None
         rtol = None
         rtol_floor = None
-        s = None
-        safety_kw = None
-        sol = None
-        source_group = None
         spec = None
         start_source = None
         state_error = None
@@ -2036,7 +2072,6 @@ class TransientSolver:
         valid_population = None
         w = None
         w_delta = None
-        workspace_kw = None
 
         def step_once():
             nonlocal G_S, _, a0, a0_n, accepted, accepted_phi, accepted_source
@@ -2052,15 +2087,14 @@ class TransientSolver:
             nonlocal hist, inner_total, k_c, k_c_q, k_p, k_p_q, last, last_upd, limit
             nonlocal local_error, macro_width, mats, mix_m, mix_w, mmap
             nonlocal monolithic_step, monolithic_workspace, monolithic_workspace_bytes
-            nonlocal n, n_it, name, next_adaptive_dt, next_dt, next_order_n
-            nonlocal order_changed, outer_total, output_blocks, output_error, phase
-            nonlocal phi_stack, population, predicted_error_state, predicted_phi
+            nonlocal n, next_adaptive_dt, next_dt, next_order_n, order_changed
+            nonlocal outer_total, output_blocks, output_error, phase, phi_stack
+            nonlocal population, predicted_error_state, predicted_phi
             nonlocal predicted_precursors, previous_fission_source, probe, proposed_dt
-            nonlocal q, ratio, reason, refinement_population, rejection_streak
-            nonlocal rhs_scale, rtol, rtol_floor, s, safety_kw, sol, source_group
-            nonlocal spec, start_source, startup, state_error, sweep, t, t_start, term
-            nonlocal theta_restart, time_coefficient_key, time_order_n
-            nonlocal trial_precursors, upd, valid_population, w, w_delta, workspace_kw
+            nonlocal ratio, reason, refinement_population, rejection_streak, rhs_scale
+            nonlocal rtol, rtol_floor, spec, start_source, startup, state_error, sweep
+            nonlocal t, t_start, term, theta_restart, time_coefficient_key
+            nonlocal time_order_n, trial_precursors, upd, valid_population, w, w_delta
             if adaptive:
                 t_start = float(times[-1])
                 # A discontinuity endpoint belongs to the old smooth segment;
@@ -2427,158 +2461,139 @@ class TransientSolver:
             rtol_floor = _step_inner_floor(fixed_total, emission_total, tol_step,
                                            amplitude_tol)
 
-            # Fixed point on the end-of-step fission source (Gauss-Seidel over
-            # groups, warm-started from the previous step). Near criticality
-            # the plain iteration contracts like the prompt multiplication
-            # factor (arbitrarily close to 1), so it is Anderson-accelerated:
-            # the next iterate is the residual-minimizing affine combination
-            # of the last few sweeps, which collapses the handful of slow
-            # error modes (one per perturbed region) in a few sweeps.
-            change = 1.0
-            amplitude = np.inf
-            change_prev = np.inf
-            confirming = False
-            anderson_used = False
-            hist = []  # (S_j, G(S_j)) pairs, oldest first
-            for sweep in range(1, max_sweeps + 1):
+            def count_inner(iterations):
+                nonlocal inner_total
+                inner_total += iterations
+
+            def refresh_delayed(S):
+                """Moving fuel: the delayed source of the current iterate."""
+                nonlocal delayed_sources
                 if drift_now:
-                    delayed_sources = drift.delayed(fission_source, fields.chi,
-                                                    delayed_emission)
-                # Solve well below both the current sweep change and the step
-                # tolerance, so CG noise never becomes the fixed point's floor.
-                # The first sweep has no change to scale by and must resolve
-                # the step's own source change, which in a slow phase is 1e-6
-                # of the group source or less: a looser solve returns the warm
-                # start untouched and the step is accepted unchanged.
-                rtol = (rtol_floor if sweep == 1
-                        else min(1e-6, max(1e-3 * change, rtol_floor)))
-                for _ in range(n_sub):
-                    for g in range(G):
-                        q = xp.asarray(
-                            time_history_weight[g] * carried_flux[g]
-                            + fission_emission_weights[g] * fission_source
-                            + delayed_sources[g],
-                            dtype=self.dtype)
-                        if batch is not None:
-                            # One kernel for the whole in-scatter row. The flux
-                            # stack is updated in place group by group below, so
-                            # this reads the new flux for g' < g and the old one
-                            # for g' > g -- the same Gauss-Seidel sweep.
-                            kernels.group_accumulate(xp, q, batch["scatter_to_from"][g],
-                                                     batch["phi"])
-                        else:
-                            for source_group in range(G):
-                                s = fields.sigma_s[source_group][g]
-                                if source_group != g and s is not None:
-                                    q += s * phi[source_group]
-                        if rhs_weight is not None:
-                            q = q * rhs_weight
-                        workspace_kw = ({} if workspaces is None else
-                                        {"workspace": workspaces[g]})
-                        safety_kw = ({} if fallback_preconds is None else {
-                            "fallback_precond": fallback_preconds[g],
-                            "residual_replace_every": 32,
-                        })
-                        # An expert override in linsolve_kwargs wins without
-                        # passing the same keyword twice.
-                        for name in tuple(safety_kw):
-                            if name in lin_kw:
-                                safety_kw.pop(name)
-                        sol, n_it = self._linsolve(
-                            ops[g].apply, q, phi[g], ops[g].inv_diag, xp,
-                            rtol=rtol, precond=preconds[g], **workspace_kw,
-                            **safety_kw, **lin_kw)
-                        if batch is None:
-                            phi[g] = sol
-                        else:
-                            phi[g][...] = sol   # write back into the stack
-                        inner_total += n_it
-                G_S = compute_fission_source(phi) / k0
+                    delayed_sources = drift.delayed(S, fields.chi, delayed_emission)
+                return delayed_sources
 
-                delta = G_S - fission_source
-                change = float(xp.sqrt(xp.sum(delta * delta) / xp.sum(G_S**2)))
-
-                # ---- whole-core rebalance -------------------------------
-                # The swept flux satisfies the balance with the source it was
-                # GIVEN (S), not with the one it implies (G_S). Rescaling the
-                # whole solution by f and demanding balance against the implied
-                # source pins the fundamental AMPLITUDE in one shot:
-                #
-                #     f = Fx / (Fx + W(S) - W(G_S)) = Fx / (Fx - W(delta))
-                #
-                # with W(.) the total weighted fission emission and Fx the
-                # step's fixed source (delayed + time). Loss and fission both
-                # scale with f while Fx does not, which is what makes f
-                # determinate; and f -> 1 as delta -> 0, so the fixed point is
-                # untouched and only the path changes.
-                #
-                # W(S) - W(G_S) is evaluated as a SINGLE reduction over delta,
-                # never as two reductions subtracted. Near criticality Fx is
-                # ~0.1% of either, so forming them separately loses the answer
-                # to cancellation: that version diverged outright (source change
-                # stuck at 5e-1 after 6000 sweeps), and an earlier variant that
-                # also mis-stated the sweep's balance gave a negative power.
-                #
-                # f - 1 = W(delta) / (Fx - W(delta)) is also the iterate's
-                # relative amplitude error, and that is what the stopping test
-                # needs: near criticality the source change understates it by
-                # 1 / (1 - k_prompt), ~150x on the HP-MR, so a step whose true
-                # change is that small passed the change test on its first
-                # sweep and was accepted unchanged. The rebalance therefore
-                # runs on every sweep; switching it off below 10 tol_step left
-                # that last stretch to unaccelerated Picard.
-                w_delta = float(xp.sum(emission_weight_n * delta * rhs_scale))
-                denom = fixed_total - w_delta
-                amplitude = _amplitude_error(fixed_total, w_delta)
-                if ((drift_now if rebalance is None else rebalance)
-                        and fixed_total > 0.0 and denom > 0.0):
-                    # Far from 1 means the balance is being asked to
-                    # extrapolate through the critical pole; clamp and let
-                    # the sweeps carry the rest.
-                    f = min(max(fixed_total / denom, 0.5), 2.0)
-                    G_S = G_S * f
-                    for g in range(G):
-                        phi[g] *= f
-                    delta = G_S - fission_source
-
-                if change < tol_step and amplitude < amplitude_tol:
-                    if anderson_used and not confirming:
-                        # Anderson can make the change between mixed iterates
-                        # look converged while the stateful Gauss-Seidel map is
-                        # not. Confirm using a clean Picard sweep. If it fails,
-                        # the Anderson history is KEPT and the confirmation pair
-                        # joins it on the normal path below: the pair is a
-                        # genuine map evaluation, and restarting from Picard
-                        # instead cost up to 16 % more applies (SDP3) and 2.2x
-                        # the sweeps (S_N, tol_step 1e-10), never saving more
-                        # than 1.1 % (vv/studies/transient-step-convergence,
-                        # 2026-12-05). The restart-on-growth
-                        # safeguard below still applies to that sweep.
-                        confirming = True
-                        fission_source = G_S
-                        continue
-                    fission_source = G_S
-                    break
-                confirming = False
-                if change > _ANDERSON_RESTART_GROWTH * change_prev:
-                    # A growing residual means the stored sweeps no longer
-                    # describe the current fixed-point map: with upscatter
-                    # (or a large Anderson jump) one Gauss-Seidel sweep is a
-                    # *stateful* function of the flux iterate, not of S alone,
-                    # and mixing across inconsistent pairs diverges (seen on
-                    # C5G7's 7-group water). Restart from plain Picard.
-                    hist = []
-                change_prev = change
-                hist.append((fission_source, G_S))
-                hist = hist[-anderson_depth:]
-                fission_source = G_S
-                if len(hist) >= 2:
-                    fission_source = _anderson_mix(hist, fission_source, xp)
-                    anderson_used = True
+            adapter = DiffusionStepAdapter(
+                self, phi, ops, preconds, fallback_preconds, workspaces, lin_kw,
+                carried_flux=carried_flux, time_history_weight=time_history_weight,
+                fission_weights=fission_emission_weights,
+                emission_weight=emission_weight_n, rhs_weight=rhs_weight,
+                sigma_s=fields.sigma_s, batch=batch, n_sub=n_sub,
+                fission_source=lambda: compute_fission_source(phi) / k0,
+                delayed=refresh_delayed, count_inner=count_inner)
+            rebalancing = bool(drift_now if rebalance is None else rebalance)
+            if step_iteration is not None:
+                fission_source, sweep = step_iteration.solve(
+                    t, fission_source, adapter, adapter, fixed_total=fixed_total,
+                    emission_total=emission_total, amplitude_tol=amplitude_tol,
+                    rtol_floor=rtol_floor, rebalancing=rebalancing)
             else:
-                raise _step_not_converged(t, max_sweeps, change, amplitude, amplitude_tol,
-                                          tol_step, fixed_total, emission_total,
-                                          fission_source.dtype)
+                # Fixed point on the end-of-step fission source (Gauss-Seidel over
+                # groups, warm-started from the previous step). Near criticality
+                # the plain iteration contracts like the prompt multiplication
+                # factor (arbitrarily close to 1), so it is Anderson-accelerated:
+                # the next iterate is the residual-minimizing affine combination
+                # of the last few sweeps, which collapses the handful of slow
+                # error modes (one per perturbed region) in a few sweeps.
+                change = 1.0
+                amplitude = np.inf
+                change_prev = np.inf
+                confirming = False
+                anderson_used = False
+                hist = []  # (S_j, G(S_j)) pairs, oldest first
+                for sweep in range(1, max_sweeps + 1):
+                    adapter.refresh(fission_source)
+                    # Solve well below both the current sweep change and the step
+                    # tolerance, so CG noise never becomes the fixed point's floor.
+                    # The first sweep has no change to scale by and must resolve
+                    # the step's own source change, which in a slow phase is 1e-6
+                    # of the group source or less: a looser solve returns the warm
+                    # start untouched and the step is accepted unchanged.
+                    rtol = (rtol_floor if sweep == 1
+                            else min(1e-6, max(1e-3 * change, rtol_floor)))
+                    G_S = adapter.sweep(fission_source, adapter.dsrc, rtol)
+
+                    delta = G_S - fission_source
+                    change = float(xp.sqrt(xp.sum(delta * delta) / xp.sum(G_S**2)))
+
+                    # ---- whole-core rebalance -------------------------------
+                    # The swept flux satisfies the balance with the source it was
+                    # GIVEN (S), not with the one it implies (G_S). Rescaling the
+                    # whole solution by f and demanding balance against the implied
+                    # source pins the fundamental AMPLITUDE in one shot:
+                    #
+                    #     f = Fx / (Fx + W(S) - W(G_S)) = Fx / (Fx - W(delta))
+                    #
+                    # with W(.) the total weighted fission emission and Fx the
+                    # step's fixed source (delayed + time). Loss and fission both
+                    # scale with f while Fx does not, which is what makes f
+                    # determinate; and f -> 1 as delta -> 0, so the fixed point is
+                    # untouched and only the path changes.
+                    #
+                    # W(S) - W(G_S) is evaluated as a SINGLE reduction over delta,
+                    # never as two reductions subtracted. Near criticality Fx is
+                    # ~0.1% of either, so forming them separately loses the answer
+                    # to cancellation: that version diverged outright (source change
+                    # stuck at 5e-1 after 6000 sweeps), and an earlier variant that
+                    # also mis-stated the sweep's balance gave a negative power.
+                    #
+                    # f - 1 = W(delta) / (Fx - W(delta)) is also the iterate's
+                    # relative amplitude error, and that is what the stopping test
+                    # needs: near criticality the source change understates it by
+                    # 1 / (1 - k_prompt), ~150x on the HP-MR, so a step whose true
+                    # change is that small passed the change test on its first
+                    # sweep and was accepted unchanged. The rebalance therefore
+                    # runs on every sweep; switching it off below 10 tol_step left
+                    # that last stretch to unaccelerated Picard.
+                    w_delta = adapter.emission(delta)
+                    denom = fixed_total - w_delta
+                    amplitude = _amplitude_error(fixed_total, w_delta)
+                    if rebalancing and fixed_total > 0.0 and denom > 0.0:
+                        # Far from 1 means the balance is being asked to
+                        # extrapolate through the critical pole; clamp and let
+                        # the sweeps carry the rest.
+                        f = min(max(fixed_total / denom, 0.5), 2.0)
+                        G_S = G_S * f
+                        adapter.rescale(f)
+                        delta = G_S - fission_source
+
+                    if change < tol_step and amplitude < amplitude_tol:
+                        if anderson_used and not confirming:
+                            # Anderson can make the change between mixed iterates
+                            # look converged while the stateful Gauss-Seidel map is
+                            # not. Confirm using a clean Picard sweep. If it fails,
+                            # the Anderson history is KEPT and the confirmation pair
+                            # joins it on the normal path below: the pair is a
+                            # genuine map evaluation, and restarting from Picard
+                            # instead cost up to 16 % more applies (SDP3) and 2.2x
+                            # the sweeps (S_N, tol_step 1e-10), never saving more
+                            # than 1.1 % (vv/studies/transient-step-convergence,
+                            # 2026-12-05). The restart-on-growth
+                            # safeguard below still applies to that sweep.
+                            confirming = True
+                            fission_source = G_S
+                            continue
+                        fission_source = G_S
+                        break
+                    confirming = False
+                    if change > _ANDERSON_RESTART_GROWTH * change_prev:
+                        # A growing residual means the stored sweeps no longer
+                        # describe the current fixed-point map: with upscatter
+                        # (or a large Anderson jump) one Gauss-Seidel sweep is a
+                        # *stateful* function of the flux iterate, not of S alone,
+                        # and mixing across inconsistent pairs diverges (seen on
+                        # C5G7's 7-group water). Restart from plain Picard.
+                        hist = []
+                    change_prev = change
+                    hist.append((fission_source, G_S))
+                    hist = hist[-anderson_depth:]
+                    fission_source = G_S
+                    if len(hist) >= 2:
+                        fission_source = _anderson_mix(hist, fission_source, xp)
+                        anderson_used = True
+                else:
+                    raise _step_not_converged(t, max_sweeps, change, amplitude, amplitude_tol,
+                                              tol_step, fixed_total, emission_total,
+                                              fission_source.dtype)
             # converged, but possibly to a non-positive source (rb-2)
             refusal = _non_physical_step(t, sweep, "sweeps", total_power(fission_source))
             if refusal is not None:
@@ -2871,6 +2886,7 @@ class TransientSolver:
                 operator_rebuilds=operator_rebuilds,
                 precursor_inlet=[] if drift is None else list(drift.inlet_trace),
                 precursor_outlet=[] if drift is None else list(drift.outlet_trace),
+                step_driver_counts={} if step_owner is None else step_owner.counts(),
                 solve_seconds=time.perf_counter() - t0,
                 device=self.device,
             )
@@ -2919,6 +2935,7 @@ class TransientSolver:
               max_feedback_iterations: int = 12,
               verbose: bool = False,
               adaptive_ftm: dict | None = None,
+              step_driver: str = "own",
               _march_only: bool = False) -> TransientResult:
         options = dict(tol_step=tol_step, max_sweeps=max_sweeps, anderson_depth=anderson_depth,
                        scatter_subsweeps=scatter_subsweeps, steady_kwargs=steady_kwargs,
@@ -2928,7 +2945,9 @@ class TransientSolver:
                        step_solver=step_solver, multigroup_kwargs=multigroup_kwargs,
                        time_scheme=time_scheme, time_weight=time_weight,
                        ftm_kwargs=ftm_kwargs, max_feedback_iterations=max_feedback_iterations,
-                       verbose=verbose)
+                       verbose=verbose, step_driver=step_driver)
+        shared = _shared_step_driver(step_driver, step_solver, ftm_kwargs, adaptive_bdf,
+                                     adaptive_ftm)
         schedule = dict(bdf_restart_times=bdf_restart_times, bdf_startup=bdf_startup,
                         step_alignment_times=step_alignment_times,
                         adaptive_bdf=adaptive_bdf, adaptive_ftm=adaptive_ftm)
@@ -2938,14 +2957,15 @@ class TransientSolver:
                 and _requests_ftm(time_scheme, time_weight, ftm_kwargs, adaptive_ftm)):
             raise Unsupported("precursor drift does not support the FTM family (its analytic "
                               "precursor integration assumes a local ODE)")
-        if _requests_ftm(time_scheme, time_weight, ftm_kwargs, adaptive_ftm):
-            # The FTM family is not on the shared driver: the frozen loop
+        if _requests_ftm(time_scheme, time_weight, ftm_kwargs, adaptive_ftm) and not shared:
+            # The FTM family is not on the shared driver by default: the frozen loop
             # (garnet.reference.diffusion_loop, transient.py at ddf4523) runs
             # it, unchanged, on this solver's state.
             from .reference.diffusion_loop import TransientSolver as _FrozenLoop
             frozen = _FrozenLoop.__new__(_FrozenLoop)
             frozen.__dict__ = self.__dict__
             options["rebalance"] = bool(rebalance)    # None: off, as there
+            del options["step_driver"]                # "own", which that loop is
             return _FrozenLoop.solve(frozen, t_end, dt, **options, **schedule)
         from .diffusion_stepper import DiffusionDriverStepper
         from .time_march import adaptive_march, march
