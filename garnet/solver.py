@@ -42,6 +42,8 @@ from .capabilities import Unsupported
 from .blend import MaterialBlend
 from .grid import Grid
 from . import kernels
+from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnderson,
+                            StoppingTest, WielandtShift, coarse_tolerance)
 from .linalg import (FGMRESWorkspace, bicgstab, fgmres, get_linear_solver,
                      gmres, neumann_preconditioner, pcg,
                      mix_source_history as _anderson_source)
@@ -450,6 +452,126 @@ def _as_dtype(xp, value, dtype):
     return xp.asarray(value, dtype=dtype)
 
 
+class _DiffusionEigenEngine(EigenEngine):
+    """Diffusion, SP_N and SDP_N under :class:`garnet._eigen_driver.EigenDriver`:
+    the group states, the Gauss-Seidel sweep over the groups, the shifted
+    multigroup solve and the coarse-mesh CMFD."""
+
+    def __init__(self, solver, state, adjoint, shifted_options=None, cmfd=None):
+        self.solver, self.state, self.adjoint, self.cmfd = solver, state, adjoint, cmfd
+        xp = self.xp = solver.xp
+        self.groups = range(solver.n_groups)
+        # Fission couples groups as F[g,g'] = chi_g * nu_sigma_f_g'. Its
+        # transpose moves chi to the production weight and nu_sigma_f to the
+        # emission spectrum; scattering transposes independently (sweep).
+        self.production = solver.chi if adjoint else solver.nu_sigma_f
+        self.emission = solver.nu_sigma_f if adjoint else solver.chi
+        self.batch = solver._make_group_batch(state, adjoint, self.production)
+        self.shifted = None if shifted_options is None else _ShiftedMultigroupSystem(
+            solver, adjoint, self.production, self.emission, self.batch, shifted_options)
+        # Grids with cell volumes integrate with them, the others sum cells.
+        self.weights = solver.integration_weights
+        self.measure = solver.grid.n_cells if self.weights is None else xp.sum(self.weights)
+        self.inner_iterations = self.multigroup_iterations = 0
+        # GMRES and FGMRES stop on the true residual, which below double
+        # precision cannot fall under the rounding of A x (_ROUNDING_RTOL).
+        eps = np.finfo(solver.dtype).eps
+        self.rounding = (_ROUNDING_RTOL * float(eps) if solver._linsolve in (gmres, fgmres)
+                         and eps > np.finfo(np.float64).eps else 0.0)
+
+    @property
+    def has_coarse(self):
+        return self.cmfd is not None
+
+    def integral(self, field):
+        return self.xp.sum(field if self.weights is None else self.weights * field)
+
+    def _phi(self, g):
+        return self.solver._phi(self.state[g], self.adjoint)
+
+    def _refresh_batch(self):
+        if self.batch is not None:
+            self.batch["phi"][...] = self.xp.stack([self._phi(g) for g in self.groups])
+
+    def source(self):
+        """The fission source of the present fluxes."""
+        batch = self.batch
+        if batch is None:
+            return self.solver._fission_source(self.state, self.production, self.adjoint)
+        return kernels.group_accumulate(self.xp, self.xp.zeros_like(batch["phi"][0]),
+                                        batch["production_weights"], batch["phi"])
+
+    def scale(self, factor):
+        for g in self.groups:
+            self.state[g] *= factor
+        if self.batch is not None:
+            self.batch["phi"] *= factor              # phi0 is linear in the state
+
+    def _solve_tolerance(self, g, rhs, tol):
+        """``tol``, at least the rounding level of this solve's residual."""
+        if not self.rounding:
+            return tol
+        norm, xp = float(self.xp.linalg.norm(rhs)), self.xp
+        if not norm > 0.0:
+            return tol
+        product = float(xp.linalg.norm(self.state[g] / self.solver.ops[g].inv_diag))
+        return max(tol, self.rounding * product / norm)
+
+    def _group_source(self, g, source, k, extra):
+        s, xp, batch = self.solver, self.xp, self.batch
+        # cast: a float64 k would otherwise promote a float32 solve
+        q = xp.asarray((self.emission[g] / k) * source, dtype=s.dtype)
+        if extra is not None and np.ndim(extra[g]):
+            q = q + xp.asarray(extra[g], dtype=s.dtype)
+        if batch is not None:
+            # one kernel for the in-scatter row; batch["phi"] holds the new
+            # flux of the groups already solved (Gauss-Seidel)
+            kernels.group_accumulate(xp, q, batch["scatter_to_from"][g], batch["phi"])
+        else:
+            for h in self.groups:
+                sigma = s.sigma_s[g][h] if self.adjoint else s.sigma_s[h][g]
+                if h != g and sigma is not None:
+                    q += sigma * self._phi(h)
+        return q if s._src_weight is None else q * s._src_weight
+
+    def sweep(self, source, k, tol):
+        s = self.solver
+        drift = getattr(s, "delayed_drift", None)
+        extra = None if drift is None else drift(source / k)
+        for g in self.groups:
+            rhs = s._rhs(g, self._group_source(g, source, k, extra), self.adjoint)
+            apply_A, precond = s._linear_components(g, self.adjoint)
+            self.state[g], n = s._linsolve(
+                apply_A, rhs, self.state[g], s.ops[g].inv_diag, self.xp,
+                rtol=self._solve_tolerance(g, rhs, tol), precond=precond)
+            self.inner_iterations += n
+            if self.batch is not None:
+                self.batch["phi"][g] = self._phi(g)
+        return self.source()
+
+    def shifted_sweep(self, source, lam, lam_s, tol):
+        self.state, cost = self.shifted.solve(self.state, source, lam - lam_s, lam_s, tol)
+        self.multigroup_iterations += cost
+        self._refresh_batch()
+        return self.source(), cost
+
+    def coarse(self, k, error):
+        """Currents of the fine stencil, drift-corrected coarse eigensolve,
+        flux-ratio prolongation (:mod:`garnet._diffusion_cmfd`)."""
+        t0 = time.perf_counter()
+        phi, k, ok = self.cmfd.update([self._phi(g) for g in self.groups], k,
+                                       coarse_tolerance(error))
+        source = None
+        if ok:
+            for g in self.groups:
+                self.state[g] = self.xp.asarray(phi[g], dtype=self.solver.dtype)
+            self._refresh_batch()
+            source = self.source()
+        synchronize(self.xp)
+        self.solver.cmfd_seconds += time.perf_counter() - t0
+        return (source, k) if ok else None
+
+
 class _PowerIterationSolver:
     """Shared field construction and power-iteration outer loop.
 
@@ -789,6 +911,12 @@ class _PowerIterationSolver:
         synchronize(xp)
         t0 = time.perf_counter()
 
+        if self._shared_eigen_driver:
+            return self._solve_shared(
+                t0, tol_k, tol_source, max_outer, inner_rtol_floor, k_guess, verbose,
+                adjoint, anderson_depth, state0, wielandt_shift, wielandt_mode,
+                multigroup_kwargs, cm, cmfd_shifted0)
+
         # Anderson reliably accelerates the forward source, but on the adjoint
         # (chi-weighted) source it can lock onto a subdominant eigenpair, so it is
         # disabled there -- plain power iteration is used for the adjoint.
@@ -1089,6 +1217,51 @@ class _PowerIterationSolver:
             cmfd_iterations=(0 if cm is None
                              else cm.c.cmfd.iterations["shifted"] - cmfd_shifted0),
         )
+
+    # The outer iteration of garnet._eigen_driver in place of the loop of
+    # ``solve``: the same iterates bit for bit (tools/eigen_reference.py).
+    # Private and temporary, until every method has moved.
+    _shared_eigen_driver = False
+
+    def _solve_shared(self, t0, tol_k, tol_source, max_outer, inner_rtol_floor, k_guess,
+                      verbose, adjoint, anderson_depth, state0, wielandt_shift,
+                      wielandt_mode, multigroup_kwargs, cmfd, cmfd_shifted0):
+        xp = self.xp
+        state = self._initial_state() if state0 is None else [
+            xp.asarray(s, dtype=self.dtype).copy() for s in state0]
+        engine = _DiffusionEigenEngine(
+            self, state, adjoint, cmfd=cmfd,
+            shifted_options=None if wielandt_shift is None else dict(multigroup_kwargs or {}))
+        tolerance = InnerTolerance(floor=inner_rtol_floor, scale=self._inner_rtol_scale)
+
+        def tighten():
+            tolerance.scale *= 0.1
+
+        # No Anderson on the adjoint (chi-weighted) source, where it can lock
+        # onto a subdominant eigenpair.
+        mixing = SourceAnderson(1 if adjoint else anderson_depth, xp,
+                                weights=self.integration_weights, tighten=tighten)
+        stopping = StoppingTest(
+            tol_k, tol_source, inner_limit=max(tol_source, inner_rtol_floor),
+            resolvable=10.0 * max(float(np.finfo(self.dtype).eps), inner_rtol_floor))
+        shift = None if wielandt_shift is None else WielandtShift(
+            wielandt_shift, wielandt_mode, cap=engine.shifted.rtol_cap)
+        out = EigenDriver(engine, xp, tolerance=tolerance, stopping=stopping, mixing=mixing,
+                          shift=shift, max_outer=max_outer, verbose=verbose
+                          ).solve(engine.source(), k_guess)
+        synchronize(xp)
+        inner = engine.inner_iterations
+        if engine.shifted is not None:
+            inner += engine.shifted.inner_iterations
+        self.state = engine.state              # moments included, for a transient's start
+        return Result(
+            k_eff=out.k, flux=xp.stack([engine._phi(g) for g in range(self.n_groups)]),
+            converged=out.converged, outer_iterations=out.outers, inner_iterations=inner,
+            solve_seconds=time.perf_counter() - t0, device=self.device,
+            k_history=out.k_history, source_error_history=out.errors,
+            multigroup_iterations=engine.multigroup_iterations,
+            cmfd_iterations=(0 if cmfd is None
+                             else cmfd.c.cmfd.iterations["shifted"] - cmfd_shifted0))
 
 
 def _conjugated_by_row_scale(op):

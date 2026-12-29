@@ -44,6 +44,8 @@ import scipy.sparse as sp
 from scipy.sparse.linalg import LinearOperator, gmres, splu
 
 from ._coarse_cmfd import HOST_MAX_CELLS, CoarseOuterMixer
+from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnderson,
+                            StoppingTest)
 from ._mesh_layers import LayeredMesh
 from ._mesh_sweep import LevelSweep
 from .backend import asnumpy, get_backend, resolve_device
@@ -77,6 +79,87 @@ def polygon_faces(mesh):
     order = np.lexsort([np.arctan2(d[:, 1], d[:, 0]), cell])
     start = np.concatenate([[0], np.cumsum(np.bincount(cell, minlength=mesh.n_cells))])
     return cell[order], face[order], sign[order], start
+
+
+class _MeshSNEngine(EigenEngine):
+    """:class:`MeshSNTransportSolver` under the shared outer iteration: fluxes
+    per point (cell, or corner), integrals with the point volumes."""
+
+    def __init__(self, solver, phi, mixed):
+        s, home = solver, solver.home
+        self.solver, self.phi, self.before, self.groups = s, phi, phi, range(s.G)
+        self.volume, self.measure = s.point_volume, s.point_volume.sum()
+        self.nsf, self.chi = ([x.reshape(-1)[home] for x in field] for field in (s.nsf, s.chi))
+        self.scatter = [[None if x is None else x.reshape(-1)[home] for x in row]
+                        for row in s.scatter]
+        self.order = list(self.groups)[::-1] if s.adjoint else list(self.groups)
+        self.has_coarse = s.outer_acceleration == "cmfd"
+        self.mixer = CoarseOuterMixer([x * self.volume for x in self.nsf]) if mixed else None
+
+    def integral(self, field):
+        return field @ self.volume
+
+    def source(self):
+        return sum(self.nsf[g] * self.phi[g] for g in self.groups)
+
+    def scale(self, factor):
+        self.phi = [p * factor for p in self.phi]
+
+    def external(self, g):
+        q = self.chi[g] * self.fission
+        for gf in self.groups:
+            if gf != g and self.scatter[gf][g] is not None:
+                q = q + self.scatter[gf][g] * self.phi[gf]
+        return q
+
+    def sweep(self, source, k, tol):
+        s = self.solver
+        self.k, self.fission, s._stalled = k, source / k, False
+        self.before, self.phi = self.phi, list(self.phi)
+        for g in self.order:
+            self.phi[g] = s._solve_group(g, self.external(g), self.before[g], tol)
+        return self.source()
+
+    def coarse(self, k, error):
+        """One more sweep per group gives a flux and currents in balance."""
+        s = self.solver
+        swept, currents = [], []
+        for g in self.groups:
+            q = self.external(g) + s._within(g, self.phi[g])
+            p, _, J, Jb = s._sweep(g, q, s._incoming[g], currents=True)
+            swept.append(p)
+            currents.append((J, Jb))
+        average = s._positive([s._cell_average(p) for p in swept], self.positive_tol)
+        if average is None:
+            return None
+        s._finish_currents(average, currents, self.k)
+        new, k, ok = s._cmfd(average, currents, self.k, self.order)
+        if not ok:
+            return None
+        # the corners keep their shape within a cell
+        self.phi = [p * (c / a)[s.home] for p, c, a in zip(swept, new, average)]
+        return self.source(), k
+
+    def change(self, factor):
+        """Largest change of a group flux over the largest flux of the group."""
+        out = 0.0
+        for new, old in zip(self.phi, self.before):
+            new = new * factor
+            out = max(out, np.max(np.abs(new - old)) / max(np.max(np.abs(new)), 1e-30))
+        return out
+
+    def mix_coarse(self, source, error):
+        if self.mixer is None:
+            return source
+        self.phi, _ = self.mixer(self.before, self.phi, error)
+        source = self.source()
+        factor = self.measure / self.integral(source)
+        self.scale(factor)
+        return source * factor
+
+    def coarse_rejected(self):
+        if self.mixer is not None:
+            self.mixer.reset()
 
 
 class MeshSNTransportSolver:
@@ -760,6 +843,36 @@ class MeshSNTransportSolver:
             return None
         return [np.maximum(np.abs(p), 1e-30) for p in average]
 
+    # garnet._eigen_driver in place of the loop of ``solve``: the same iterates
+    # to rounding. Private and temporary, until every method has moved.
+    _shared_eigen_driver = False
+
+    def _solve_shared(self, t0, sweeps0, phi, k, tol_k, tol_source, max_outer, verbose):
+        # the CMFD leaves the shape inside its cells (blocks, or mesh cells with
+        # a flux per corner) to the outers: mix those, on tighter group solves,
+        # whose error the mixing would take for a part of the outer map
+        mixed = self._block is not None or self.home.size > self.N
+        engine = _MeshSNEngine(self, phi, mixed)
+        engine.positive_tol = 0.01 * tol_k
+        source = engine.source()
+        factor = engine.measure / engine.integral(source)
+        engine.scale(factor)
+        out = EigenDriver(
+            engine, np,
+            tolerance=InnerTolerance(share=0.005 if mixed else 0.05,
+                                     floor=max(0.01 * tol_k, 1e-10), with_k=True),
+            stopping=StoppingTest(tol_k, tol_source,
+                                  inner_limit=np.nextafter(max(1e-8, tol_k), 0.0)),
+            mixing=SourceAnderson(6, np, guard="restart"),
+            max_outer=max_outer, verbose=verbose).solve(source * factor, k)
+        self.point_flux = np.stack(engine.phi)
+        flux = np.stack([self._cell_average(p) for p in engine.phi])
+        return SNResult(
+            k_eff=float(out.k), flux=flux, converged=out.converged and not self._stalled,
+            outer_iterations=out.outers, solve_seconds=time.perf_counter() - t0,
+            n_ordinates=self.M, k_history=[float(x) for x in out.k_history],
+            n_sweeps=self._sweep_count - sweeps0)
+
     def solve(self, tol_k: float = 1e-7, tol_source: float = 1e-6, max_outer: int = 500,
               verbose: bool = False, phi0=None) -> SNResult:
         """k-eigenvalue solve; ``phi0`` (G, n_cells) is a starting flux.
@@ -771,6 +884,8 @@ class MeshSNTransportSolver:
         phi, k = self._start()
         if phi0 is not None:
             phi, k = [np.array(p, float).reshape(-1)[home] for p in phi0], 1.0
+        if self._shared_eigen_driver:
+            return self._solve_shared(t0, sweeps0, phi, k, tol_k, tol_source, max_outer, verbose)
         nsf, chi = ([x.reshape(-1)[home] for x in field] for field in (self.nsf, self.chi))
         scat = [[None if s is None else s.reshape(-1)[home] for s in row]
                 for row in self.scatter]

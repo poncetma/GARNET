@@ -39,6 +39,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnderson,
+                            StoppingTest)
 from .backend import asnumpy, device_name, get_backend, synchronize
 from .capabilities import Unsupported
 from .linalg import get_linear_solver, neumann_preconditioner, pcg
@@ -1643,6 +1645,34 @@ def __getattr__(name):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+class _UnstructuredEngine(EigenEngine):
+    """:class:`UnstructuredDiffusionSolver` under the shared outer iteration."""
+
+    def __init__(self, solver, phi):
+        self.solver, self.phi = solver, phi
+        self.measure, self.inner_iterations = solver.mesh.n_cells, 0
+
+    def integral(self, field):
+        return self.solver.xp.sum(field)
+
+    def source(self):
+        return sum(nsf * phi for nsf, phi in zip(self.solver.nsf, self.phi))
+
+    def sweep(self, source, k, tol):
+        s, phi = self.solver, self.phi
+        for g in range(s.G):
+            q = s.chi[g] / k * source * s.area
+            for (gf, gt), sigma in s.scat.items():
+                if gt == g:
+                    q = q + sigma * phi[gf] * s.area
+            if s._noc is not None:              # lagged at the latest iterate
+                q = q - s._correction(g, phi[g])
+            phi[g], n = s._linsolve(s.ops[g].apply, q, phi[g], s.ops[g].inv_diag, s.xp,
+                                    rtol=tol, precond=s.preconds[g])
+            self.inner_iterations += n
+        return self.source()
+
+
 class UnstructuredDiffusionSolver:
     """Multigroup k-eigenvalue diffusion FV solver on an arbitrary Gmsh mesh.
 
@@ -1799,6 +1829,10 @@ class UnstructuredDiffusionSolver:
         """Explicit (non-orthogonal) part of the leakage of group g at flux phi."""
         return _mesh_correction(self._noc[g], self._nbr, phi)
 
+    # garnet._eigen_driver in place of the loop of ``solve``: the same iterates
+    # to rounding. Private and temporary, until every method has moved.
+    _shared_eigen_driver = False
+
     def solve(self, tol_k=1e-7, tol_source=1e-8, max_outer=1000,
               inner_rtol_floor=1e-11, anderson_depth=8, flux0=None,
               k_guess=1.0) -> MeshResult:
@@ -1825,6 +1859,20 @@ class UnstructuredDiffusionSolver:
         phi = ([xp.ones(n, dtype=self.dtype) for _ in range(G)] if flux0 is None
                else [xp.asarray(np.asarray(flux0)[g], dtype=self.dtype).copy()
                      for g in range(G)])
+        if self._shared_eigen_driver:
+            engine = _UnstructuredEngine(self, phi)
+            source = engine.source()
+            out = EigenDriver(
+                engine, xp, tolerance=InnerTolerance(floor=inner_rtol_floor),
+                stopping=StoppingTest(tol_k, tol_source, min_outers=5),
+                mixing=SourceAnderson(anderson_depth, xp, guard=None), max_outer=max_outer,
+            ).solve(source * (n / float(xp.sum(source))), k_guess)
+            synchronize(xp)
+            return MeshResult(
+                k_eff=out.k, flux=np.array([asnumpy(p) for p in engine.phi]),
+                converged=out.converged, outer_iterations=out.outers,
+                solve_seconds=time.perf_counter() - t0, device=self.device,
+                inner_iterations=engine.inner_iterations, k_history=out.k_history)
         k = float(k_guess)
         F = sum(self.nsf[g] * phi[g] for g in range(G))
         F = F * (n / float(xp.sum(F)))                    # normalize source, sum = n

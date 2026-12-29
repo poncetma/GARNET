@@ -99,7 +99,9 @@ import scipy.sparse as sp
 from scipy.linalg import solve_banded
 from scipy.sparse.linalg import factorized
 
-from ._coarse_cmfd import CoarseGroupFactor
+from ._coarse_cmfd import CoarseGroupFactor, CoarseOuterMixer
+from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnderson,
+                            StallGuard, StoppingTest)
 from .backend import asnumpy, get_backend, resolve_device
 from .capabilities import Unsupported
 from .linalg import gmres as gmres_dev
@@ -635,6 +637,84 @@ def _lattice_blocks(i, j, shape, b, whole=False):
     the lattice, or (``whole``) the last partial one part of its neighbour."""
     ni, nj = (max(1, n // b) if whole else -(-n // b) for n in shape[:2])
     return np.minimum(i // b, ni - 1) * nj + np.minimum(j // b, nj - 1)
+
+
+class _CartesianSNEngine(EigenEngine):
+    """:class:`SNTransportSolver` under the shared outer iteration. The fluxes
+    are scaled with the source, the incoming boundary fluxes too."""
+
+    def __init__(self, solver, drift):
+        s, xp = solver, solver.xp
+        self.solver, self.xp, self.drift, self.groups = s, xp, drift, range(s.G)
+        self.st, self.ss, self.nsf, self.chi = (
+            [xp.asarray(x[g]) for g in self.groups] for x in (s.st, s.ss_self, s.nsf, s.chi))
+        self.scatter = [[None if x is None else xp.asarray(x) for x in row]
+                        for row in s.scatter]
+        self.phi = [xp.ones((s.nx, s.ny)) for _ in self.groups]
+        self.before = self.phi
+        self.incoming = [s._zero_inc() for _ in self.groups]
+        self.measure = float(s.nx * s.ny)
+        self.has_coarse = s.outer_acceleration == "cmfd"
+        self.scaled_by = 1.0
+        self.mixer = None
+
+    def integral(self, field):
+        return float(field.sum())
+
+    def source(self):
+        return sum(self.nsf[g] * self.phi[g] for g in self.groups)
+
+    def scale(self, factor):
+        self.scaled_by *= factor
+        self.phi = [p * factor for p in self.phi]
+        self.incoming = [{side: x * factor for side, x in inc.items()} for inc in self.incoming]
+
+    def sweep(self, source, k, tol):
+        s = self.solver
+        self.k, self.fission = k, source / k
+        extra = None if self.drift is None else self.drift(self.fission)
+        self.before, new = self.phi, list(self.phi)
+        for g in self.groups:
+            q = self.chi[g] * self.fission
+            if extra is not None and np.ndim(extra[g]):
+                q = q + extra[g]
+            for gf in self.groups:              # Gauss-Seidel
+                if gf != g and self.scatter[gf][g] is not None:
+                    q = q + self.scatter[gf][g] * new[gf]
+            new[g], self.incoming[g] = s._solve_group(
+                q, self.ss[g], self.st[g], self.phi[g], self.incoming[g], tol, g)
+        self.phi = new
+        return self.source()
+
+    def coarse(self, k, error):
+        s = self.solver
+        phi, k, ok = s._cmfd_update(self.phi, self.incoming, self.fission, self.st, self.ss,
+                                    self.chi, self.scatter, self.k, error)
+        if self.mixer is None and s.cmfd_blocks > 1:
+            self.mixer = CoarseOuterMixer(self.nsf, self.xp)
+        if not ok:
+            return None
+        self.phi = phi
+        return self.source(), k
+
+    def change(self, factor):
+        """Largest change of a group flux over the largest flux."""
+        xp = self.xp
+        top = max(max(float(xp.max(p)) for p in self.phi), 1e-30)
+        return max(float(xp.max(xp.abs(a - b))) for a, b in zip(self.phi, self.before)) / top
+
+    def mix_coarse(self, source, error):
+        if self.mixer is None:
+            return source
+        self.phi, source = self.mixer(self.before, self.phi, error)
+        return source
+
+    def coarse_rejected(self):
+        if self.mixer is not None:
+            self.mixer.reset()
+
+    def coarse_switched_off(self, outer):
+        self.solver.cmfd_switched_off = outer
 
 
 class SNTransportSolver:
@@ -2001,6 +2081,32 @@ class SNTransportSolver:
         S_new, X = out
         return xp.asarray(S_new.reshape(asnumpy(S).shape)), X
 
+    # garnet._eigen_driver in place of the loop of ``solve``: the same iterates
+    # to rounding. Private and temporary, until every method has moved.
+    _shared_eigen_driver = False
+
+    def _solve_shared(self, t0, tol_k, tol_source, max_outer, verbose, drift):
+        sweeps0 = self._sweep_count
+        if self.cmfd_blocks != self.cmfd_coarsening:      # a former solve fell back
+            self.cmfd_blocks, self._ccmfd = self.cmfd_coarsening, None
+        engine = _CartesianSNEngine(self, drift)
+        cmfd = engine.has_coarse
+        out = EigenDriver(
+            engine, self.xp,
+            tolerance=InnerTolerance(share=0.05, floor=max(0.01 * tol_k, 1e-11), with_k=True),
+            # a loose boundary fixed point can pass for a converged k
+            stopping=StoppingTest(tol_k, tol_source,
+                                  inner_limit=np.nextafter(max(1e-8, tol_k), 0.0)),
+            # Anderson on the outers whose CMFD is rejected or switched off
+            mixing=SourceAnderson(6 if cmfd else 1, self.xp, guard="restart"),
+            stall=StallGuard(self.CMFD_STALL) if cmfd else None,
+            max_outer=max_outer, verbose=verbose).solve(engine.source(), 1.0)
+        return SNResult(
+            k_eff=out.k, flux=np.stack([asnumpy(p) / engine.scaled_by for p in engine.phi]),
+            converged=out.converged, outer_iterations=out.outers,
+            solve_seconds=time.perf_counter() - t0, n_ordinates=self.M,
+            k_history=out.k_history, n_sweeps=self._sweep_count - sweeps0)
+
     def solve(self, tol_k: float = 1e-7, tol_source: float = 1e-7,
               max_outer: int = 500, verbose: bool = False) -> SNResult:
         """Power iteration on the fission source until |dk| < tol_k and the
@@ -2015,6 +2121,8 @@ class SNTransportSolver:
         if drift is not None and self.outer_acceleration == "cmfd":
             raise Unsupported("precursor drift in the S_N eigenproblem: plain "
                               "power iteration only (no CMFD outer acceleration)")
+        if self._shared_eigen_driver:
+            return self._solve_shared(t0, tol_k, tol_source, max_outer, verbose, drift)
         st = [xp.asarray(self.st[g]) for g in range(G)]
         ss_self = [xp.asarray(self.ss_self[g]) for g in range(G)]
         nsf = [xp.asarray(self.nsf[g]) for g in range(G)]

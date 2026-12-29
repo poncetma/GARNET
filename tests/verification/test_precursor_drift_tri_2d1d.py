@@ -46,6 +46,10 @@ BETA6 = np.array([0.00021, 0.00141, 0.00127, 0.00255, 0.00074, 0.00027])
 LAM6 = np.array([0.0124, 0.0305, 0.111, 0.301, 1.14, 3.01])
 TIGHT = dict(tol_k=1e-12, tol_source=1e-11)
 STEADY = dict(tol_k=1e-11, tol_source=1e-10)
+# a start whose own error (moving fuel, triangles: 1e-9 to 1e-8 in the power of
+# the first steps with STEADY, and it varies between machines) is far below
+# what the powers are compared to
+START = dict(tol_k=1e-13, tol_source=1e-12)
 S3 = math.sqrt(3.0)
 
 
@@ -353,7 +357,8 @@ def test_triangular_2d1d_layers_are_the_2d_sn_engine_with_drift(axial):
     rows: the drift's stacked-layout index)."""
     mm, h = _tri_band()
     nz = 3
-    tight = dict(STEP, tol_step=1e-11)      # at 1e-10 the powers agree to 1.1e-9
+    # with tol_step 1e-10 the powers agree to 1.1e-9, with STEADY to 1.6e-9
+    tight = dict(STEP, tol_step=1e-11, steady_kwargs=START)
     at = _hot_at(mm)
     g2 = TriGrid(mm.shape, h, 1.0)
     flow2 = PrecursorFlow(g2, _velocity(g2, uy=30.0), fluid=mm == 0,
@@ -368,7 +373,7 @@ def test_triangular_2d1d_layers_are_the_2d_sn_engine_with_drift(axial):
                                     precursor_flow=flow3, axial_bc="reflective", n_polar=2,
                                     n_azi=8, axial_discretization=axial).solve(**tight)
     assert stacked.k0 == pytest.approx(two_d.k0, rel=1e-10)        # measured 1.2e-13
-    np.testing.assert_allclose(stacked.power, two_d.power, rtol=1e-9)   # 6.3e-11
+    np.testing.assert_allclose(stacked.power, two_d.power, rtol=1e-9)   # 5.4e-11
     np.testing.assert_allclose(np.asarray(stacked.precursor_outlet[-1]) * nz,
                                two_d.precursor_outlet[-1], rtol=1e-8)
 
@@ -430,7 +435,8 @@ def test_2d1d_axial_flow_null_transient_and_rest(kind, axial):
                                      axial_bc="vacuum", n_polar=2, n_azi=8,
                                      axial_discretization=axial).solve(
             t_end=0.3, dt=0.025, tol_step=tol, time=TimeControl(scheme="bdf2"),
-            steady_kwargs=STEADY)
+            # START is out of the Cartesian engine's reach (with the AMG CMFD)
+            steady_kwargs=START if kind == "triangular" else STEADY)
     plain, still, moving = run(None), run(0.0), run(40.0)
     if kind == "cartesian":
         assert still.k0 == plain.k0

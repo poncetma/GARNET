@@ -106,7 +106,7 @@ data. No external data is needed except where marked `ext`.
 | `test_tri_periodic.py` | periodic triangular lattices (diffusion, SP_N, SDP_N): the wrap faces are interior faces; GPU fused stencil | device |
 | `test_tri_prisms.py` | tri-z extrusion: slab limit, order, extruded-2D = 3D | |
 | `test_axial_diffusion.py` | independent column matrices, diffusion-operator equivalence, Robin slab convergence, mixed boundaries, conservative axial currents | |
-| `test_axial_nodal.py` | the axial nodal (NEM) solver against exact polynomials, the analytic bare slab and Richardson-extrapolated FD diffusion and SP3 columns; columns and a C5G7-3D corner with negative fluxes | |
+| `test_axial_nodal.py` | the axial nodal (NEM) solver against exact polynomials, the analytic bare slab and Richardson-extrapolated FD diffusion and SP3 columns | |
 | `test_drum_absorber.py` | drum absorber area fractions = exact annular-sector areas (lattice and HP-MR builders) | |
 | `test_raster_vectorized.py` | the vectorized rasterizer and drum-mix search equal the former scalar loops | |
 | `test_hex_lattice_build_cache.py` | `HexLattice.build()` drum-mix pre-filter and raster/mix cache change no array | |
@@ -175,6 +175,7 @@ data. No external data is needed except where marked `ext`.
 |---|---|---|
 | `test_solver_convergence.py` | SDP3 outer iterations on vacuum (BIBLIS) and albedo (IAEA-3D, FEMFFUSION layout) cores; power iteration stops on an error bound; excised cells carry no source | |
 | `test_wielandt.py` | Wielandt-shifted outer iteration (fixed and adaptive) leaves the eigenpair unchanged: diffusion, SP3/SP5/SDP3, triangular prisms, r-z, forward and adjoint; converges on an upscatter core where plain power iteration stops early | |
+| `test_eigen_driver.py` | the shared outer iteration (`garnet._eigen_driver`) against each solver's own loop on the cases of `tools/eigen_reference.py`: diffusion, SP_N and SDP_N bit for bit, Gmsh-mesh diffusion, Cartesian and mesh S_N to rounding; its parts alone (Anderson safeguard, Wielandt shift, stopping test, stall guard) | gpu |
 | `test_diffusion_cmfd.py` | coarse-mesh CMFD on the Cartesian diffusion eigen solver keeps the fine eigenpair | gpu |
 | `test_linalg_krylov.py` | GMRES/BiCGStab options: match CG on SPD systems through every solver entry point; solve a convection-dominated non-symmetric system where CG provably diverges; the non-symmetric cylindrical stencil equals the SPD-weighted one | |
 | `test_preconditioner.py` | the Neumann-polynomial preconditioner changes the CG path, not the solution | |
@@ -312,7 +313,6 @@ data. No external data is needed except where marked `ext`.
 | `test_model_cart2d1d_radial_bc.py` | `Model.set_boundary` reflective x/y faces through `steady`/`transient(method="sn-2d1d")`: symmetry halves and quarters (low and high faces) against the full model, k and flux to round-off (FD diffusion and nodal SP3 axial), the transient's reflective sweeps (batched and fused, per-ordinate source) against the unfolded vacuum sweep, the quarter's transient against the full one; the model route = the direct `CartSN2D1DSolver(radial_bc=)` call; refusals | gpu (one test) |
 | `test_model_refine.py` | `Model.refine`: structured solves under no and uniform splitting, order and balance across hanging nodes, what carries over | |
 | `test_lattice_refine_mesh.py` | `TriReactor.refine`, `HexLattice.refine_mesh`: the finer lattice under uniform splitting, convergence of a refined drum band | |
-| `test_mesh_block_lu.py` | LU preconditioner of mesh SP_N/SDP_N: its matrix against the operator, same k forward and adjoint, iterations with thin absorber cells | |
 | `test_mesh_moment_correction.py` | SP_N/SDP_N with the non-orthogonal correction and the coupled Marshak vacuum: linear exactness, exact transpose, order on triangles and hanging nodes, `MeshModel` steady and transient against the structured solvers | |
 | `test_tri_sn_corner_form.py` | `scb_form="corner"` of the triangular S_N engine: the mesh solver cell for cell, engines, prisms, P2, adjoint, refusals | device |
 | `test_mesh_sn_transient.py` | mesh S_N transients: one dense step, triangular engine, mirrors, step CMFD | device |

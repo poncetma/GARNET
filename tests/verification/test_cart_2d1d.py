@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 
 from garnet import Grid, Material
+from garnet.backend import asnumpy
 from garnet.cart_2d1d import CartSN2D1DSolver, CartesianPlanes
 from garnet.sn import SNTransportSolver
 
@@ -60,9 +61,9 @@ def test_batched_sweep_matches_the_single_plane_sweep():
                                     maps[k].reshape(nx, ny, 1), n_polar=2, n_azi=8,
                                     require_fissile=False)
             p_ref, _, (Jx, Jy) = ref._sweep(q[k], ref.st[g], ref._zero_inc(), currents=True)
-            np.testing.assert_allclose(phi[k], np.asarray(p_ref), rtol=1e-13, atol=1e-14)
+            np.testing.assert_allclose(asnumpy(phi[k]), asnumpy(p_ref), rtol=1e-13, atol=1e-14)
             for fam, ref_J in zip(J, (Jx[1:], -Jx[:-1], Jy[:, 1:], -Jy[:, :-1])):
-                np.testing.assert_allclose(np.asarray(fam)[k], np.asarray(ref_J),
+                np.testing.assert_allclose(asnumpy(fam)[k], asnumpy(ref_J),
                                            rtol=1e-12, atol=1e-14)
 
 
