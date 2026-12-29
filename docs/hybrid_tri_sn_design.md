@@ -1,5 +1,7 @@
 # Hybrid tri-Sₙ / tri-diffusion solver — design & steps
 
+> **Deprecated on 2026-12-29**: use S_N on the whole core.
+>
 > **Status: implemented** as `garnet.HybridTriSNDiffusionSolver`
 > (`garnet/hybrid_tri_sn.py`), following the steps below with the SCB drum scheme
 > and the interface net-current coupling. The limits are exact (empty mask =

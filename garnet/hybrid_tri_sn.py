@@ -1,5 +1,11 @@
 """Hybrid discrete-ordinates (S_N) / diffusion on the HP-MR triangular mesh.
 
+.. deprecated:: 2026-12-29
+    Use S_N on the whole core. This solver has its own power iteration without
+    CMFD and is 2-D and steady only, without adjoint or anisotropic scattering;
+    on the HP-MR (refine 6, 2x12) it took as long as full S_N and gave a drum
+    worth 13 % low, where diffusion was within 2 %.
+
 Runs full transport (S_N with the second-order SCB scheme) only in the
 control-drum cells and diffusion in the bulk, on the body-fitted hex/triangular
 core -- the triangular counterpart of the Cartesian ``HybridSNDiffusionSolver``
@@ -21,6 +27,7 @@ the tri diffusion solver, a full mask is tri-S_N. CPU/numpy reference.
 from __future__ import annotations
 
 import time
+import warnings
 
 import numpy as np
 import scipy.sparse as sp
@@ -123,6 +130,9 @@ class HybridTriSNDiffusionSolver:
                  mix_material=None, mix_weight=None,
                  acceleration: str = "dsa-gmres", coupling: str = "krylov",
                  engine: str | None = None, device: str = "auto"):
+        warnings.warn("HybridTriSNDiffusionSolver (method=\"hybrid-sn\") is deprecated and will be removed: solve the "
+                      "whole core with S_N (method=\"sn\"), which takes no longer and is more "
+                      "accurate, or with diffusion", DeprecationWarning, stacklevel=2)
         # acceleration applies to the coupling="schwarz" path only (the nested
         # drum-box within-group solves); default "dsa-gmres" there because the
         # Schwarz loop re-solves each warm-started box against a changing

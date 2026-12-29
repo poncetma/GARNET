@@ -1,5 +1,11 @@
 """Hybrid discrete-ordinates (S_N) / diffusion k-eigenvalue solver.
 
+.. deprecated:: 2026-12-29
+    Use S_N on the whole core. This solver has its own power iteration without
+    CMFD and is 2-D and steady only, without adjoint or anisotropic scattering;
+    on the HP-MR (refine 6, 2x12) it took as long as full S_N and gave a drum
+    worth 13 % low, where diffusion was within 2 %.
+
 Runs full transport (S_N) only where a mask marks it -- the strongly absorbing,
 steep-gradient control-drum cells -- and plain diffusion everywhere else, the
 S_N counterpart of the hybrid SP3/diffusion solver (``hybrid_mask=`` on the SPN
@@ -40,6 +46,7 @@ the GPU production path.
 from __future__ import annotations
 
 import time
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -75,6 +82,9 @@ class HybridSNDiffusionSolver:
                  n_polar: int = 3, n_azi: int = 12, bc: str = "vacuum",
                  acceleration: str = "dsa", coupling: str = "krylov",
                  device: str = "auto"):
+        warnings.warn("HybridSNDiffusionSolver (method=\"hybrid-sn\") is deprecated and will be removed: solve the "
+                      "whole core with S_N (method=\"sn\"), which takes no longer and is more "
+                      "accurate, or with diffusion", DeprecationWarning, stacklevel=2)
         if coupling not in ("krylov", "schwarz"):
             raise ValueError("coupling must be 'krylov' or 'schwarz'")
         self.coupling = coupling

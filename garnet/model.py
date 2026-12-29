@@ -2072,7 +2072,7 @@ class Model(_CoupledModel):
         simplified double-PN approximations ``"sdp1"``/``"sdp2"``/``"sdp3"``
         (equal-cost to SP3/SP5/SP7, more accurate than SPN in strongly
         heterogeneous media), ``"sn"`` (discrete ordinates, 2-D),
-        ``"hybrid-sn"`` (S_N in ``transport_region``, diffusion elsewhere) or
+        ``"hybrid-sn"`` (deprecated: S_N in ``transport_region``, diffusion elsewhere) or
         ``"sn-2d1d"`` (3-D: planar S_N per z layer, axial diffusion/SP_N,
         3-D CMFD).
         transport : :class:`garnet.SN` settings for the S_N methods,
@@ -2965,8 +2965,8 @@ class TriReactor(_CoupledModel):
         method : as :meth:`Model.steady`; ``"sn"`` runs the triangular S_N
         engine (2-D and prismatic, forward and adjoint, vacuum core edge only;
         a ``"periodic"`` lattice ``bc`` wraps it to a torus, CPU LU engine)
-        and ``"hybrid-sn"`` S_N in ``transport_region`` (material names or a
-        bool mask) with diffusion elsewhere (2-D). ``transport`` is a
+        and ``"hybrid-sn"`` (deprecated) S_N in ``transport_region`` (material
+        names or a bool mask) with diffusion elsewhere (2-D). ``transport`` is a
         :class:`garnet.SN`. ``"sn-2d1d"`` is 2D/1D transport on an extruded
         reactor (planar S_N per layer, axial diffusion/SP_N, 3-D CMFD;
         ``transport`` a :class:`garnet.SN2D1D`). With an SP_N/SDP_N method,

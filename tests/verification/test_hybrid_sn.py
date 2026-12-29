@@ -138,3 +138,20 @@ def test_krylov_coupling_matches_schwarz():
     assert r_s.converged and r_k.converged
     assert r_k.k_eff == pytest.approx(r_s.k_eff, abs=1e-6)
     assert sweeps_k * 3 < sweeps_s
+
+
+def test_the_hybrids_warn_that_they_are_deprecated():
+    """Both constructors; full S_N, which they point to, does not warn."""
+    import warnings
+
+    from garnet import HybridTriSNDiffusionSolver
+    from garnet.tri import TriGrid
+    grid, mats, mmap = _problem(n=6)[:3]
+    with pytest.warns(DeprecationWarning, match="whole core with S_N"):
+        HybridSNDiffusionSolver(grid, mats, material_map=mmap, n_polar=1, n_azi=4)
+    with pytest.warns(DeprecationWarning, match="whole core with S_N"):
+        HybridTriSNDiffusionSolver(TriGrid(shape=(2, 2, 2), side=1.0), mats[:1] if any(
+            mats[0].nu_sigma_f) else mats[1:2], n_polar=1, n_azi=6)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        SNTransportSolver(grid, mats, material_map=mmap, n_polar=1, n_azi=4)

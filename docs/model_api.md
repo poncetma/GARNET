@@ -1330,7 +1330,9 @@ changed behind your back. In short:
   diamond difference, isotropic scattering, with vacuum or reflective faces,
   one per face (no zero-flux or albedo law). It has no volume mix and no
   adjoint.
-- **`"hybrid-sn"`** is 2-D, forward and steady only. On a `TriReactor` the
+- **`"hybrid-sn"` is deprecated** (2026-12-29): use `"sn"` on the whole core. On
+  the HP-MR it takes as long and gives a drum worth 13 % low. It is 2-D,
+  forward and steady only. On a `TriReactor` the
   transport region must stay off the core edge unless `mask_bc` is vacuum;
   on a `Model` one law applies to every face, each region is a rectangle,
   and a region on a non-vacuum domain face raises (the S_N boxes take no
