@@ -53,6 +53,9 @@ the GPU the fused one-launch sweep of all planes,
 :meth:`~garnet.cart_2d1d.CartesianPlanes._sweep_wavefront_fused`, when
 ``CartesianPlanes.WAVEFRONT_ENGINE`` resolves to "fused" -- the GPU default
 since cs-2 --, else the vectorized wavefront). Isotropic scattering only.
+With ``scb_form="corner"`` the group solve above is one on the corner fluxes,
+time source, in-scatter and axial leakage by corner; the nodal closure and the
+CMFD see their cell means.
 The Cartesian planes' reflective radial sides (``radial_bc``, at most one per
 axis: a symmetry quarter) carry into the transient: its sweeps are the
 planes' staged reflective sweeps with the time source and the angular flux,
@@ -76,7 +79,7 @@ _PLANAR_DEFAULTS = dict(n_polar=3, n_azi=12, scheme="step", acceleration="dsa",
                         max_inner=800, engine=None, device="auto", lu_cache="all",
                         cmfd_solver="lu", graphs=True, scattering_order=0,
                         quadrature_check="raise", dsa_rtol=1e-4, dsa_maxiter=100,
-                        sweep="levels")
+                        sweep="levels", scb_form="cell")
 
 
 class _SteadyResult:
@@ -209,6 +212,9 @@ class _Engine2D1D:
                    otherwise="the 2D/1D transient takes isotropic scattering only")
         self.xp = p.xp if p.engine == "levels" else np
         self.levels = p.engine == "levels" and not self.cartesian
+        # the corner form of SCB: sources and axial leakage by corner, the
+        # corner fluxes in the stepper's state (TriSNTransportSolver.t_state0)
+        self.corner = getattr(p, "_corner", False)
         # Cartesian: the fused one-launch sweep (cs-2) or the batched
         # wavefront, fixed here for the engine's life: the angular flux the
         # stepper carries is in that sweep's layout (physical (M, nz, nx ny)
@@ -320,7 +326,12 @@ class _Engine2D1D:
         if self.cartesian:
             phi, J = p.sweep_currents_ang(g, q, q_ang)
         else:
-            phi, psi = self._sweep(g, q, q_ang, True, want_psi=True)
+            if self.corner:
+                p._corner_bind(state)
+                phi, psi = p._t_corner_sweep(g, q, psi_old, state,
+                                             other=self._corner_leakage(g, state["phi"][g]))
+            else:
+                phi, psi = self._sweep(g, q, q_ang, True, want_psi=True)
             J = (p._currents_from_psi_dev(psi.reshape(-1)) if self.levels
                  else p._currents_from_psi(g, psi.reshape(-1)))
         phi = asnumpy(phi).reshape(-1)
@@ -378,6 +389,7 @@ class _Engine2D1D:
                 and getattr(given.planar, "xp", None) is getattr(mine.planar, "xp", None))
         if same:
             p, q = given.planar, mine.planar
+            same = getattr(p, "_corner", False) == getattr(q, "_corner", False)
             for name in ("w", "mu", "eta"):
                 same = same and np.array_equal(np.asarray(asnumpy(getattr(p, name))),
                                                np.asarray(asnumpy(getattr(q, name))))
@@ -413,7 +425,11 @@ class _Engine2D1D:
             self.planar.t_setup(theta)
 
     def t_state0(self):
-        return [None] * self.G
+        return self.planar.t_state0() if self.corner else [None] * self.G
+
+    def _corner_leakage(self, g, phi):
+        """Minus the axial leakage of the corner fluxes ``phi`` (None: none yet)."""
+        return None if phi is None else self.s2d._corner_couple(g)(phi)
 
     def t_seed_psi(self, g, src, state):
         """The steady seed: one sweep of the converged steady source, axial
@@ -426,8 +442,46 @@ class _Engine2D1D:
             sweep = _cartesian_sweep_fused if self.fused_sweep else _cartesian_sweep
             _, psi = sweep(self.base, g, flat + couple(phi), None, True)
             return psi, state
+        if self.corner:
+            b = self.base
+            state["phi"][g] = b._cphi[g].copy()
+            return b.steady_psi(g, flat + couple(phi),
+                                other=self._corner_leakage(g, b._cphi[g])), state
         psi, state = self.base.t_seed_psi(g, flat + couple(phi), state)
         return psi, state
+
+    def _solve_group_corner(self, g, q, psi_old, rtol, phi0, state):
+        """:meth:`t_solve_group` on the corner fluxes: the same Krylov solve,
+        DSA on the cell means."""
+        from .linalg import fgmres
+        p, xp = self.planar, self.xp
+        p._corner_bind(state)
+        c0, couple, fac = p._cfield(p.ss_self[g]), self.s2d._corner_couple(g), self._dsa3d(g)
+        q = p._corner_source(g, q)
+
+        def sweep(src, timed):
+            q_time = p._corner_time_source(g, psi_old) if timed else None
+            phi, _, psi = p._corner_sweep(g, src, None, q_time)
+            return phi, psi
+
+        def apply(x):
+            self.inner_products += 1
+            return x - sweep(c0 * x + couple(x), False)[0]
+
+        def precond(v):
+            if fac is None:
+                return v
+            return v + p._corner_spread(xp.asarray(fac(p._corner_mean(c0 * v + couple(v)))))
+        b = sweep(q, True)[0]
+        x0 = state["phi"][g]
+        if x0 is None:
+            x0 = b if phi0 is None else p._corner_spread(
+                xp.asarray(phi0, dtype=float).reshape(-1))
+        x, _ = fgmres(apply, b, x0, None, xp, rtol=max(min(rtol, 1e-4) * 1e-2, 1e-14),
+                      maxiter=p.max_inner, precond=precond, restart=30, raise_on_fail=False)
+        _, psi = sweep(q + c0 * x + couple(x), True)
+        state["phi"][g] = x
+        return p._corner_mean(x), psi.reshape(p.M, p._scb["K"], p._nco).copy()
 
     def t_solve_group(self, g, qext, psi_old, rtol, phi0, state):
         """One group's within-step solve, axial leakage implicit (module
@@ -444,6 +498,9 @@ class _Engine2D1D:
             self._step_marker = psi_old
             self._refit_nodal_drift()
         q = xp.asarray(qext, dtype=float).reshape(-1)
+        if self.corner:
+            x, psi = self._solve_group_corner(g, q, psi_old, rtol, phi0, state)
+            return self._keep_flux(g, x), psi, state
         c0 = xp.asarray(self.planar.ss_self[g]).reshape(-1)
         couple = self.s2d._neighbour_coupling(g, xp)
         fac = self._dsa3d(g)
@@ -463,12 +520,16 @@ class _Engine2D1D:
                       raise_on_fail=False)
         q_ang = self._time_source(g, psi_old)            # (the level sweeps reuse a buffer)
         _, psi = self._sweep(g, q + c0 * x + couple(x), q_ang, True, want_psi=True)
+        return self._keep_flux(g, x), psi, state
+
+    def _keep_flux(self, g, x):
+        """Record the group's new flux for the nodal closure; in the layout."""
         if self._phi_now is None:
             self._phi_now = [None] * self.G
         self._phi_now[g] = asnumpy(x).copy()
         if self.s2d.axial_nodal is not None:
             self.transient._nodal_state["phi"] = list(self._phi_now)
-        return x.reshape(self.layout), psi, state
+        return x.reshape(self.layout)
 
     def t_local_source(self, g, phi_g):
         """-L_z phi_g with this engine's axial operator: material-dependent
@@ -507,7 +568,14 @@ class _Engine2D1D:
         +9 % step, whatever tol_step.)"""
         if self._phi_now is not None:
             self._phi_now = [None if f is None else f * factor for f in self._phi_now]
+        if self.corner:
+            self.planar.t_scale(state, factor)
         self._save_nodal()
+
+    def t_prolong(self, state, phi_old, phi_new):
+        """The step CMFD changed the cell fluxes: the corner fluxes follow."""
+        if self.corner:
+            self.planar.t_prolong(state, phi_old, phi_new)
 
     def _amplitude(self):
         """Sum of the scalar flux over cells and groups."""

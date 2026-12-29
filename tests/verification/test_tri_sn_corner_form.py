@@ -204,11 +204,7 @@ def test_refusals(core):
         _solver(reactor, scheme="step")
     with pytest.raises(ValueError, match="fused"):
         _solver(reactor, engine="levels", sweep="fused")
-    solver = _solver(reactor, engine="levels")
-    result = solver.solve()
-    for call in (solver._t_check, lambda: solver.steady_psi(0, result.flux[0])):
-        with pytest.raises(Unsupported, match="scb_form"):
-            call()
+    result = _solver(reactor, engine="levels").solve()
     k = reactor.steady("sn", device="cpu", transport=SN(scheme="scb"),
                        solver_kwargs={"scb_form": "corner"}).k_eff
     assert k == pytest.approx(result.k_eff, rel=1e-6)

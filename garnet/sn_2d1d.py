@@ -223,6 +223,11 @@ class TriSN2D1DSolver:
                       level-sweep implementation (levels engine only;
                       :mod:`garnet._fused_sweep`).
 
+    scb_form        : "cell" (default) or "corner", the form of SCB on the
+                      planes (:class:`~garnet.tri_sn.TriSNTransportSolver`).
+                      With "corner" the axial leakage too is that of every
+                      corner; its cell mean is the leakage of the cell flux.
+
     Radial boundaries are vacuum: the stacked layout relies on it. The active
     footprint must be the same in every layer; materials may vary by layer.
     """
@@ -237,7 +242,7 @@ class TriSN2D1DSolver:
 
     def __init__(self, grid: TriGrid, materials, material_map=None, *, active=None,
                  axial_bc="vacuum", n_polar: int = 3, n_azi: int = 12,
-                 scheme: str = "step", engine: str | None = None,
+                 scheme: str = "step", scb_form: str = "cell", engine: str | None = None,
                  device: str = "auto", acceleration: str = "dsa",
                  max_inner: int = 800, scattering_order: int = 0,
                  axial_diffusion: str = "auto", axial_coupling: str = "implicit",
@@ -388,7 +393,7 @@ class TriSN2D1DSolver:
         # ---- stacked planar problem -------------------------------------
         self.planar = self._make_planar(
             mats, s_map, s_active, s_mix, s_weight,
-            dict(n_polar=n_polar, n_azi=n_azi, scheme=scheme,
+            dict(n_polar=n_polar, n_azi=n_azi, scheme=scheme, scb_form=scb_form,
                  acceleration=acceleration, max_inner=max_inner, engine=engine,
                  device=device, lu_cache=lu_cache, cmfd_solver=cmfd_solver,
                  graphs=graphs, scattering_order=scattering_order,
@@ -675,6 +680,71 @@ class TriSN2D1DSolver:
         self.inner_iterations += its
         x = asnumpy(x)
         return x[:N].copy(), x[N:].reshape(J, N).copy()
+
+    def _corner_couple(self, g):
+        """:meth:`_neighbour_coupling` on the corner fluxes (K nc,): every
+        corner of a triangle is a column of its own under the axial operator
+        of its cell. The operator is linear, so the mean over the corners is
+        the leakage of the cell flux, the one the CMFD holds."""
+        p = self.planar
+        xp, couple = p._cxp, self._neighbour_coupling(g, p._cxp)
+
+        def apply(x):
+            x = x.reshape(-1, p._nco)
+            out, cell = xp.empty_like(x), xp.zeros(p.N)
+            for c in range(p._nco):
+                cell[p._cac] = x[:, c]
+                out[:, c] = couple(cell)[p._cac]
+            return out.reshape(-1)
+        return apply
+
+    def _solve_group_krylov_corner(self, g, q, tol):
+        """:meth:`_solve_group_krylov` with the source of every corner
+        (``scb_form="corner"``): the unknowns are the planar solver's corner
+        fluxes (and moments), DSA corrects their cell means. ``q`` (K nc,)
+        holds all but the within-group sources. Updates the corner state and
+        returns the cell flux (host)."""
+        from .backend import asnumpy
+        from .linalg import fgmres
+        p = self.planar
+        xp, n = p._cxp, q.size
+        c0, couple = p._cfield(p.ss_self[g]), self._corner_couple(g)
+        fac = (self._dsa3d_factor(g) if p.acceleration in ("dsa", "dsa-gmres") else None)
+        J = len(p._mom_l) if p._aniso else 0
+        selfl = [(j, p._cfield(p._scat_l[l - 1][g][g])) for j, l in enumerate(p._mom_l)
+                 if p._scat_l[l - 1][g][g] is not None] if J else []
+
+        def scattering(x):
+            return c0 * x[:n] + couple(x[:n])
+
+        def sweep(src, S):
+            phi, mom, _ = p._corner_sweep(g, src, S)
+            return phi if not J else xp.concatenate([phi, mom.ravel()])
+
+        def apply(x):
+            S = None
+            if J:
+                S, mom = xp.zeros((J, n)), x[n:].reshape(J, n)
+                for j, c in selfl:
+                    S[j] = c * mom[j]
+            return x - sweep(scattering(x), S)
+
+        def precond(v):
+            if fac is None:
+                return v
+            out = v.copy()
+            out[:n] += p._corner_spread(xp.asarray(fac(p._corner_mean(scattering(v)))))
+            return out
+
+        S_ext = p._corner_moment_source(g, exclude_self=True) if J else None
+        x0 = p._cphi[g] if not J else xp.concatenate([p._cphi[g], p._cmom[g].ravel()])
+        x, its = fgmres(apply, sweep(q, S_ext), x0, None, xp, rtol=min(tol, 1e-4),
+                        maxiter=p.max_inner, precond=precond, restart=30, raise_on_fail=False)
+        self.inner_iterations += its
+        p._cphi[g] = x[:n].copy()
+        if J:
+            p._cmom[g] = x[n:].reshape(J, n).copy()
+        return asnumpy(p._corner_mean(p._cphi[g]))
 
     def _dsa3d_factor(self, g):
         """DSA for the coupled within-group operator I - T (Sigma_s,gg - L_z):
@@ -1055,6 +1125,39 @@ class TriSN2D1DSolver:
                                                for g in range(self.G)]))
         return [chi_eff[g].reshape(-1) for g in range(self.G)]
 
+    def _corner_current_sweeps(self, fission, chi, scat, leak, single):
+        """One planar sweep per group with the source of every corner, for the
+        CMFD: per group the cell flux, the radial face currents and the cells
+        whose source is negative. The corner state becomes that of the sweeps,
+        group by group with ``single`` (``inner="sweep"``), else at the end."""
+        from .backend import asnumpy
+        p = self.planar
+        out, cphi, cmom = [], list(p._cphi), list(p._cmom or [])
+        for g in range(self.G):
+            for _ in range(self.inner_sweeps if single else 1):
+                q = (p._corner_external(g, fission, chi, scat)
+                     + p._cfield(p.ss_self[g]) * p._cphi[g])
+                if leak[g] is None:
+                    q = q + self._corner_couple(g)(p._cphi[g])
+                else:
+                    q = q + leak[g]
+                S = p._corner_moment_source(g, exclude_self=False) if p._aniso else None
+                phi, mom, psi = p._corner_sweep(g, q, S)
+                if single:
+                    p._cphi[g] = phi
+                    if p._aniso:
+                        p._cmom[g] = mom
+            cphi[g] = phi
+            if p._aniso:
+                cmom[g] = mom
+            J6 = (p._currents_from_psi_dev(psi.reshape(-1)) if p.engine == "levels"
+                  else p._currents_from_psi(g, psi.reshape(-1)))
+            out.append((asnumpy(p._corner_mean(phi)), J6, asnumpy(p._corner_mean(q)) < 0.0))
+        p._cphi = cphi
+        if p._aniso:
+            p._cmom = cmom
+        return out
+
     def _solve(self, tol_k, tol_source, max_outer, verbose, relaxation):
         t0 = time.perf_counter()
         p = self.planar
@@ -1073,7 +1176,10 @@ class TriSN2D1DSolver:
         ss = [p.ss_self[g].reshape(-1) for g in range(G)]
         scat = [[None if p.scatter[gf][g] is None else p.scatter[gf][g].reshape(-1)
                  for g in range(G)] for gf in range(G)]
-        aniso = p._aniso
+        corner = getattr(p, "_corner", False)
+        aniso = p._aniso and not corner          # the corner form holds its moments
+        if corner:
+            p._corner_start(phi)
         if aniso:
             mom = [np.zeros((len(p._mom_l), N)) for _ in range(G)]
         fiss = sum(nsf[g] * phi[g] for g in range(G))
@@ -1094,11 +1200,13 @@ class TriSN2D1DSolver:
             fs = fiss / k
             if chi_material is not None:
                 chi = self._apply_spectrum(self._drift_spectrum(chi_material, fs), chi_material)
+                if corner:
+                    p._cfield_cache.clear()            # holds the former spectrum
             tol = min(1e-3, max(0.05 * prev_rel, 0.01 * tol_k, 1e-10))
             ta = time.perf_counter()
             phi_L = [x.copy() for x in phi] if outer == 1 else [
                 a + relaxation * (b - a) for a, b in zip(phi_L, phi)]
-            if self.axial_coupling == "implicit":
+            if self.axial_coupling == "implicit" or corner:
                 # the whole axial operator acts inside the within-group solve
                 leak = np.zeros((G, N))
             else:
@@ -1109,7 +1217,24 @@ class TriSN2D1DSolver:
             q_used = [None] * G
             tg = time.perf_counter()
             single = self.inner == "sweep"
+            if corner:
+                corner_in = list(p._cphi)
+                corner_fs = p._corner_fission(fs, nsf)
+                corner_leak = [None] * G
+                if self.axial_coupling == "lagged":
+                    corner_L = corner_in if outer == 1 else [
+                        a + relaxation * (b - a) for a, b in zip(corner_L, corner_in)]
+                    corner_leak = [self._corner_couple(g)(corner_L[g]) for g in range(G)]
             for g in range(G if not single else 0):
+                if corner:
+                    if self.inner == "krylov":
+                        q = p._corner_external(g, corner_fs, chi, scat)
+                        phi_new[g] = self._solve_group_krylov_corner(
+                            g, q if corner_leak[g] is None else q + corner_leak[g], tol)
+                    else:
+                        phi_new[g] = p._solve_group_corner(g, corner_fs, chi, scat, tol,
+                                                           extra=corner_leak[g])
+                    continue
                 q = chi[g] * fs - leak[g]
                 for gf in range(G):
                     if gf != g and scat[gf][g] is not None:
@@ -1143,7 +1268,14 @@ class TriSN2D1DSolver:
             phi_h, facs = [None] * G, [None] * G
             cmfd_inputs = [None] * G
             negative_mask = np.zeros(N, bool)
-            for g in range(G):
+            if corner:
+                swept = self._corner_current_sweeps(corner_fs, chi, scat, corner_leak, single)
+                for g, (ps, J6, low) in enumerate(swept):
+                    negative_mask |= act & low
+                    cmfd_inputs[g], phi_h[g] = (ps, J6, None), ps
+                    if single:
+                        phi_new[g] = ps
+            for g in range(G) if not corner else ():
                 for rep in range(self.inner_sweeps if single else 1):
                     q = chi[g] * fs - leak[g]
                     for gf in range(G):
@@ -1242,6 +1374,11 @@ class TriSN2D1DSolver:
             dk = abs(k_new - k)
             rel = max(float(np.max(np.abs(phi_new[g] - phi[g])))
                       / max(float(np.max(np.abs(phi_new[g]))), 1e-30) for g in range(G))
+            if corner:
+                p._corner_follow(phi_new)
+                rel = max(rel, max(float(p._cxp.max(p._cxp.abs(a - b)))
+                                   / max(float(p._cxp.max(p._cxp.abs(a))), 1e-30)
+                                   for a, b in zip(p._cphi, corner_in)))
             phi, k = phi_new, k_new
             if aniso:
                 mom = mom_new

@@ -65,10 +65,12 @@ The work plan and its rationale are in
   triangle's corners on its internal faces: second order, where the default
   form ("cell", unchanged) is first order on fine meshes and thousands of pcm
   low on coarse ones. Steady, forward and adjoint, LU and level engines, CPU and
-  GPU, P_L included; not in transients, 2D/1D, the hybrid or the fused sweep.
+  GPU, P_L included; also in triangular 2D/1D (`TriSN2D1DSolver(scb_form=)`) and in
+  the transients of both; not in the hybrid or the fused sweep.
   From a model: `solver_kwargs={"scb_form": "corner"}`
   ([docs](docs/mesh_solvers.md#mesh-s_n),
-  tests/verification/test_tri_sn_corner_form.py).
+  tests/verification/test_tri_sn_corner_form.py, test_tri_2d1d_corner_form.py,
+  test_corner_form_transient.py).
 
 - **2D/1D on refined planes:** `MeshModel.steady` and `.transient` take
   `method="sn-2d1d"` on 3-D meshes of whole layers, hanging nodes included
@@ -758,6 +760,15 @@ The work plan and its rationale are in
   sympy, for the symbolic re-derivation of the SDP_N coefficient tables;
   their numeric checks, and a tight SDP2 eigenvalue pin, run without it.
 
+### Deprecated (warn now, removed in a later release)
+
+- **The hybrid S_N/diffusion solvers** (`HybridSNDiffusionSolver`,
+  `HybridTriSNDiffusionSolver`, `method="hybrid-sn"`): use `method="sn"`. They
+  are 2-D and steady only, have no CMFD, and on the HP-MR (refine 6, 2x12, CPU)
+  took as long as full S_N (17-19 s against 18 s a solve) with a drum worth of
+  2318 pcm against 2656 (diffusion: 2705, below 1 s). `hybrid_mask=` of the
+  SP_N/SDP_N solvers is not affected.
+
 ### Removed
 
 - **`garnet.sn_2d1d.SN2D1DSolver`** (the CPU 2D/1D prototype, with
@@ -804,6 +815,11 @@ The work plan and its rationale are in
   doubled if needed: C5G7 2-D with 1 or 3 cells per pin takes 11 and 8 outers
   instead of 51 and 44, and a 50 ms C5G7-TD step at 1 cell per pin converges in
   8 sweeps where it did not in 100. Same converged answer
+  (tests/verification/test_cartesian_cmfd_coarsening.py).
+- **Cartesian S_N, CMFD blocks at the edge:** where a negative flux makes the
+  CMFD go on with blocks of 3 x 3 cells or more, a narrow strip left at the
+  edge of the core now joins its neighbours. C5G7 cut to 49 x 49 pins: 14
+  outers instead of 72, same k
   (tests/verification/test_cartesian_cmfd_coarsening.py).
 - **Mesh SP_N/SDP_N did not converge with very thin cells** (SP5 and SDP_N on
   the HP-MR with 48 rings in the B4C arc: "GMRES failed to converge"). 2-D
