@@ -197,21 +197,40 @@ PERTURBATIONS = {"down-transfer": dict(transfer={(0, 2): 1.0}),
                             for c in ("upscatter", "nu-fission")])
 def test_first_order_perturbation_with_the_adjoint_is_second_order_accurate(scheme, case):
     sf, rf = _base(scheme, False)
-    _, ra = _base(scheme, True)
-    errors = _first_order_errors(scheme, PERTURBATIONS[case], sf, rf, ra)
+    sa, ra = _base(scheme, True)
+    errors = _first_order_errors(scheme, PERTURBATIONS[case], sf, rf, ra, sa=sa)
     assert errors[1] < 1.2e-3
     assert errors[0] / errors[1] == pytest.approx(10.0, rel=0.05)      # second order
 
 
-def _first_order_errors(scheme, perturbation, sf, rf, ra, epsilons=(1e-3, 1e-4)):
+def test_corner_form_needs_the_corner_products():
+    """The products of the cell means miss the shape inside the triangles:
+    the estimate keeps an error of 0.2 % or more whatever the perturbation."""
+    sf, rf = _base("scb", False)
+    sa, ra = _base("scb", True)
+    cells = _first_order_errors("scb", PERTURBATIONS["upscatter"], sf, rf, ra)
+    assert cells[0] / cells[1] < 3.0
+
+
+def _first_order_errors(scheme, perturbation, sf, rf, ra, epsilons=(1e-3, 1e-4), sa=None):
     """Relative error of -<phi+, (dS + dF/k) phi> / <phi+, F phi> against the
-    direct change of 1/k, for the perturbation scaled by each epsilon."""
+    direct change of 1/k, for the perturbation scaled by each epsilon. ``sa``:
+    the adjoint solver, for the products per corner of the corner form."""
     G = sf.G
-    phi = [np.asarray(rf.flux[g]).reshape(-1) for g in range(G)]
-    adj = [np.asarray(ra.flux[g]).reshape(-1) for g in range(G)]
+    if sa is not None and sf._corner:
+        phi, adj = sf._cphi, sa._cphi
+
+        def cells(x):
+            return sf._cfield(np.asarray(x).reshape(-1))
+    else:
+        phi = [np.asarray(rf.flux[g]).reshape(-1) for g in range(G)]
+        adj = [np.asarray(ra.flux[g]).reshape(-1) for g in range(G)]
+
+        def cells(x):
+            return np.asarray(x).reshape(-1)
     lam = 1.0 / rf.k_eff
-    fission = sum(sf.nsf[g].reshape(-1) * phi[g] for g in range(G))
-    denom = sum((adj[g] * sf.chi[g].reshape(-1) * fission).sum() for g in range(G))
+    fission = sum(cells(sf.nsf[g]) * phi[g] for g in range(G))
+    denom = sum((adj[g] * cells(sf.chi[g]) * fission).sum() for g in range(G))
     errors = []
     for eps in epsilons:
         scaled = {k: {i: eps * v for i, v in d.items()} for k, d in perturbation.items()}
@@ -219,15 +238,15 @@ def _first_order_errors(scheme, perturbation, sf, rf, ra, epsilons=(1e-3, 1e-4))
         assert np.allclose(sp.st, sf.st)                  # only isotropic terms change
         dS = 0.0
         for gt in range(G):
-            acc = (sp.ss_self[gt] - sf.ss_self[gt]).reshape(-1) * phi[gt]
+            acc = cells(sp.ss_self[gt] - sf.ss_self[gt]) * phi[gt]
             for gf in range(G):
                 if gf != gt:
                     new = 0.0 if sp.scatter[gf][gt] is None else sp.scatter[gf][gt]
                     old = 0.0 if sf.scatter[gf][gt] is None else sf.scatter[gf][gt]
-                    acc = acc + np.asarray(new - old).reshape(-1) * phi[gf]
+                    acc = acc + cells(np.broadcast_to(new - old, sf.nsf[0].shape)) * phi[gf]
             dS += (adj[gt] * acc).sum()
-        dfission = sum((sp.nsf[g] - sf.nsf[g]).reshape(-1) * phi[g] for g in range(G))
-        dF = sum((adj[g] * sf.chi[g].reshape(-1) * dfission).sum() for g in range(G))
+        dfission = sum(cells(sp.nsf[g] - sf.nsf[g]) * phi[g] for g in range(G))
+        dF = sum((adj[g] * cells(sf.chi[g]) * dfission).sum() for g in range(G))
         predicted = -(dS + lam * dF) / denom
         direct = 1.0 / rp.k_eff - lam
         errors.append(abs(predicted - direct) / abs(direct))

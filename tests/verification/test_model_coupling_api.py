@@ -154,8 +154,8 @@ def test_stepper_inputs_reach_the_materials():
 
 
 @pytest.mark.parametrize("kw,error,match", [
-    (dict(method="sp3", time=TimeControl(adaptive=AdaptiveFTM())), NotImplementedError,
-     "diffusion only"),
+    (dict(method="sn", time=TimeControl(adaptive=AdaptiveFTM())), NotImplementedError,
+     "FTM"),
     (dict(method="sp3", time=TimeControl(scheme="bdf3", startup="graded")), ValueError,
      "stepper.restart"),
     (dict(initial_steady=object()), TypeError, "solver Result"),

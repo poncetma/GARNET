@@ -118,3 +118,26 @@ def test_gpu(method):
         pytest.skip("no GPU")
     core = _core(DELAYED, method)
     np.testing.assert_allclose(_run(core, method, device="gpu"), _run(core, method), rtol=2e-8)
+
+
+def test_without_the_step_cmfd_the_source_is_iterated_per_corner(monkeypatch):
+    """Iterating on the cell source alone leaves the shape inside the triangles
+    to a lag that the Anderson mixing does not see: 46 sweeps for the first step
+    here against 24, the cell form 14. The same power."""
+    from garnet import TransientSNSolver, TriSNTransportSolver
+    from garnet import sn_stepper
+    from test_precursor_drift_tri_2d1d import KIN2, MATS, STEP, _hot_at, _tri_band
+    from garnet.tri import TriGrid
+    mm, h = _tri_band()
+    at = _hot_at(mm)
+
+    def step():
+        return TransientSNSolver(
+            TriGrid(mm.shape, h, 1.0), lambda t: (MATS, at(t)), KIN2,
+            engine_cls=TriSNTransportSolver, bc="vacuum", device="cpu", scheme="scb",
+            n_polar=2, n_azi=8).solve(**dict(STEP, t_end=STEP["dt"]))
+    good = step()
+    monkeypatch.delattr(TriSNTransportSolver, "t_corner_source")      # the cell source
+    cells = step()
+    assert good.step_iterations[0] <= 30 and cells.step_iterations[0] >= 40
+    assert good.power[-1] == pytest.approx(cells.power[-1], rel=1e-8)

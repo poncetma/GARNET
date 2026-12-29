@@ -3253,8 +3253,11 @@ class TriSNTransportSolver:
 
     def _corner_shape(self, nsf):
         """The current corner fluxes' production over its cell mean (1 where
-        the cell has none)."""
+        the cell has none), or the one a time step's source imposes
+        (:meth:`t_corner_impose`)."""
         xp = self._cxp
+        if self._cshape is not None:
+            return self._cshape
         shape = sum(self._cfield(nsf[g]) * self._cphi[g] for g in range(self.G)
                     if self._cphi[g] is not None)
         if np.ndim(shape) == 0:                  # no corner flux yet
@@ -3495,6 +3498,32 @@ class TriSNTransportSolver:
         state[0]["phi"][:] = self._cphi
         state[0]["mom"] = self._cmom
         return phi, mixer
+
+    #: shape of the production inside the cells imposed by t_corner_impose
+    _cshape = None
+
+    def t_corner_source(self, state, S):
+        """The cell fission source ``S`` on the corners, (K nc,), with the shape
+        of the time step's corner fluxes: its cell mean is ``S``."""
+        self._corner_bind(state[0])
+        return (self._corner_spread(self._cxp.asarray(S, dtype=float).reshape(-1))
+                * self._corner_shape(self.nsf))
+
+    def t_corner_impose(self, S_corner):
+        """Solve the next groups with the shape of ``S_corner`` inside the cells
+        (None: that of the latest corner fluxes again)."""
+        if S_corner is None:
+            self._cshape = None
+            return
+        xp = self._cxp
+        S_corner = xp.asarray(S_corner)
+        mean = self._corner_spread(self._corner_mean(S_corner))
+        ok = xp.abs(mean) > 1e-300
+        self._cshape = xp.where(ok, S_corner / xp.where(ok, mean, 1.0), 1.0)
+
+    def t_corner_cell(self, S_corner):
+        """Cell means (N,) of a corner source."""
+        return self._corner_mean(self._cxp.asarray(S_corner))
 
     def t_corner_change(self, state, before):
         """Relative change of the corner production from ``before``, both

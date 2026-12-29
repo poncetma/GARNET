@@ -56,7 +56,7 @@ import time
 import numpy as np
 
 from ._kinetics import DelayedEmission
-from .backend import synchronize
+from .backend import asnumpy, synchronize
 from .capabilities import Unsupported
 from .kinetics_stepper import KineticsStepper
 from ._step_kernel import FixedPointDriver
@@ -200,7 +200,13 @@ class SDPNTransientStepper(KineticsStepper):
         return int(self._step_orders[-1])
 
     def error_weights(self):
-        return self._vol_w
+        """Cell volumes, zero outside the core: the flux there is round-off,
+        which a relative error norm would take for an error."""
+        active = getattr(self.solver, "active", None)
+        if active is None:
+            return self._vol_w
+        w = self.xp.asarray(asnumpy(active), dtype=self.solver.dtype)
+        return w if self._vol_w is None else w * self._vol_w
 
     def merge_steps(self, count: int, width: float) -> None:
         """The last ``count`` recorded steps are one accepted step of ``width``

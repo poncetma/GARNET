@@ -353,19 +353,20 @@ def test_triangular_2d1d_layers_are_the_2d_sn_engine_with_drift(axial):
     rows: the drift's stacked-layout index)."""
     mm, h = _tri_band()
     nz = 3
+    tight = dict(STEP, tol_step=1e-11)      # at 1e-10 the powers agree to 1.1e-9
     at = _hot_at(mm)
     g2 = TriGrid(mm.shape, h, 1.0)
     flow2 = PrecursorFlow(g2, _velocity(g2, uy=30.0), fluid=mm == 0,
                           loop=ExternalLoop(transit_time=2.0))
     two_d = TransientSNSolver(g2, lambda t: (MATS, at(t)), KIN2, engine_cls=TriSNTransportSolver,
                               bc="vacuum", device="cpu", precursor_flow=flow2,
-                              n_polar=2, n_azi=8).solve(**STEP)
+                              n_polar=2, n_azi=8).solve(**tight)
     g3 = TriGrid(mm.shape + (nz,), h, 15.0)
     flow3 = PrecursorFlow(g3, _velocity(g3, uy=30.0), fluid=_layers(mm == 0, nz),
                           loop=ExternalLoop(transit_time=2.0))
     stacked = TransientSN2D1DSolver(g3, lambda t: (MATS, _layers(at(t), nz)), KIN2,
                                     precursor_flow=flow3, axial_bc="reflective", n_polar=2,
-                                    n_azi=8, axial_discretization=axial).solve(**STEP)
+                                    n_azi=8, axial_discretization=axial).solve(**tight)
     assert stacked.k0 == pytest.approx(two_d.k0, rel=1e-10)        # measured 1.2e-13
     np.testing.assert_allclose(stacked.power, two_d.power, rtol=1e-9)   # 6.3e-11
     np.testing.assert_allclose(np.asarray(stacked.precursor_outlet[-1]) * nz,
@@ -563,3 +564,30 @@ def test_gpu_equals_cpu():
             device=device, precursor_flow=flow2, n_polar=2, n_azi=8).solve(**STEP)
     assert runs["2d-gpu"].k0 == pytest.approx(runs["2d-cpu"].k0, rel=1e-9)
     np.testing.assert_allclose(runs["2d-gpu"].power, runs["2d-cpu"].power, rtol=1e-7)
+
+
+@pytest.mark.parametrize("scheme", ["step", "scb"])
+def test_a_moving_fuel_step_gives_up_a_rebalance_that_does_not_apply(scheme, monkeypatch):
+    """The first step after the insertion: the core balance has no positive
+    factor (Fx - W(delta) < 0), and the clamped rebalance, always on with moving
+    fuel, fights the Anderson mixing: 52 sweeps (step), 270 (corner SCB, over
+    the 200 allowed), against 26 and 30 without it. Same power."""
+    from garnet._step_kernel import FixedPointDriver
+    mm, h = _tri_band()
+    at = _hot_at(mm)
+    g2 = TriGrid(mm.shape, h, 1.0)
+
+    def step(**kw):
+        return TransientSNSolver(
+            g2, lambda t: (MATS, at(t)), KIN2, engine_cls=TriSNTransportSolver, bc="vacuum",
+            device="cpu", n_polar=2, n_azi=8, scheme=scheme,
+            precursor_flow=PrecursorFlow(g2, _velocity(g2, uy=30.0), fluid=mm == 0,
+                                         loop=ExternalLoop(2.0))
+            ).solve(**dict(STEP, t_end=STEP["dt"], max_sweeps=400), **kw)
+    good = step()
+    solve = FixedPointDriver.solve
+    monkeypatch.setattr(FixedPointDriver, "solve", lambda self, *a, **kw: solve(
+        self, *a, **dict(kw, rebalance_fallback=False)))
+    kept = step()
+    assert good.step_iterations[0] <= 35 and kept.step_iterations[0] >= 45
+    assert good.power[-1] == pytest.approx(kept.power[-1], rel=1e-8)

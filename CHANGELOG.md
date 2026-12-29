@@ -860,6 +860,16 @@ The work plan and its rationale are in
 
 ### Fixed
 
+- **Adaptive FTM on triangular cores with SP_N and SDP_N** stopped with
+  "adaptive FTM error ... exceeds one at min_dt": the round-off flux outside
+  the core counted in the error (tests/verification/test_spn_ftm.py).
+- **Corner SCB time steps without a step CMFD** (the LU engine, moving fuel)
+  iterate on the fission source per triangle corner: half the sweeps, the same
+  result. Steps could stop at `max_sweeps`.
+- **S_N and 2D/1D steps with moving fuel** give up the whole-core rebalance for a
+  step it does not apply to, as SP_N does (26 sweeps instead of 52 after a
+  strong insertion with the step scheme), unless `rebalance=True` asks for it.
+
 - **FTM2 was first order after an event:** its derivative and precursor
   production were taken from the cross sections before the jump. They are now
   taken just after it (diffusion and SP_N/SDP_N). Results of `"ftm2"` with

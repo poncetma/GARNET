@@ -240,12 +240,14 @@ def test_generated_tables_are_current():
 
 
 # ----------------------------------------------------------------------------- cells
+@pytest.mark.filterwarnings("ignore:Hybrid:DeprecationWarning")
 @pytest.mark.parametrize("cell", _fast_cells(), ids=_id)
 def test_cell_fast(cell):
     check_cell(cell)
 
 
 @pytest.mark.slow
+@pytest.mark.filterwarnings("ignore:Hybrid:DeprecationWarning")    # deprecated, still tested
 @pytest.mark.parametrize("cell", _cpu_cells(), ids=_id)
 def test_cell(cell):
     check_cell(cell)

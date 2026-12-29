@@ -244,10 +244,12 @@ def test_matches_the_3d_prism_transient():
     planar set: quadrature_3d(2, 8) for quadrature_2d(2, 8)), 30 layers.
     2D/1D FD diffusion: max |dP/P| 1.0e-3 (60 layers: 3.7e-4; the 3-D
     reference itself moves 7e-4 from 30 to 60 layers, first order in z).
-    The frozen-leakage control is test_axial_leakage_follows_the_flux."""
+    The frozen-leakage control is test_axial_leakage_follows_the_flux.
+    engine="levels" for its step CMFD: 9 sweeps a step on 10 layers, 183 with
+    "lu" (200 allowed)."""
     grid, problem = _tall(30)
     reference = TransientSNSolver(grid, problem, KIN, bc="vacuum",
-                                  engine_cls=TriSNTransportSolver, engine="lu", n_polar=2,
+                                  engine_cls=TriSNTransportSolver, engine="levels", n_polar=2,
                                   n_azi=8).solve(6 * DT, DT, **_typed(tol_step=1e-5,
                                                  steady_kwargs=TALL_STEADY))
     result = _tall_2d1d(30)

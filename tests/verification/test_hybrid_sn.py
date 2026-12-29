@@ -21,6 +21,10 @@ import pytest
 from garnet import (DiffusionEigenSolver, Grid, HybridSNDiffusionSolver, Material,
                    SNTransportSolver)
 
+# the hybrids are deprecated (2026-12-29) and still tested; the full runs make
+# every DeprecationWarning an error
+pytestmark = pytest.mark.filterwarnings("ignore:Hybrid:DeprecationWarning")
+
 BC3 = (("vacuum", "vacuum"), ("vacuum", "vacuum"), "reflective")
 FUEL = Material(diffusion=[1.1], sigma_a=[0.012], nu_sigma_f=[0.030],
                 sigma_s=[[0.0]], name="fuel")

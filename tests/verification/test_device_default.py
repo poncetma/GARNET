@@ -19,6 +19,10 @@ from garnet.cart_2d1d import CartSN2D1DSolver
 from garnet.sn2d1d_stepper import TransientSN2D1DSolver
 from garnet.sn_2d1d import TriSN2D1DSolver
 
+# the hybrids are deprecated (2026-12-29) and still tested; the full runs make
+# every DeprecationWarning an error
+pytestmark = pytest.mark.filterwarnings("ignore:Hybrid:DeprecationWarning")
+
 MAT = Material(name="f", diffusion=[1.0], sigma_a=[0.1], nu_sigma_f=[0.12],
                sigma_s=[[0.2]], total=[0.3])
 KIN = Kinetics(velocities=[1e6], beta=[0.0065], decay=[0.08])

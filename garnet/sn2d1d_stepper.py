@@ -588,6 +588,15 @@ class _Engine2D1D:
     def t_corner_mix(self, mixer, state, before, change):
         return self.planar.t_corner_mix(mixer, state, before, change)
 
+    def t_corner_source(self, state, S):
+        return self.planar.t_corner_source(state, S)
+
+    def t_corner_impose(self, S_corner):
+        self.planar.t_corner_impose(S_corner)
+
+    def t_corner_cell(self, S_corner):
+        return self.planar.t_corner_cell(S_corner)
+
     def t_corner_change(self, state, before):
         return self.planar.t_corner_change(state, before)
 

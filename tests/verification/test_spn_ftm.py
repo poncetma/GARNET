@@ -229,3 +229,21 @@ def test_refusals():
     solver.precursor_flow = object()
     with pytest.raises(Unsupported, match="FTM"):
         SDPNTransientStepper(solver, time_scheme="ftm2")
+
+
+def test_cells_outside_the_core_do_not_count_in_the_adaptive_error():
+    """The flux outside a core is round-off (1e-13) and changes by 15 % from
+    trial to trial: counted, it gave an error of 13 for a steady state and
+    adaptive FTM stopped at its narrowest step on every triangular core."""
+    from garnet.spn_stepper import SDPNTransientStepper
+
+    class Solver:
+        active = np.array([[True, False], [True, True]])
+        dtype = np.float64
+
+    stepper = object.__new__(SDPNTransientStepper)
+    stepper.solver, stepper.xp = Solver(), np
+    stepper._vol_w = None
+    np.testing.assert_array_equal(stepper.error_weights(), [[1.0, 0.0], [1.0, 1.0]])
+    stepper._vol_w = np.array([[2.0, 3.0], [4.0, 5.0]])
+    np.testing.assert_array_equal(stepper.error_weights(), [[2.0, 0.0], [4.0, 5.0]])

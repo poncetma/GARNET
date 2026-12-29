@@ -30,6 +30,10 @@ from garnet.materials import Kinetics
 from garnet.options import SN2D1D
 from garnet.transient import TransientSDPNSolver
 
+# the hybrids are deprecated (2026-12-29) and still tested; the full runs make
+# every DeprecationWarning an error
+pytestmark = pytest.mark.filterwarnings("ignore:Hybrid:DeprecationWarning")
+
 FUEL = Material(name="fuel", diffusion=[1.2627, 0.3543], sigma_a=[0.01207, 0.1210],
                 nu_sigma_f=[0.008476, 0.18514], sigma_s=[[0.0, 0.02619], [0.0, 0.0]],
                 chi=[1.0, 0.0])

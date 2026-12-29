@@ -22,6 +22,10 @@ from garnet.tri import TriGrid, TriDiffusionEigenSolver
 from garnet.tri_sn import TriSNTransportSolver
 from garnet.hybrid_tri_sn import HybridTriSNDiffusionSolver
 
+# the hybrids are deprecated (2026-12-29) and still tested; the full runs make
+# every DeprecationWarning an error
+pytestmark = pytest.mark.filterwarnings("ignore:Hybrid:DeprecationWarning")
+
 FUEL = Material(diffusion=[1.1], sigma_a=[0.012], nu_sigma_f=[0.030],
                 sigma_s=[[0.0]], name="fuel")
 ABSB = Material(diffusion=[0.9], sigma_a=[0.5], nu_sigma_f=[0.0],

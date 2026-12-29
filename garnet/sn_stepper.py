@@ -692,9 +692,22 @@ class SNTransientStepper(KineticsStepper):
         adapter = _SNStepAdapter(self, eng, w_fis, w_tot, psi_old, accel, ctx)
         driver = FixedPointDriver(self, tol_step=tol_step, max_sweeps=self.max_sweeps,
                                   anderson_depth=self.anderson_depth)
-        S, sweep = driver.solve(t, S, adapter, source, fixed_total=fixed_total,
+        corners = None
+        if accel != "cmfd" and hasattr(eng, "t_corner_source") and getattr(
+                eng, "corner", getattr(eng, "_corner", False)):
+            corners = _CornerStep(adapter, source)
+            adapter, source_view, S = corners, corners, corners.start(S)
+        else:
+            source_view = source
+        S, sweep = driver.solve(t, S, adapter, source_view, fixed_total=fixed_total,
                                 emission_total=emission_total, amplitude_tol=amplitude_tol,
-                                rtol_floor=rtol_floor, rebalancing=rebalancing)
+                                rtol_floor=rtol_floor, rebalancing=rebalancing,
+                                # the drift's rebalance is not the user's choice: a
+                                # step it does not apply to goes on without it
+                                rebalance_fallback=(drift_now and not self.rebalance
+                                                    and self.anderson_depth > 1))
+        if corners is not None:
+            S = corners.cell(S)
 
         # Precursors first: they must see the same step index (hence the
         # same a0) the flux solve just used. Then advance the carried fields.
@@ -758,6 +771,62 @@ class SNTransientStepper(KineticsStepper):
             # the per-step record every method's result carries (T7, 2026-12-11)
             **self._march_record(), **self._drift_traces(),
         )
+
+
+class _CornerStep:
+    """An S_N step whose fission source is iterated per corner of the triangles
+    (corner SCB without a step CMFD, 2026-12-29).
+
+    The cell source alone leaves the shape inside the cells to a lag of one
+    sweep that the Anderson mixing cannot see: 46 sweeps for a step that takes
+    14 in the cell form, 123 with moving fuel. Same fixed point. Wraps the
+    step's adapter and its :class:`~garnet._step_kernel.StepSource` for
+    :meth:`~garnet._step_kernel.FixedPointDriver.solve`; ``start`` and ``cell``
+    convert the source."""
+
+    def __init__(self, adapter, source):
+        self.adapter, self.source, self.xp = adapter, source, adapter.xp
+        self.eng, self.stepper = adapter.eng, adapter.stepper
+
+    def start(self, S):
+        self.shape = S.shape
+        return self._mine(self.eng.t_corner_source(self.stepper._state, S))
+
+    def _mine(self, x):
+        """``x`` on the stepper's backend (the engine's may differ)."""
+        return asnumpy(x) if self.xp is np else self.xp.asarray(x)
+
+    def cell(self, S):
+        return self._mine(self.eng.t_corner_cell(S)).reshape(self.shape)
+
+    # ---- the source's side
+    @property
+    def dsrc(self):
+        return self.source.dsrc
+
+    def refresh(self, S):
+        self.source.refresh(self.cell(S))
+
+    # ---- the adapter's side
+    def sweep(self, S, dsrc, rtol):
+        self.eng.t_corner_impose(S)
+        try:
+            new = self.adapter.sweep(self.cell(S), dsrc, rtol)
+        finally:
+            self.eng.t_corner_impose(None)
+        return self.start(new)
+
+    def emission(self, x):
+        return self.adapter.emission(self.cell(x))
+
+    def rescale(self, factor):
+        self.adapter.rescale(factor)
+
+    def coarse(self, G_S, change):
+        return None
+
+    def trace(self, *args):
+        self.adapter.trace(*args)
 
 
 class _SNStepAdapter:

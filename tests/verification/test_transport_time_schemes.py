@@ -243,7 +243,7 @@ def test_theta_reseed_on_the_moment_state(monkeypatch):
     reference = _het_event_power(640, "bdf2")
     errors = [abs(_het_event_power(n, "crank-nicolson") / reference - 1.0) for n in (80, 160)]
     assert np.log2(errors[0] / errors[1]) > 1.9, errors
-    monkeypatch.setattr(SDPNTransientStepper, "_reseed_theta",
+    monkeypatch.setattr(SDPNTransientStepper, "_reseed",
                         lambda self, dt: self._scheme.start([u.copy() for u in self._U]))
     broken = [abs(_het_event_power(n, "crank-nicolson") / reference - 1.0) for n in (80, 160)]
     assert np.log2(broken[0] / broken[1]) < 1.2, broken

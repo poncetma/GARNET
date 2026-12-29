@@ -50,6 +50,10 @@ from garnet.hybrid_tri_sn import HybridTriSNDiffusionSolver
 from garnet.sn import SNTransportSolver
 from garnet.sphere_sn import SphereSNSolver
 
+# the hybrids are deprecated (2026-12-29) and still tested; the full runs make
+# every DeprecationWarning an error
+pytestmark = pytest.mark.filterwarnings("ignore:Hybrid:DeprecationWarning")
+
 TOL = dict(tol_k=1e-9, tol_source=1e-8)
 QUAD = SN(n_polar=2, n_azi=4)
 
