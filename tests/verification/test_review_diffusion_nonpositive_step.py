@@ -78,3 +78,19 @@ def test_a_diffusion_step_with_no_positive_solution_is_refused():
     assert result.times[1] == pytest.approx(0.005)  # the retry, half as wide
     assert result.times[-1] == pytest.approx(0.02)
     assert np.all(np.asarray(result.power) > 0.0)
+
+
+def test_a_monolithic_step_out_of_iterations_is_refused_the_same_way():
+    """FGMRES held to 7 iterations cannot solve a 4 ms step after the event
+    (11 needed) but a 0.1 ms one: a fixed march stops with StepNotConverged,
+    an adaptive one retries narrower. Until 2026-12-29 the diffusion step let
+    FGMRES's own RuntimeError through, which the adaptive march does not catch
+    (SP_N/SDP_N converted it): on that code both halves of this test fail."""
+    short = dict(step_solver="monolithic", multigroup_kwargs=dict(maxiter=7))
+    with pytest.raises(StepNotConverged, match="FGMRES failed to converge") as failure:
+        _strong_march(0.004, steps=2, **short)
+    assert failure.value.t == pytest.approx(0.008) and failure.value.sweeps == 7
+    result = _strong_march(0.008, steps=1, time=TimeControl(
+        adaptive=AdaptiveBDF(rtol=1e6, atol=1e6, max_dt=0.004)), **short)
+    assert np.inf in result.rejected_errors
+    assert result.times[-1] == pytest.approx(0.008)

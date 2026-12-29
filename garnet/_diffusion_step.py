@@ -84,8 +84,13 @@ class MonolithicDiffusionStep:
             precond_degree=int(options.get("precond_degree", precond_degree)))
 
     def solve(self, flux, carried_flux, history_weights, delayed_sources, *,
-              tolerance, workspace=None, coarse_adjoint=None):
+              tolerance, t=None, workspace=None, coarse_adjoint=None):
+        """The endpoint flux at time ``t``. Raises
+        :class:`~garnet.transient.StepNotConverged` when FGMRES runs out of
+        iterations, which an adaptive march retries narrower."""
+        from .transient import StepNotConverged
         options = self.options
+        maxiter = int(options.get("maxiter", 300))
         if workspace is None:
             workspace = FGMRESWorkspace.like(
                 flux, restart=int(options.get("restart", 30)), operator_out=True)
@@ -96,14 +101,18 @@ class MonolithicDiffusionStep:
             # Recalibrate the amplitude correction to the latest forward shape.
             preconditioner = AdjointCoarseCorrectionPreconditioner(
                 self.block, preconditioner, flux, coarse_adjoint)
-        solved, iterations = fgmres(
-            self.block.apply if self.drift is None else self._apply_with_drift,
-            rhs, flux, self.block.inv_diag, self.block.xp,
-            precond=preconditioner,
-            rtol=float(options.get("rtol", max(0.1 * tolerance, 1e-12))),
-            atol=float(options.get("atol", 0.0)),
-            restart=int(options.get("restart", 30)),
-            maxiter=int(options.get("maxiter", 300)), workspace=workspace)
+        try:
+            solved, iterations = fgmres(
+                self.block.apply if self.drift is None else self._apply_with_drift,
+                rhs, flux, self.block.inv_diag, self.block.xp,
+                precond=preconditioner,
+                rtol=float(options.get("rtol", max(0.1 * tolerance, 1e-12))),
+                atol=float(options.get("atol", 0.0)),
+                restart=int(options.get("restart", 30)),
+                maxiter=maxiter, workspace=workspace)
+        except RuntimeError as error:
+            at = "" if t is None else f" at t={t:g} s"
+            raise StepNotConverged(f"time step{at}: {error}", t=t, sweeps=maxiter) from error
         return EndpointSolution(solved, iterations,
                                 self.preconditioner.stats.inner_iterations,
                                 workspace)

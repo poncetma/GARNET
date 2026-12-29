@@ -51,17 +51,18 @@ STEADY = dict(tol_k=1e-11, tol_source=1e-9)
 DT, N = 1e-3, 5
 
 
-def _run(axial_bc, problem, tol_step=1e-9, **kw):
+def _run(axial_bc, problem, tol_step=1e-9, steady=STEADY, **kw):
     grid = TriGrid((NR, NC, 2, NZ), 1.7, height=6.0)
     return TransientSN2D1DSolver(grid, problem, KIN, active=ACTIVE, axial_bc=axial_bc,
                                  **SN).solve(N * DT, DT, **_typed(tol_step=tol_step,
-                                             steady_kwargs=STEADY, **kw))
+                                             steady_kwargs=steady, **kw))
 
 
 def test_unperturbed_core_stays_critical():
-    result = _run("vacuum", lambda t: ([FUEL, ABSORBER], LAYERS))
-    # at the step tolerance (tol_step 1e-9): 1.2e-9 with the rebalance default,
-    # 2e-11 without; an inconsistent seed or closure drifts by 1e-3
+    # a start at STEADY is itself 4e-9 off with engine="levels" (5.1e-9 on a GPU)
+    result = _run("vacuum", lambda t: ([FUEL, ABSORBER], LAYERS),
+                  steady=dict(tol_k=1e-12, tol_source=1e-10))
+    # 7e-10 with either engine; an inconsistent seed or closure drifts by 1e-3
     np.testing.assert_allclose(result.power, 1.0, rtol=0, atol=5e-9)
     # the result's flux is in the grid layout (gap rows of the stacking
     # dropped): proportional to the steady 2D/1D solver's own flux

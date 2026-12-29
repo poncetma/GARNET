@@ -870,6 +870,9 @@ The work plan and its rationale are in
 
 ### Fixed
 
+- **Monolithic diffusion steps that run out of GMRES iterations** raise
+  `StepNotConverged` like every other step, so an adaptive march retries them
+  narrower. They raised a plain `RuntimeError`, which ended the run.
 - **Adaptive FTM on triangular cores with SP_N and SDP_N** stopped with
   "adaptive FTM error ... exceeds one at min_dt": the round-off flux outside
   the core counted in the error (tests/verification/test_spn_ftm.py).

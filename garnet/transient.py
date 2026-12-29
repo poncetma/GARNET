@@ -1924,7 +1924,7 @@ class TransientSolver:
                     phi_stack = batch["phi"] if batch is not None else xp.stack(phi)
                     endpoint = monolithic_step.solve(
                         phi_stack, carried_flux, time_history_weight, delayed_sources,
-                        tolerance=tol_step, workspace=monolithic_workspace,
+                        tolerance=tol_step, t=t, workspace=monolithic_workspace,
                         coarse_adjoint=coarse_adjoint)
                     monolithic_workspace = endpoint.workspace
                     monolithic_workspace_bytes = endpoint.workspace_bytes
