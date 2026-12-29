@@ -475,7 +475,7 @@ def _match_nonconforming(owner, normals, centers, measures, polys, centroid, dim
 def _finish_faces(dim, centroid, interior, boundary, nonconf):
     """Common tail of the 2D and 3D assemblers.
 
-    interior : [(i, j, measure, unit normal, centre)] conforming shared faces.
+    interior : arrays (i, j, measure, unit normal, centre) of the conforming shared faces.
     boundary : [(i, measure, unit normal, centre, vertices, node ids)] one-cell
                faces (normal any sign).
     nonconf  : True to search the one-cell faces for non-conforming overlaps.
@@ -503,8 +503,14 @@ def _finish_faces(dim, centroid, interior, boundary, nonconf):
         bc.append(x)
         bnodes.append(nodes)
 
-    for i, j, A, n, x in interior:
-        add_interior(i, j, A, n, x)
+    ci, cj, A, N, X = interior
+    N = np.where((np.einsum("fd,fd->f", N, X - centroid[ci]) < 0.0)[:, None], -N, N)
+    di = np.einsum("fd,fd->f", N, X - centroid[ci])
+    dj = np.einsum("fd,fd->f", N, centroid[cj] - X)
+    bad = np.flatnonzero((di <= 0.0) | (dj <= 0.0))
+    if len(bad):                                       # raises, naming the cell
+        _side_distances(N[bad[0]], X[bad[0]], int(ci[bad[0]]), int(cj[bad[0]]), centroid)
+    faces = list(zip(ci.tolist(), cj.tolist(), A.tolist(), (di + dj).tolist()))
     if nonconf:
         owner = [b[0] for b in boundary]
         normals = [b[2] for b in boundary]
@@ -523,7 +529,8 @@ def _finish_faces(dim, centroid, interior, boundary, nonconf):
         for i, A, n, x, _, nodes in boundary:
             add_boundary(i, A, n, x, nodes)
     as_arr = lambda v: np.array(v, dtype=float).reshape(len(v), dim)
-    return faces, as_arr(fn), as_arr(fc), bfaces, as_arr(bn), as_arr(bc), bnodes
+    fn, fc = np.concatenate([N, as_arr(fn)]), np.concatenate([X, as_arr(fc)])
+    return faces, fn, fc, bfaces, as_arr(bn), as_arr(bc), bnodes
 
 
 # Outward probe distance for the internal-boundary check, as a fraction of the
@@ -670,6 +677,28 @@ def _check_internal_boundaries(mesh, bnodes):
             stacklevel=3)
 
 
+def _by_length(cells):
+    """(cell numbers, node array) of the cells of each node count."""
+    lens = np.fromiter(map(len, cells), dtype=np.int64, count=len(cells))
+    for L in np.unique(lens):
+        sel = np.flatnonzero(lens == L)
+        yield sel, np.array([cells[s] for s in sel], dtype=np.int64).reshape(len(sel), L)
+
+
+def _group_faces(owner, keys):
+    """Match faces with the same sorted nodes ``keys`` (rows).
+
+    Returns (first, second, count), one entry per distinct face in order of first
+    appearance: the rows of its first and last occurrence and how often it occurs."""
+    _, first, inverse, count = np.unique(keys, axis=0, return_index=True, return_inverse=True,
+                                         return_counts=True)
+    inverse = np.asarray(inverse).reshape(-1)
+    last = np.zeros(len(first), dtype=np.int64)
+    np.maximum.at(last, inverse, np.arange(len(owner)))
+    order = np.argsort(first, kind="stable")
+    return first[order], last[order], count[order]
+
+
 def assemble_mesh(coords, cells, tags) -> Mesh:
     """Build a Mesh (centroids, areas, interior/boundary faces) from polygons.
 
@@ -704,32 +733,41 @@ def assemble_mesh(coords, cells, tags) -> Mesh:
     nc = len(cells)
     centroid = np.zeros((nc, 2))
     area = np.zeros(nc)
-    edge_cells = defaultdict(list)
-    for c, ns in enumerate(cells):
-        a_signed, centroid[c] = _polygon_area_centroid_2d(coords[list(ns)])
-        area[c] = abs(a_signed)
-        if not area[c] > 0.0:
-            raise ValueError(f"cell {c} {ns} has zero area (degenerate or repeated nodes)")
-        m = len(ns)
-        for a in range(m):
-            edge_cells[tuple(sorted((ns[a], ns[(a + 1) % m])))].append(c)
-
-    def edge_geom(e):
-        p0, p1 = coords[e[0]], coords[e[1]]
-        t = p1 - p0
-        L = float(np.hypot(*t))
-        return L, np.array([t[1], -t[0]]) / L, 0.5 * (p0 + p1), (p0, p1)
-
-    interior, boundary = [], []
-    for e, lst in edge_cells.items():
-        L, n, x, seg = edge_geom(e)
-        if len(lst) == 2:
-            interior.append((lst[0], lst[1], L, n, x))
-        elif len(lst) == 1:
-            boundary.append((lst[0], L, n, x, seg, e))
-        else:
-            raise ValueError(f"edge {e} is shared by {len(lst)} cells "
-                             "(overlapping or non-manifold mesh)")
+    owner, slot, ends = [], [], []
+    for sel, nodes in _by_length(cells):
+        P, Q = coords[nodes], coords[np.roll(nodes, -1, axis=1)]
+        origin = P[:, :1]                         # keeps the digits far from (0, 0)
+        p, q = P - origin, Q - origin
+        cross = p[..., 0] * q[..., 1] - q[..., 0] * p[..., 1]
+        signed = 0.5 * cross.sum(1)
+        area[sel] = abs(signed)
+        flat = np.flatnonzero(~(area[sel] > 0.0))
+        if len(flat):
+            c = int(sel[flat[0]])
+            raise ValueError(f"cell {c} {cells[c]} has zero area (degenerate or repeated nodes)")
+        centroid[sel] = P[:, 0] + ((p + q) * cross[..., None]).sum(1) / (6.0 * signed)[:, None]
+        m = nodes.shape[1]
+        owner.append(np.repeat(sel, m))
+        slot.append(np.tile(np.arange(m), len(sel)))
+        ends.append(np.sort(np.stack([nodes, np.roll(nodes, -1, axis=1)], -1).reshape(-1, 2), axis=1))
+    if nc:
+        order = np.lexsort((np.concatenate(slot), np.concatenate(owner)))
+        owner, ends = np.concatenate(owner)[order], np.concatenate(ends)[order]
+    else:
+        owner, ends = np.zeros(0, np.int64), np.zeros((0, 2), np.int64)
+    first, last, count = _group_faces(owner, ends)
+    if np.any(count > 2):
+        f = np.flatnonzero(count > 2)[0]
+        raise ValueError(f"edge {tuple(ends[first[f]].tolist())} is shared by {count[f]} cells "
+                         "(overlapping or non-manifold mesh)")
+    P, Q = coords[ends[first, 0]], coords[ends[first, 1]]
+    T = Q - P
+    length = np.hypot(T[:, 0], T[:, 1])
+    normal, middle = np.column_stack([T[:, 1], -T[:, 0]]) / length[:, None], 0.5 * (P + Q)
+    two = count == 2
+    interior = (owner[first[two]], owner[last[two]], length[two], normal[two], middle[two])
+    boundary = [(int(owner[first[f]]), float(length[f]), normal[f], middle[f], (P[f], Q[f]),
+                 tuple(ends[first[f]].tolist())) for f in np.flatnonzero(~two)]
     faces, fn, fc, bfaces, bn, bcen, bnodes = _finish_faces(2, centroid, interior,
                                                             boundary, True)
     mesh = Mesh(coords=coords, cells=cells, cell_tag=np.asarray(tags), centroid=centroid,
@@ -751,48 +789,48 @@ _FACE_TEMPLATES = {4: _TET_FACES, 8: _HEX_FACES, 6: _PRISM_FACES}
 
 
 def _cross3(a, b):
-    """Cross product of two 3-vectors (np.cross's generic axis handling costs
-    ~20x more per call, and the assembler makes several per cell)."""
-    return np.array([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
-                     a[0] * b[1] - a[1] * b[0]])
+    """Cross product along the last axis."""
+    return np.stack([a[..., 1] * b[..., 2] - a[..., 2] * b[..., 1],
+                     a[..., 2] * b[..., 0] - a[..., 0] * b[..., 2],
+                     a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]], -1)
 
 
 def _poly_area_centroid_3d(pts):
-    """Area, area-weighted centroid and unit normal of a planar polygon in 3D
-    (fan triangulation; the normal is the area-weighted mean, so a slightly
-    warped quad gets its average plane)."""
-    p0 = pts[0]
-    atot = 0.0
-    csum = np.zeros(3)
-    nsum = np.zeros(3)
-    for i in range(1, len(pts) - 1):
-        cr = _cross3(pts[i] - p0, pts[i + 1] - p0)
-        a = 0.5 * float(np.sqrt(cr @ cr))
+    """Areas, area-weighted centroids and unit normals of planar polygons in 3D,
+    pts (n, nodes, 3) (fan triangulation; the normal is the area-weighted mean,
+    so a slightly warped quad gets its average plane)."""
+    p0 = pts[:, 0]
+    atot, csum, nsum = np.zeros(len(pts)), np.zeros((len(pts), 3)), np.zeros((len(pts), 3))
+    for i in range(1, pts.shape[1] - 1):
+        cr = _cross3(pts[:, i] - p0, pts[:, i + 1] - p0)
+        a = 0.5 * np.sqrt((cr * cr).sum(1))
         atot += a
-        csum += a * (p0 + pts[i] + pts[i + 1]) / 3.0
+        csum += a[:, None] * (p0 + pts[:, i] + pts[:, i + 1]) / 3.0
         nsum += 0.5 * cr
-    nlen = float(np.linalg.norm(nsum))
-    normal = nsum / nlen if nlen > 0 else np.zeros(3)
-    return atot, (csum / atot if atot > 0 else pts.mean(0)), normal
+    nlen = np.linalg.norm(nsum, axis=1)
+    normal = nsum / np.where(nlen > 0, nlen, 1.0)[:, None]
+    centre = np.where((atot > 0)[:, None], csum / np.where(atot > 0, atot, 1.0)[:, None],
+                      pts.mean(1))
+    return atot, centre, normal
 
 
 def _cell_volume_centroid_3d(cell_pts, faces_local):
-    """Volume and volume-weighted centroid of a star-convex polyhedron.
+    """Volumes and volume-weighted centroids of star-convex polyhedra of one
+    type, cell_pts (n, nodes, 3).
 
     Decomposes into tetrahedra from a seed point (the vertex mean) to a fan
     triangulation of every bounding face. Exact for convex tets/hexes/prisms.
     """
-    g = cell_pts.mean(0)
-    vtot = 0.0
-    csum = np.zeros(3)
+    g = cell_pts.mean(1)
+    vtot, csum = np.zeros(len(g)), np.zeros((len(g), 3))
     for f in faces_local:
-        fp = cell_pts[list(f)]
-        p0 = fp[0]
-        for i in range(1, len(fp) - 1):
-            v = abs(float(_cross3(fp[i] - g, fp[i + 1] - g) @ (p0 - g))) / 6.0
+        fp = cell_pts[:, list(f)]
+        p0 = fp[:, 0]
+        for i in range(1, len(f) - 1):
+            v = abs((_cross3(fp[:, i] - g, fp[:, i + 1] - g) * (p0 - g)).sum(1)) / 6.0
             vtot += v
-            csum += v * (g + p0 + fp[i] + fp[i + 1]) / 4.0
-    return vtot, (csum / vtot if vtot > 0 else g)
+            csum += v[:, None] * (g + p0 + fp[:, i] + fp[:, i + 1]) / 4.0
+    return vtot, np.where((vtot > 0)[:, None], csum / np.where(vtot > 0, vtot, 1.0)[:, None], g)
 
 
 def assemble_mesh_3d(coords, cells, tags) -> Mesh:
@@ -820,32 +858,48 @@ def assemble_mesh_3d(coords, cells, tags) -> Mesh:
     nc = len(cells)
     centroid = np.zeros((nc, 3))
     volume = np.zeros(nc)
-    face_cells = defaultdict(list)      # sorted global node key -> [(cell, global face nodes)]
+    # one row per cell face: owner, position in the cell, nodes padded with -1
+    owner, slot, gface = [], [], []
     for c, ns in enumerate(cells):
-        tmpl = _FACE_TEMPLATES.get(len(ns))
-        if tmpl is None:
+        if len(ns) not in _FACE_TEMPLATES:
             raise ValueError(f"cell {c} has {len(ns)} nodes; expected a tet (4), "
                              "prism (6) or hex (8)")
-        cell_pts = coords[list(ns)]
-        volume[c], centroid[c] = _cell_volume_centroid_3d(cell_pts, tmpl)
-        if not volume[c] > 0.0:
-            raise ValueError(f"cell {c} {ns} has zero volume (degenerate or repeated nodes)")
-        for fl in tmpl:
-            gface = tuple(ns[k] for k in fl)
-            face_cells[tuple(sorted(gface))].append((c, gface))
-
-    interior, boundary = [], []
-    for lst in face_cells.values():
-        gface = lst[0][1]
-        pts = coords[list(gface)]
-        A, fcent, n = _poly_area_centroid_3d(pts)
-        if len(lst) == 2:
-            interior.append((lst[0][0], lst[1][0], A, n, fcent))
-        elif len(lst) == 1:
-            boundary.append((lst[0][0], A, n, fcent, pts, gface))
-        else:
-            raise ValueError(f"face {lst[0][1]} is shared by {len(lst)} cells "
-                             "(non-manifold or overlapping mesh)")
+    for sel, nodes in _by_length(cells):
+        tmpl = _FACE_TEMPLATES[nodes.shape[1]]
+        volume[sel], centroid[sel] = _cell_volume_centroid_3d(coords[nodes], tmpl)
+        flat = np.flatnonzero(~(volume[sel] > 0.0))
+        if len(flat):
+            c = int(sel[flat[0]])
+            raise ValueError(f"cell {c} {cells[c]} has zero volume (degenerate or repeated nodes)")
+        for k, fl in enumerate(tmpl):
+            row = np.full((len(sel), 4), -1, dtype=np.int64)
+            row[:, :len(fl)] = nodes[:, list(fl)]
+            owner.append(sel)
+            slot.append(np.full(len(sel), k))
+            gface.append(row)
+    if nc:
+        order = np.lexsort((np.concatenate(slot), np.concatenate(owner)))
+        owner, gface = np.concatenate(owner)[order], np.concatenate(gface)[order]
+    else:
+        owner, gface = np.zeros(0, np.int64), np.zeros((0, 4), np.int64)
+    first, last, count = _group_faces(owner, np.sort(gface, axis=1))
+    shape = gface[first]                          # nodes in the first owner's order
+    if np.any(count > 2):
+        f = np.flatnonzero(count > 2)[0]
+        raise ValueError(f"face {tuple(int(v) for v in shape[f] if v >= 0)} is shared by "
+                         f"{count[f]} cells (non-manifold or overlapping mesh)")
+    measure, middle, normal = (np.zeros(len(first)), np.zeros((len(first), 3)),
+                               np.zeros((len(first), 3)))
+    for m in (3, 4):
+        s = np.flatnonzero((shape >= 0).sum(1) == m)
+        measure[s], middle[s], normal[s] = _poly_area_centroid_3d(coords[shape[s, :m]])
+    two = count == 2
+    interior = (owner[first[two]], owner[last[two]], measure[two], normal[two], middle[two])
+    boundary = []
+    for f in np.flatnonzero(~two):
+        nodes = tuple(int(v) for v in shape[f] if v >= 0)
+        boundary.append((int(owner[first[f]]), float(measure[f]), normal[f], middle[f],
+                         coords[list(nodes)], nodes))
     faces, fn, fc, bfaces, bn, bcen, bnodes = _finish_faces(3, centroid, interior,
                                                             boundary, True)
     mesh = Mesh(coords=coords, cells=cells, cell_tag=np.asarray(tags),
