@@ -758,7 +758,7 @@ def hpmr_mesh_zones(problem, merge_drum: bool = False, per_hex: bool = False) ->
                              merge_drum, per_hex)
 
 
-def hpmr_drum_sector_zones(problem, n_sectors: int = 8, r_inner: float = 10.25,
+def hpmr_drum_sector_zones(problem, n_sectors: int = 4, r_inner: float = 10.25,
                            aligned: bool = True, **options):
     """Baseline SPH-DF zones of a 2-D HP-MR node model (raster from
     :func:`build_hpmr2d` or drum-band mesh from
@@ -790,14 +790,17 @@ def hpmr_drum_sector_zones(problem, n_sectors: int = 8, r_inner: float = 10.25,
 
 
 def hpmr_sphdf_geometry(refine: int = 4, levels: int = 1, absorber: str = "polar",
-                        n_sectors: int = 8, r_inner: float = 10.25, **options):
+                        n_sectors: int = 4, r_inner: float = 10.25, **options):
     """``geometry_at(angle) -> (zones, mix_weight)`` of the baseline SPH-DF node
     for :class:`garnet.equivalence.SphDfTable`: the drum-band refined mesh
     (:func:`hpmr_locally_refined_problem`; ``levels=0`` the refine-``refine``
     triangles as a mesh) zoned by :func:`hpmr_drum_sector_zones`. The mesh and
     zone map are the same at every angle; the zones' absorber blend moves.
     ``geometry_at.problem(angle)`` returns the node problem itself (its
-    ``mesh`` for :class:`garnet.mesh.MeshGrid`)."""
+    ``mesh`` for :class:`garnet.mesh.MeshGrid`).
+
+    ``n_sectors`` must be the table's own: 4 by default since 2026-12-29, 8 in
+    tables made with the earlier default."""
     def problem(angle):
         return hpmr_locally_refined_problem(refine=refine, levels=levels,
                                             drum_angle_deg=float(angle), absorber=absorber)

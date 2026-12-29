@@ -58,6 +58,8 @@ from garnet.quasistatic import (_shape_time_importance, adiabatic_point_kinetics
 
 CACHE = os.environ.get("GARNET_REF_CACHE", "/data/scratch/shared/poncet_m/garnet-sph-ref-net")
 TABLES = os.environ.get("SPH_TABLES", "sphdf_tables_sec8ba_local41polar_r32")
+# SPH_DRUM_SECTORS: ring sectors per drum of those tables
+SECTORS = int(os.environ.get("SPH_DRUM_SECTORS", "8"))
 # SPH_TABLE_STEP: use the table entries at the multiples of this spacing only
 # (the directory holds the 5-degree set and, since 2026-11-20, the 2.5-degree one)
 TABLE_STEP = float(os.environ.get("SPH_TABLE_STEP", "5"))
@@ -93,7 +95,7 @@ class Model:
 
     def __init__(self, device):
         self.device = device
-        self.geo = hpmr_sphdf_geometry(refine=4, levels=1)
+        self.geo = hpmr_sphdf_geometry(refine=4, levels=1, n_sectors=SECTORS)
         directory = os.path.join(CACHE, TABLES)
         found = [float(f[6:-4]) for f in os.listdir(directory)
                  if f.startswith("sphdf_") and f.endswith(".npz")]

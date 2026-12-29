@@ -22,11 +22,12 @@
   The problem-14 flux shape matches the tabulated ratios to
   \fluxMax$\times10^{-4}$.
 \item \textbf{Spatial order.} Corner balance in $z$ on prisms is second order
-  (successive increments fall by 3.4--3.6 per halving; \axSixFinest{} pcm at
+  (successive increments fall by 3.9 per halving; \axSixFinest{} pcm at
   200 layers against an S$_{64}$ floor of about $-9$ pcm); three upwinded
   corners are first order (\axThreeFinest{} pcm). In plane, step is first
-  order; SCB is pre-asymptotic up to 48 rows (observed order 1.3 rising to
-  \scbOrdFinest).
+  order; SCB (the corner form, the default since 2026-12-29) is second order
+  (observed 1.9 to 2.0 up to 32 rows; \scbOrdFinest{} on the finest pair,
+  raised by the error of the reference).
 \item \textbf{Exact identities.} \nInvPass{} of \nInv{} hold: $k_\infty$ on
   reflective/periodic media (Cartesian, tri, prisms, both schemes, with DSA
   and CMFD), sweep-engine equality, hybrid empty/full-mask limits.
@@ -113,11 +114,14 @@ within each group (power outers).}{fig:acc}
 \section{Adjoint (triangular S$_N$)}
 
 Three groups with upscatter, P$_2$ transfer moments, a volume-mixed absorber
-strip and a non-convex boundary ($10\times10$ rows):
+strip and a non-convex boundary ($10\times10$ rows). The adjoint of the corner
+form is its exact transpose, but in one group its flux equals the forward one
+only in the limit of fine cells: 0.50, 0.24, 0.16 and 0.10~\% rms apart on 6, 12,
+24 and 48 rows, with $k$ equal to $10^{-11}$ or better.
 \tablefile{adjoint.tex}
 
 \begin{center}
-\begin{minipage}[t]{0.52\textwidth}\centering\small One group (self-adjoint):\\[2pt]\input{tables/selfadjoint.tex}\end{minipage}\hfill
+\begin{minipage}[t]{0.52\textwidth}\centering\small One group (self-adjoint; SCB in its cell form):\\[2pt]\input{tables/selfadjoint.tex}\end{minipage}\hfill
 \begin{minipage}[t]{0.44\textwidth}\centering\small Negative controls:\\[2pt]\input{tables/adj_broken.tex}\end{minipage}
 \end{center}
 The first and third controls give the same $k$ by construction: $L^{-1}F^{T}$

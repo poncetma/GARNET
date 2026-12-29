@@ -19,7 +19,7 @@ generate : for each angle of ANGLES, solve SPH-DF on the node model and store
     the zone constants, SPH factors, boundary factors and form functions in
     TABLES/sphdf_<angle>.npz (also solving the reference's zone-surface
     currents if they are not cached). One GPU job per angle runs in parallel.
-evaluate : for every table spacing in SPACINGS (default 15,30,45,90 degrees,
+evaluate : for every table spacing in SPACINGS (default 5,15,30,45,90 degrees,
     tables on that sub-grid of the generated angles), interpolate zone
     constants, factors, boundary factors and form functions linearly in angle
     at each 7.5-degree angle off the table, solve the node model and compare
@@ -68,8 +68,9 @@ from garnet.power import fission_energy_xs  # noqa: E402
 # SPH_REF_REFINE: refine of the S_N reference (default 16; 32 is the converged one, report §10.6)
 REFINE, METHOD = int(os.environ.get("SPH_REF_REFINE", "16")), "sn-p2:4:16"
 # SPH_TEST_STEPS: the reference angles, as the union of the multiples of each step
-# in [0, 180] (default 7.5: the 25-angle set; "5,7.5" adds the 5-degree set)
-STEPS = [float(s) for s in os.environ.get("SPH_TEST_STEPS", "7.5").split(",")]
+# in [0, 180] (default "5,7.5": the points of a 5-degree table and midpoints between
+# them; "7.5" is the 25-angle set)
+STEPS = [float(s) for s in os.environ.get("SPH_TEST_STEPS", "5,7.5").split(",")]
 # SPH_TEST_EXTRA: further reference angles, e.g. off the table midpoints
 EXTRA = [float(a) for a in os.environ.get("SPH_TEST_EXTRA", "").split(",") if a.strip()]
 GRID = np.unique(np.round(np.concatenate(
@@ -79,15 +80,15 @@ TOL = 1e-7
 VERBOSE = os.environ.get("SPH_VERBOSE", "") not in ("", "0")
 # SPH_DRUM_SECTORS=N: each drum one merged zone (Be + arc), its outer boundary
 # layer, a core and N fixed ring sectors (sector_zoning_hooks) instead of a
-# separate absorber-arc zone; 0 (default) keeps the per-arc zoning
-SECTORS = int(os.environ.get("SPH_DRUM_SECTORS", "0"))
+# separate absorber-arc zone; default 4, 0 is the former per-arc zoning
+SECTORS = int(os.environ.get("SPH_DRUM_SECTORS", "4"))
 # SPH_OUTER_SECTORS=1 (with SPH_DRUM_SECTORS): each drum's outer boundary layer
 # in the same sectors, one boundary factor each; reference currents tallied per
 # exposed node cell (boundary_cell_currents)
 OUTER = SECTORS > 0 and os.environ.get("SPH_OUTER_SECTORS", "") not in ("", "0")
-# SPH_SECTOR_ALIGN=1: sector boundaries on each drum's outward line (drum_ring_sectors
+# SPH_SECTOR_ALIGN=1 (default): sector boundaries on each drum's outward line (drum_ring_sectors
 # aligned=True), so the arc edges cross them at multiples of 360/N degrees
-ALIGNED = SECTORS > 0 and os.environ.get("SPH_SECTOR_ALIGN", "") not in ("", "0")
+ALIGNED = SECTORS > 0 and os.environ.get("SPH_SECTOR_ALIGN", "1") not in ("", "0")
 # SPH_DRUM_OUTER=0 (with SPH_DRUM_SECTORS): no inner/outer split of the drum hexes;
 # their ring sectors reach the vacuum boundary and carry the boundary factors.
 # With the arc facing out (165-180 deg) a drum outer layer is mostly B4C, its
@@ -95,11 +96,13 @@ ALIGNED = SECTORS > 0 and os.environ.get("SPH_SECTOR_ALIGN", "") not in ("", "0"
 # does (tools/probe_sph_drum_zonings.py); an unsplit sector keeps the Be
 # inside the arc and stays feasible.
 DRUM_OUTER = not (SECTORS > 0 and os.environ.get("SPH_DRUM_OUTER", "1") in ("0",))
-# SPH_OUTER_BE=1 (with SPH_DRUM_SECTORS): each drum's outer layer one zone of Be
+# SPH_OUTER_BE=1 (with SPH_DRUM_SECTORS; default unless SPH_OUTER_SECTORS or
+# SPH_DRUM_OUTER=0 asks for another outer layer): each drum's outer layer one zone of Be
 # only, the absorber fraction of its cells moved to the ring sector at the same
 # azimuth (drum_ring_sectors outer_arc_to_sector): no boundary zone holds B4C and
 # SPH-DF is feasible at every drum angle
-OUTER_BE = SECTORS > 0 and os.environ.get("SPH_OUTER_BE", "") not in ("", "0")
+OUTER_BE = SECTORS > 0 and os.environ.get(
+    "SPH_OUTER_BE", "1" if DRUM_OUTER and not OUTER else "") not in ("", "0")
 # per-exposed-cell reference currents whenever the boundary zones are not the
 # per-hex outer zones
 CELL_CURRENTS = OUTER or not DRUM_OUTER
@@ -141,7 +144,7 @@ tables = (rest[3] if len(rest) > 3 and rest[3] else
                        + ("" if spec == "raster:8" else "_" + spec.replace(":", ""))
                        + ("" if REFINE == 16 else f"_r{REFINE}")))
 spacings = ([float(s) for s in rest[4].split(",")] if len(rest) > 4 and rest[4]
-            else [15.0, 30.0, 45.0, 90.0])
+            else [5.0, 15.0, 30.0, 45.0, 90.0])
 PINS = hpmr_pin_layout()
 
 

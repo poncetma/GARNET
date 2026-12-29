@@ -174,7 +174,8 @@ def test_sph_df_reproduces_k_and_rates_where_flux_volume_sph_does_not(case):
     np.testing.assert_allclose(leak * cg, c["Jref"], rtol=1e-6)
 
 
-def test_drum_sector_assignment_is_not_decided_by_round_off(monkeypatch):
+@pytest.mark.parametrize("n_sectors", [4, 8])
+def test_drum_sector_assignment_is_not_decided_by_round_off(monkeypatch, n_sectors):
     """Ring cells whose centroid lies exactly on an aligned sector boundary
     (48 on the HP-MR drum-band mesh) were assigned by libm round-off, so SPH-DF
     tables generated on a GH200 (aarch64) missed their own reference k on x86
@@ -189,7 +190,7 @@ def test_drum_sector_assignment_is_not_decided_by_round_off(monkeypatch):
     import garnet.equivalence as eq
     from garnet.benchmarks.hpmr import hpmr_sphdf_geometry
 
-    geo = hpmr_sphdf_geometry()
+    geo = hpmr_sphdf_geometry(n_sectors=n_sectors)
 
     def zone_map(eps):
         shim = types.SimpleNamespace(**{k: getattr(math, k) for k in dir(math)

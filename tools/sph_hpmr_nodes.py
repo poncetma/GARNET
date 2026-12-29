@@ -345,7 +345,7 @@ def _replace_zones(zones, region, mix, names, material, fuel, site):
                    site=tuple(site))
 
 
-def sector_zoning_hooks(n_sectors=8, r_inner=10.25, outer_sectors=False, aligned=False,
+def sector_zoning_hooks(n_sectors=4, r_inner=10.25, outer_sectors=False, aligned=False,
                         drum_outer=True, outer_arc_to_sector=False):
     """(node hook, reference hook, state) for node_model / pin_reference: the
     drum sector zonings of :func:`garnet.benchmarks.hpmr.hpmr_drum_sector_zones`

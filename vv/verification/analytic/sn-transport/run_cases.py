@@ -389,7 +389,11 @@ for scheme in ("step", "scb"):
 mats1 = [tadj._one_group("f", 0.6, 0.45, 0.15, 0.03, 0.18), tadj._one_group("r", 0.8, 0.77, 0.4, 0.1, 0.0)]
 gA, mmA, _, _, acA = tadj._geometry()
 for scheme, engine, order in (("step", "lu", 0), ("step", "levels", 2), ("scb", "lu", 2), ("scb", "levels", 0)):
-    kwa = dict(n_polar=2, n_azi=8, scheme=scheme, engine=engine, scattering_order=order, active=acA)
+    # an identity of the step scheme and of the cell form of SCB: the corner form's adjoint
+    # is its exact transpose too, but the mean of three corners on the faces is not
+    # symmetric, so its flux equals the forward one only in the limit of fine cells
+    kwa = dict(n_polar=2, n_azi=8, scheme=scheme, engine=engine, scattering_order=order, active=acA,
+               **({"scb_form": "cell"} if scheme == "scb" else {}))
     rf = TriSNTransportSolver(gA, mats1, np.minimum(mmA, 1), **kwa).solve(**tadj.TIGHT)
     ra = TriSNTransportSolver(gA, mats1, np.minimum(mmA, 1), adjoint=True, **kwa).solve(**tadj.TIGHT)
     fv, av = np.asarray(rf.flux)[0][acA], np.asarray(ra.flux)[0][acA]

@@ -357,6 +357,16 @@ The work plan and its rationale are in
 
 ### Changed
 
+- **SPH-DF drum zones have 4 ring sectors per drum by default, 8 before**
+  (`drum_core_zones`, `drum_equivalence_zones`, `drum_ring_sectors`,
+  `hpmr_drum_sector_zones`, `hpmr_sphdf_geometry`), and 5° tables are
+  recommended. **Existing 8-sector tables need `n_sectors=8`** in the geometry
+  they are read with; otherwise `SphDfTable` now refuses them, also when they
+  hold no zone names. `tools/assess_sph_df_tables.py` uses 4 aligned sectors
+  and evaluates 5° tables unless told otherwise; `SPH_DRUM_SECTORS=0` gives the
+  former separate arc zones, `SPH_TEST_STEPS=7.5` the former angles
+  ([review](docs/qa/hpmr_modelling_review_2026-12.md)).
+
 - **Diffusion time steps use the shared step driver** of the other methods:
   same results; a step that cycled or overshot under `rebalance` now switches
   to Anderson mixing or relaxes instead of failing. Adaptive FTM uses the

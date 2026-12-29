@@ -76,7 +76,7 @@ def reference():
 def _node(kind):
     lat = lattice(8 if kind == "raster" else 4)
     model = lat.build() if kind == "raster" else lat.build_mesh(levels=1)
-    zones, cells, boundary, drums = drum_core_zones(lat, model, n_sectors=8)
+    zones, cells, boundary, drums = drum_core_zones(lat, model)
     return lat, model, zones, cells, boundary, drums
 
 
@@ -84,7 +84,7 @@ def _node(kind):
 def test_zones_nest_exactly_and_keep_the_absorber_out_of_the_boundary_zones(kind, reference):
     fine, _ = reference
     lat, model, zones, cells, boundary, drums = _node(kind)
-    assert zones.n_zones == 80 and len(boundary) == 12          # 7 fuel, 12 outer ring hexes
+    assert zones.n_zones == 56 and len(boundary) == 12          # 7 fuel, 12 outer ring hexes, 4 drum sectors
     assert all(zones.names[b].endswith(":outer") for b in boundary)
     fz = inherit_zones(zones, cells, tri_cell_centroids(fine.raster), fine.active.shape,
                        fine.active, fine.mix_material,

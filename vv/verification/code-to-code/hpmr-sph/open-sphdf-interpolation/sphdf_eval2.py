@@ -22,7 +22,7 @@ from garnet.power import fission_energy_xs
 TOL = dict(tol_k=1e-10, tol_source=1e-9)
 PINS = hpmr_pin_layout()
 src = sys.argv[1] if len(sys.argv) > 1 else "vendored"
-geo = hpmr_sphdf_geometry()
+geo = hpmr_sphdf_geometry(n_sectors=8)   # the sectors of the tables read here
 if src == "vendored":
     table, region_map, _ = hpmr_sphdf_table()
 else:

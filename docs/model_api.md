@@ -953,7 +953,8 @@ factors** (`sph_bcf_correct`, Labouré et al. 2019) on the zones of
 - one zone per hex site;
 - every non-fuel hex on the vacuum boundary split into an inner zone and an
   outer zone, the outer one being the first row of node cells;
-- each drum hex a core plus `n` ring sectors fixed in space;
+- each drum hex a core plus `n_sectors` ring sectors fixed in space, 4 by
+  default (8 before 2026-12-29);
 - each drum's outer layer kept free of absorber.
 
 The arc moves through the sectors as the drum turns, so the zone constants
@@ -966,7 +967,7 @@ from garnet import (SphDfNode, drum_core_zones, flux_weighted_homogenize,
 from garnet.pin_power import tri_cell_centroids
 
 node_model = lat.build()                     # or lat.build_mesh(levels=1)
-zones, cells, boundary, drums = drum_core_zones(lat, node_model, n_sectors=8)
+zones, cells, boundary, drums = drum_core_zones(lat, node_model)     # 4 drum sectors
 
 # Reference: a nested finer raster (refine an integer multiple), e.g. an S_N solve.
 fine = lat_fine.build()
@@ -1005,10 +1006,14 @@ out = sph_bcf_correct(hm, ref_flux, J_ref, node, region_volume=ref_vol)
   coefficients `bcf`. It returns the zone fluxes, `k` and each boundary zone's
   leakage. `UnstructuredDiffusionSolver.boundary_leakage` is the mesh tally.
 - **Tables in drum angle.** Interpolate the zone constants, SPH factors,
-  boundary factors and per-group form functions linearly. With 8 sectors and
-  the 5° tables of the HP-MR study, `k` stayed within 38 pcm and pin RMS within
-  0.4 % between table points.
-- **Coarser tables lose accuracy quickly** (15°: 171 pcm, 30°: 670 pcm). The
+  boundary factors and per-group form functions linearly. **Use 4 drum sectors
+  and 5° tables.** Turning the HP-MR drums from 90° to 82.5°, a midpoint, then
+  gives the reactivity within 17 of 577 pcm and the power within 2.7 % after
+  1 s and 3.2 % after 10 s.
+- **Coarser tables lose accuracy quickly.** With 15° tables the same power
+  errors are 8.1 and 11.3 % with 4 sectors, 10.4 and 14.6 % with 8. One sector
+  does well there but has no solution with the drums in
+  ([review](qa/hpmr_modelling_review_2026-12.md)). The
   sector constants go from reflector to near-black within one sector of
   rotation.
 
@@ -1028,7 +1033,7 @@ from garnet.benchmarks.hpmr import hpmr_sphdf_geometry
 from garnet.benchmarks.hpmr_thermal import hpmr_kinetics_11g
 
 geometry_at = hpmr_sphdf_geometry(refine=4, levels=1)        # angle -> (zones, mix_weight)
-table = SphDfTable.load("sphdf_tables_sec8ba_local41polar", geometry_at)
+table = SphDfTable.load("sphdf_tables_sec4ba_local41polar", geometry_at)   # n_sectors of the table
 q = geometry_at.problem(90.0)
 grid = MeshGrid(q.mesh, q.alpha_boundary)
 

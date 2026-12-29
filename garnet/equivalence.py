@@ -286,7 +286,7 @@ _SECTOR_TIE = 1e-9
 
 
 def drum_ring_sectors(zones: EquivalenceZones, cells: NodeCells, drums, outer_of=None,
-                      n_sectors: int = 8, r_inner=None, aligned: bool = True,
+                      n_sectors: int = 4, r_inner=None, aligned: bool = True,
                       outer_arc_to_sector: bool = True, outer_sectors: bool = False,
                       core_centre=(0.0, 0.0)):
     """Split each drum zone into a core and ``n_sectors`` ring sectors fixed in space.
@@ -376,12 +376,18 @@ def drum_ring_sectors(zones: EquivalenceZones, cells: NodeCells, drums, outer_of
 
 
 def drum_equivalence_zones(zones: EquivalenceZones, cells: NodeCells, drums,
-                           n_sectors: int = 8, r_inner=None, aligned: bool = True,
+                           n_sectors: int = 4, r_inner=None, aligned: bool = True,
                            core_centre=(0.0, 0.0)):
     """The baseline SPH-DF zoning from per-site zones: boundary split, then drum
     core and aligned ring sectors with absorber-free drum outer layers.
     Returns (zones, boundary zones (sorted list of the zones with vacuum
-    edges), {zone: outer zone})."""
+    edges), {zone: outer zone}).
+
+    ``n_sectors`` was 8 until 2026-12-29. Four sectors interpolate better in
+    drum angle on coarse tables and as well on 5 degree ones, the spacing to
+    use when the drums move in a transient; one sector has no SPH-DF solution
+    with the drums in (docs/qa/hpmr_modelling_review_2026-12.md). A table must
+    be used with the number of sectors it was made with."""
     zs, outer_of = split_boundary_layer(zones, cells)
     zs = drum_ring_sectors(zs, cells, drums, outer_of, n_sectors=n_sectors, r_inner=r_inner,
                            aligned=aligned, outer_arc_to_sector=True, core_centre=core_centre)
@@ -432,7 +438,7 @@ def inherit_zones(node_zones: EquivalenceZones, node_cells: NodeCells, fine_cent
                    mix_region_map=None if mix is None else mix.reshape(fine_shape))
 
 
-def drum_core_zones(lattice, model, n_sectors: int = 8, r_inner=None,
+def drum_core_zones(lattice, model, n_sectors: int = 4, r_inner=None,
                     aligned: bool = True):
     """Baseline SPH-DF zones of a :class:`garnet.HexLattice` with control drums.
 
@@ -440,7 +446,8 @@ def drum_core_zones(lattice, model, n_sectors: int = 8, r_inner=None,
     :meth:`~garnet.HexLattice.build_mesh` (drum band refined). Sites are
     named by their material (``"fuel(0, 1)"``), drums ``"drum(R, C)"``; fuel
     sites are those whose material has fission. Returns (zones, NodeCells,
-    boundary zones, drum specs).
+    boundary zones, drum specs). ``n_sectors``: see
+    :func:`drum_equivalence_zones`.
     """
     from .hexraster import cell_sites, point_sites
     drums = lattice.drum_specs()
@@ -803,8 +810,13 @@ class SphDfTable:
             if len(self._geo) >= self.cache_size:
                 self._geo.pop(next(iter(self._geo)))
             zones, mix_weight = self.geometry_at(float(angle))
-            if self.names is not None and tuple(zones.names) != self.names:
-                raise ValueError(f"geometry_at({angle:g}) zones do not match the table")
+            n_zones = np.asarray(self.entries[self.angles[0]]["mu"]).shape[0]
+            if len(zones.names) != n_zones or (self.names is not None
+                                               and tuple(zones.names) != self.names):
+                raise ValueError(
+                    f"geometry_at({angle:g}) zones do not match the table ({len(zones.names)} "
+                    f"zones, the table has {n_zones}): build the geometry with the table's own "
+                    f"n_sectors (tables made before 2026-12-29 with the defaults have 8)")
             self._geo[key] = (zones, mix_weight)
         return self._geo[key]
 

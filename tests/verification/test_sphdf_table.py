@@ -150,3 +150,44 @@ def test_tabulated_transient_holds_steady_and_follows_a_ramp(table):
     assert ramp.power[-1] == pytest.approx(step.power[-1], rel=2e-2)
     # mid-ramp (25 deg at t = 0.05 s) the ramp lags the step
     assert abs(ramp.power[2] - 1.0) < abs(step.power[2] - 1.0)
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_a_geometry_with_other_drum_sectors_is_refused(named):
+    """A table made with 8 drum sectors read on a geometry with the default 4:
+    without the zone names (older tables) only the number of zones tells, and
+    the region numbers would silently point at other zones."""
+    def geometry(n):
+        def at(angle):
+            lat = lattice(4, angle)
+            q = lat.build_mesh(levels=1)
+            return drum_core_zones(lat, q, **n)[0], q.mix_weight
+        return at
+    zones = geometry(dict(n_sectors=8))(20.0)[0]
+    n = zones.n_zones
+    entry = dict(mu=np.ones((n, 2)), gamma=np.ones((1, 2)), bregs=[0])
+    if named:
+        entry["names"] = np.array(zones.names)
+    entries = {20.0: entry, 40.0: entry}
+    assert SphDfTable(entries, geometry(dict(n_sectors=8)))._geometry(20.0)[0].n_zones == n
+    with pytest.raises(ValueError, match="n_sectors"):
+        SphDfTable(entries, geometry({}))._geometry(20.0)
+
+
+def test_the_hpmr_table_loader_uses_the_sectors_of_its_file(tmp_path, monkeypatch):
+    """hpmr_sphdf_tables_r16_net.npz is made with 8 drum sectors (176 zones),
+    whatever the default is: a file of that layout must load on its own node."""
+    import garnet.benchmarks.hpmr_core_pins as pins
+    from garnet.benchmarks.hpmr import hpmr_sphdf_geometry
+    zones = hpmr_sphdf_geometry(n_sectors=8)(45.0)[0]
+    assert zones.n_zones == 176
+    data = dict(names=np.array(zones.names), bregs=np.array([0]), angles=np.array([0.0, 45.0]),
+                region_map=np.asarray(zones.region_map), provenance="synthetic")
+    for a in ("a0_", "a45_"):
+        data.update({a + key: np.ones((176, 2)) for key in ZONE_KEYS + ("mu", "gamma", "form")})
+        data.update({a + "has_kf": np.ones(176, bool), a + "k": 1.0, a + "k_ref": 1.0})
+    (tmp_path / "data").mkdir()
+    np.savez(tmp_path / "data" / "hpmr_sphdf_tables_r16_net.npz", **data)
+    monkeypatch.setattr(pins, "__file__", str(tmp_path / "hpmr_core_pins.py"))
+    table, region_map, _ = pins.hpmr_sphdf_table()
+    np.testing.assert_array_equal(table._geometry(45.0)[0].region_map, region_map)

@@ -316,7 +316,7 @@ def sphdf(args):
         for key in ("k", "k_ref", "residual"):
             out[f"a{a:g}_{key}"] = float(e[key])
         out[f"a{a:g}_iterations"] = int(e["iterations"])
-    geo = hpmr_sphdf_geometry()
+    geo = hpmr_sphdf_geometry(n_sectors=8)
     maps = [np.asarray(geo(a)[0].region_map) for a in SPHDF_ANGLES]
     if any(not np.array_equal(maps[0], m) for m in maps[1:]):
         raise SystemExit("the node zone map moves with the drum angle")
@@ -325,7 +325,7 @@ def sphdf(args):
         "SPH-DF tables of the 2-D HP-MR in drum angle (garnet.equivalence.SphDfTable "
         "entries) at 0, 45 and 180 deg. tools/assess_sph_df_tables.py generate "
         "ANGLES local:4:1:polar cpu CACHE TABLES with SPH_DRUM_SECTORS=8 SPH_OUTER_BE=1 "
-        "SPH_SECTOR_ALIGN=1 (node: hpmr_sphdf_geometry(), drum-band mesh refine 4 x 2, "
+        "SPH_SECTOR_ALIGN=1 (node: hpmr_sphdf_geometry(n_sectors=8), drum-band mesh refine 4 x 2, "
         "polar arc, 176 zones = per-hex zones, boundary hexes split inner/outer, each drum "
         "a core and 8 aligned ring sectors, absorber-free outer layers); reference: the "
         "net-absorption refine-16 sn-p2:4:16 solves of Slurm jobs 535030 (0, 180 deg) and "

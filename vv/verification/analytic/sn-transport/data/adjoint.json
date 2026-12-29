@@ -1,8 +1,8 @@
 {
  "provenance": {
-  "date": "2026-12-28T14:34:56",
-  "commit": "8c29eb4",
-  "branch": "staged",
+  "date": "2026-12-29T16:20:25",
+  "commit": "a5677fb",
+  "branch": "unify",
   "host": "PC15901",
   "cpu": "x86_64",
   "python": "3.12.3",
@@ -20,8 +20,8 @@
    "flux_shape_diff": 0.772002450577718,
    "outers_forward": 13,
    "outers_adjoint": 13,
-   "seconds_forward": 0.12822593500095536,
-   "seconds_adjoint": 0.12422758700085978
+   "seconds_forward": 0.1156839699979173,
+   "seconds_adjoint": 0.1115468919997511
   },
   {
    "scheme": "step",
@@ -31,30 +31,30 @@
    "flux_shape_diff": 0.7902633706818125,
    "outers_forward": 11,
    "outers_adjoint": 11,
-   "seconds_forward": 0.15889056800006074,
-   "seconds_adjoint": 0.12690910799938138
+   "seconds_forward": 0.11376602399832336,
+   "seconds_adjoint": 0.11607453200122109
   },
   {
    "scheme": "scb",
    "order": 0,
-   "k_forward": 0.1930833069511433,
-   "k_adjoint": 0.19308330695113451,
-   "flux_shape_diff": 0.7636770677891495,
-   "outers_forward": 12,
-   "outers_adjoint": 12,
-   "seconds_forward": 0.22389131899944914,
-   "seconds_adjoint": 0.218157428998893
+   "k_forward": 0.2132604770553776,
+   "k_adjoint": 0.21326047705533174,
+   "flux_shape_diff": 0.7428575586482951,
+   "outers_forward": 14,
+   "outers_adjoint": 14,
+   "seconds_forward": 0.26530283899774076,
+   "seconds_adjoint": 0.27146852199803106
   },
   {
    "scheme": "scb",
    "order": 2,
-   "k_forward": 0.16450126900095538,
-   "k_adjoint": 0.1645012690009276,
-   "flux_shape_diff": 0.7848782941870822,
-   "outers_forward": 11,
-   "outers_adjoint": 10,
-   "seconds_forward": 0.24917053699937242,
-   "seconds_adjoint": 0.23362314099904324
+   "k_forward": 0.17773510352442948,
+   "k_adjoint": 0.1777351035243916,
+   "flux_shape_diff": 0.76932789736002,
+   "outers_forward": 14,
+   "outers_adjoint": 14,
+   "seconds_forward": 0.2761220169995795,
+   "seconds_adjoint": 0.2879103170016606
   }
  ],
  "self_adjoint": [

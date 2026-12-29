@@ -427,7 +427,8 @@ def hpmr_pin_power_reference(state, absorption: str = "library",
 def hpmr_sphdf_table():
     """The vendored SPH-DF table of the 2-D HP-MR in drum angle, as a
     :class:`garnet.equivalence.SphDfTable` on its node
-    (:func:`garnet.benchmarks.hpmr.hpmr_sphdf_geometry`), and the node's zone
+    (:func:`garnet.benchmarks.hpmr.hpmr_sphdf_geometry` with 8 drum sectors, not
+    the default 4), and the node's zone
     map it was generated on: ``(table, region_map, provenance)``.
 
     Entries at 0, 45 and 180 deg (``hpmr_sphdf_tables_r16_net.npz``, float32):
@@ -459,7 +460,7 @@ def hpmr_sphdf_table():
                      k=float(d[pre + "k"]), k_ref=float(d[pre + "k_ref"]), converged=True)
             entries[float(a)] = e
         region_map, provenance = d["region_map"].astype(np.int64), str(d["provenance"])
-    return SphDfTable(entries, hpmr_sphdf_geometry()), region_map, provenance
+    return SphDfTable(entries, hpmr_sphdf_geometry(n_sectors=8)), region_map, provenance
 
 
 def build_hpmr3d_pins(refine: int = 8, nz: int = 20, drum_angle_deg=0.0, **kwargs):
