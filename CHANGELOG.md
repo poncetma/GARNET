@@ -374,6 +374,18 @@ The work plan and its rationale are in
     `state0` stays for the full moment state of the finite-difference and SP_N
     solvers.
 
+- **Diffusion time steps are solved monolithically by default**
+  (`step_solver=None`), as SP_N/SDP_N below. The fixed point stays the default
+  when one of its settings is given (`max_sweeps`, `anderson_depth`,
+  `scatter_subsweeps`, `rebalance`, `linsolve_kwargs`,
+  `reuse_krylov_workspaces`, `step_driver`), with `precond_dtype` or
+  `symmetric_operator=False`, and in single precision; coupled transients
+  follow the same rule. On 133 short runs (TWIGL, C5G7-TD, HP-MR, random
+  cores; steps of 1e-5 to 10 s) every monolithic step converged, the former
+  default failed in 22 runs, and in 6 with 2000 sweeps. Powers agree to the
+  step tolerance; `step_iterations` counts GMRES iterations, and the solve
+  keeps up to 2 `restart` multigroup fluxes in memory. HP-MR on a GH200: 25 s
+  against 44 s in 2-D, 20 s against 29 s in 3-D (tuned fixed point).
 - **SP_N/SDP_N time steps are solved monolithically by default**
   (`step_solver=None`: one GMRES solve per step). The fixed point on the
   fission source stays the default as soon as one of its settings is given

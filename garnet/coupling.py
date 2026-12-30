@@ -573,7 +573,7 @@ def coupled_transient(ctx: CouplingContext, t_end, dt, *, problem_at=None,
     :func:`_require_heat_capacity`) rather than silently marched as
     quasi-steady conduction.
     """
-    from .transient import TransientSolver, _step_schedule
+    from .transient import TransientSolver, _default_step_solver, _step_schedule
 
     if (transient_kwargs or {}).get("adaptive_ftm") is not None:
         raise ValueError("adaptive_ftm currently supports neutron/precursor integration only")
@@ -827,11 +827,15 @@ def coupled_transient(ctx: CouplingContext, t_end, dt, *, problem_at=None,
         xs_update_at=xs_update_at, on_step=advance_step,
         phase_context=(profiler.region if profile else None))
 
-    # Upscattering multigroup problems use rebalanced Picard; two-group
-    # problems retain Anderson. Both solve the same endpoint equations.
-    # Callers may override this workload-dependent choice in transient_kwargs.
+    # Monolithic steps (TransientSolver.solve's default). Where transient_kwargs
+    # or the solver ask for the fixed point: rebalanced Picard for multigroup
+    # problems, Anderson for two groups; all solve the same endpoint equations.
+    step_solver = _default_step_solver(neutron_solver, **{"step_solver": None,
+                                                          **(transient_kwargs or {})})
     n_groups = ctx.materials[0].n_groups
-    if n_groups > 2:
+    if step_solver == "monolithic":
+        step_kwargs = {}
+    elif n_groups > 2:
         # Extra group sweeps settle the spectrum before amplitude rebalance.
         step_kwargs = dict(rebalance=True, anderson_depth=1, max_sweeps=4000,
                            scatter_subsweeps=6)
@@ -852,7 +856,7 @@ def coupled_transient(ctx: CouplingContext, t_end, dt, *, problem_at=None,
     # same time-zero problem again. Callers can still override this explicitly
     # through transient_kwargs for a compatibility/convergence experiment.
     step_kwargs.setdefault("initial_steady", steady.neutronics)
-    if str(step_kwargs.get("step_solver", "fixed-point")).lower() != "monolithic":
+    if step_solver != "monolithic":
         linear_options = dict(step_kwargs.get("linsolve_kwargs") or {})
         linear_options.setdefault("check_every", check_every)
         step_kwargs["linsolve_kwargs"] = linear_options

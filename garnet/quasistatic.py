@@ -1045,7 +1045,7 @@ def _coupled_quasistatic(
                                  width, start_flux, start_precursors,
                                  substeps=1, start_time=None):
         """One IQS macro solve, or a fine-step full-diffusion fallback."""
-        from .transient import TransientSolver
+        from .transient import TransientSolver, _default_step_solver
 
         substeps = int(substeps)
         if substeps < 1:
@@ -1089,11 +1089,13 @@ def _coupled_quasistatic(
             device=ctx.device, dtype=ctx.dtype,
             precond_degree=iqs_precond_degree,
             xs_update_at=local_feedback)
-        groups = ctx.materials[0].n_groups
-        options = ({"rebalance": True, "anderson_depth": 1,
-                    "max_sweeps": 4000, "scatter_subsweeps": 6}
-                   if groups > 2 else {"rebalance": False})
-        options["linsolve_kwargs"] = {"check_every": 4}
+        options = {}
+        if _default_step_solver(corrector, **{"step_solver": None,
+                                              **(iqs_kwargs or {})}) != "monolithic":
+            options = ({"rebalance": True, "anderson_depth": 1,
+                        "max_sweeps": 4000, "scatter_subsweeps": 6}
+                       if ctx.materials[0].n_groups > 2 else {"rebalance": False})
+            options["linsolve_kwargs"] = {"check_every": 4}
         options.update(iqs_kwargs or {})
         result = corrector.solve(
             t_end=width, dt=width / substeps,

@@ -242,8 +242,7 @@ def test_coupled_transient_matches_the_uncoupled_one_without_feedback():
                             precond_degree=1,
                             device="cpu").solve(
                                 t_end=0.5, dt=0.05,
-                                initial_steady=coupled.steady.neutronics,
-                                linsolve_kwargs={"check_every": 4})
+                                initial_steady=coupled.steady.neutronics)
     np.testing.assert_allclose(coupled.power, plain.power, rtol=1e-9, atol=1e-11)
 
 

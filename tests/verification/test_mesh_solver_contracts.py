@@ -235,7 +235,8 @@ def test_the_frozen_reference_loop_keeps_the_mesh_boundary_classes():
     runs = [cls(MeshGrid(q.mesh, q.alpha_boundary), problem_at, KIN,
                 group_operator=MeshGroupOperator, eig_solver=MeshDiffusionEigenSolver,
                 device="cpu", linear_solver="gmres").solve(
-                    0.04, 0.02, tol_step=1e-10, steady_kwargs=dict(tol_k=1e-11, tol_source=1e-10))
+                    0.04, 0.02, tol_step=1e-10, step_solver="fixed-point",
+                    steady_kwargs=dict(tol_k=1e-11, tol_source=1e-10))
             for cls in (TransientSolver, FrozenLoop)]
     np.testing.assert_array_equal(runs[0].power, runs[1].power)
     assert runs[0].k0 == runs[1].k0

@@ -278,11 +278,11 @@ def test_the_shared_driver_is_the_default(driver_steps):
     (nothing to iterate) are accepted unasked and do not."""
     for scheme in ("bdf2", "ftm2"):
         driver_steps.clear()
-        default = _solve(None, time_scheme=scheme)
+        fixed = _solve(None, time_scheme=scheme, step_solver="fixed-point")
         assert len(driver_steps) == 8
-        _assert_same(default, _solve("shared", time_scheme=scheme))
+        _assert_same(fixed, _solve("shared", time_scheme=scheme, step_solver="fixed-point"))
         driver_steps.clear()
-        assert not _solve(None, time_scheme=scheme, step_solver="monolithic").step_driver_counts
+        assert not _solve(None, time_scheme=scheme).step_driver_counts    # monolithic
         assert driver_steps == []
 
 

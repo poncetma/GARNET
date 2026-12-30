@@ -105,11 +105,13 @@ class DiffusionTransientStepper:
         #: controllers, adaptive BDF or step doubling); the loop's own
         #: controllers are retired (2026-12-11, 2026-12-29).
         self._bdf_adaptive = solve_options.get("adaptive_bdf") is not None
-        if self._bdf_adaptive and solve_options.get("step_solver", "fixed-point") != "monolithic":
+        from .transient import _check_adaptive_ftm, _default_step_solver
+        step_solver = _default_step_solver(solver, solve_options.get("step_solver"), **{
+            k: v for k, v in solve_options.items() if k != "step_solver"})
+        if self._bdf_adaptive and step_solver != "monolithic":
             raise ValueError("adaptive_bdf currently requires step_solver='monolithic'")
         if self.adaptive and not self._bdf_adaptive:
-            from .transient import _check_adaptive_ftm
-            _check_adaptive_ftm(solver, solve_options.get("step_solver", "fixed-point"),
+            _check_adaptive_ftm(solver, step_solver,
                                 solve_options.get("time_scheme", "backward-euler"),
                                 solve_options.get("time_weight"),
                                 solve_options.get("ftm_kwargs"))

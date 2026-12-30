@@ -23,7 +23,7 @@ import pytest
 
 from garnet import DiffusionEigenSolver, Grid, Kinetics, Material, Model, TransientSolver
 from garnet import TimeControl
-from garnet.transient import TransientSDPNSolver
+from garnet.transient import StepNotConverged, TransientSDPNSolver
 
 D, SIGMA_A, NU_SIGMA_F = 1.3, 0.030, 0.035
 BASE = Material(name="1g", diffusion=[D], sigma_a=[SIGMA_A], nu_sigma_f=[NU_SIGMA_F])
@@ -310,7 +310,9 @@ def test_adaptive_backward_euler_uses_same_accept_reject_controller():
 
 
 @pytest.mark.parametrize("kwargs,match", [
-    ({"adaptive_bdf": {"rtol": 1e-3}}, "monolithic"),
+    ({"adaptive_bdf": {"rtol": 1e-3}, "step_solver": "fixed-point"}, "monolithic"),
+    ({"adaptive_bdf": {"rtol": 1e-3}, "anderson_depth": 5}, "monolithic"),
+    ({"adaptive_bdf": {"rtol": 1e-3}}, "bdf1..bdf6"),
     ({"adaptive_bdf": {"rtol": 1e-3}, "step_solver": "monolithic",
       "time_scheme": "backward-euler"}, "bdf1..bdf6"),
     ({"adaptive_bdf": {"mystery": 1}, "step_solver": "monolithic",
@@ -330,14 +332,55 @@ def test_rejects_a_horizon_that_is_not_an_integer_number_of_steps():
         solver.solve(t_end=1.0, dt=0.06)
 
 
-def test_default_step_acceleration_matches_the_documented_configuration():
+def test_default_step_solver_matches_the_documented_configuration():
     """Pin the public defaults used by existing transient input decks."""
     prob = absorption_step_problem(0.001)
-    default = _core().transient(
-        at=prob, device='cpu', t_end=0.02, dt=0.002).power
-    explicit = _core().transient(
-        at=prob, device='cpu', t_end=0.02, dt=0.002, anderson_depth=5, rebalance=False).power
-    np.testing.assert_allclose(default, explicit, rtol=0, atol=1e-12)
+
+    def run(**kw):
+        return _core().transient(at=prob, device='cpu', t_end=0.006, dt=0.002, **kw)
+    default, mono = run(), run(step_solver="monolithic")
+    assert default.step_method == "monolithic"
+    np.testing.assert_array_equal(default.power, mono.power)
+    # one setting of the fixed point selects it, with its other defaults
+    fixed = run(step_solver="fixed-point")
+    assert fixed.step_iterations != mono.step_iterations
+    for setting in (dict(anderson_depth=5), dict(max_sweeps=200), dict(rebalance=False),
+                    dict(reuse_krylov_workspaces=True), dict(step_driver="shared"),
+                    dict(linsolve_kwargs={"maxiter": 5000}),
+                    dict(solver_kwargs={"precond_dtype": np.float32, "precond_degree": 1})):
+        r = run(**setting)
+        assert r.step_method == "fixed-point", setting
+        if "solver_kwargs" not in setting:
+            np.testing.assert_allclose(r.power, fixed.power, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(default.power, fixed.power, rtol=1e-6)
+
+
+def test_a_tolerance_below_rounding_ends_at_rounding(monkeypatch):
+    """A residual 1e-15 of the right-hand side cannot be computed in double
+    precision (random cores failed so at tol_step 1e-12, 2026-12-29).
+    Broken (ROUNDING 0): out of iterations."""
+    from garnet._diffusion_step import MonolithicDiffusionStep
+    grid = Grid(shape=(200, 1, 1), size=(200.0, 1.0, 1.0))
+    m = Material(diffusion=[1.0], sigma_a=[0.02], nu_sigma_f=[0.0205], sigma_s=[[0.0]],
+                 chi=[1.0])
+    tilted = m.replace(sigma_a=[0.01998])
+    where = np.zeros(grid.shape, int)
+    where[:40] = 1
+    bc = (("zero-flux", "zero-flux"), "reflective", "reflective")
+    solver = TransientSolver(grid, lambda t: ([m, tilted if t > 0 else m], where),
+                             Kinetics(velocities=[2.2e5], beta=[0.0065], decay=[0.08]), bc=bc,
+                             device="cpu")
+    steady = DiffusionEigenSolver(grid, [m, m], where, bc=bc, device="cpu").solve(
+        tol_k=1e-11, tol_source=1e-10)
+    common = dict(t_end=2.0, dt=1.0, initial_steady=steady)
+    below = dict(tol_step=1e-12, multigroup_kwargs={"rtol": 1e-15}, **common)
+    tight = solver.solve(**below)
+    usual = solver.solve(tol_step=1e-9, **common)
+    assert max(tight.step_iterations) < 60
+    np.testing.assert_allclose(tight.power, usual.power, rtol=1e-7)
+    monkeypatch.setattr(MonolithicDiffusionStep, "ROUNDING", 0.0)
+    with pytest.raises(StepNotConverged):
+        solver.solve(**below)
 
 
 def test_opt_in_monolithic_steps_match_fixed_point_history():
@@ -347,7 +390,7 @@ def test_opt_in_monolithic_steps_match_fixed_point_history():
         device='cpu', tol_k=1e-09, tol_source=1e-08)
     common = dict(t_end=0.006, dt=0.002, initial_steady=steady)
     fixed = _core().transient(
-        at=prob, device='cpu', **common, tol_step=1e-09)
+        at=prob, device='cpu', **common, step_solver='fixed-point', tol_step=1e-09)
     monolithic = _core().transient(
         at=prob, device='cpu', **common, step_solver='monolithic', tol_step=1e-09,
         multigroup_kwargs={'rtol': 1e-11})
@@ -423,7 +466,8 @@ def test_fp32_preconditioner_preserves_fp64_transient_accuracy():
     steady = _core().steady(
         device='cpu', tol_k=1e-07, tol_source=1e-06)
     prob = absorption_step_problem(0.001)
-    common = dict(t_end=0.006, dt=0.002, initial_steady=steady)
+    common = dict(t_end=0.006, dt=0.002, initial_steady=steady,
+                  step_solver='fixed-point')
     full = _core().transient(
         at=prob, device='cpu', solver_kwargs={'precond_degree': 1}, **common)
     mixed = _core().transient(

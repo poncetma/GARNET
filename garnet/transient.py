@@ -399,6 +399,24 @@ def _time_typed(*, deprecate_loose):
     return deco
 
 
+def _default_step_solver(solver, step_solver, *, max_sweeps=None, anderson_depth=None,
+                         scatter_subsweeps=None, rebalance=None, linsolve_kwargs=None,
+                         reuse_krylov_workspaces=None, step_driver=None, **_):
+    """The within-step solver of a diffusion transient. None: monolithic,
+    except where a setting of the fixed point is given or the solver has
+    something monolithic steps do not take (mixed-precision preconditioning,
+    ``symmetric_operator=False``) or a single-precision state, in which they
+    cannot reach the usual tolerances."""
+    if step_solver is not None:
+        return str(step_solver).lower()
+    settings = (max_sweeps, anderson_depth, scatter_subsweeps, rebalance, linsolve_kwargs or None,
+                reuse_krylov_workspaces, step_driver)
+    if (any(x is not None for x in settings) or solver.precond_dtype is not None
+            or not solver.symmetric_operator or solver.dtype != np.float64):
+        return "fixed-point"
+    return "monolithic"
+
+
 def _shared_step_driver(step_driver, step_solver, adaptive_bdf, adaptive_ftm):
     """Whether the steps run on the shared within-step driver
     (:class:`garnet._step_kernel.FixedPointDriver`): every fixed-point step
@@ -843,15 +861,15 @@ class TransientSolver:
                                  grid_shape=tuple(self.grid.shape))
 
     def _loop_solve(self, t_end: float, dt: float, tol_step: float = 1e-6,
-              max_sweeps: int = 200, anderson_depth: int = 5,
+              max_sweeps: int | None = None, anderson_depth: int | None = None,
               scatter_subsweeps: int | None = None,
               steady_kwargs: dict | None = None,
               initial_steady: Result | None = None,
               initial_precursors=None,
               rebalance: bool | None = None,
               linsolve_kwargs: dict | None = None,
-              reuse_krylov_workspaces: bool = True,
-              step_solver: str = "fixed-point",
+              reuse_krylov_workspaces: bool | None = None,
+              step_solver: str | None = None,
               multigroup_kwargs: dict | None = None,
               time_scheme: str = "backward-euler",
               time_weight: float | None = None,
@@ -937,12 +955,21 @@ class TransientSolver:
             which is required by the CUDA-graph path. It does not change the
             equations, stopping rule, or iteration count. Disable it for an
             allocationful A/B comparison. Non-CG solvers ignore this option.
-        step_solver : ``"fixed-point"`` (validated default) or
-            ``"monolithic"``. The latter forms the same precursor-eliminated
-            implicit BDF equations as one matrix-free multigroup system and
-            solves them with flexible GMRES, using inexact energy-group PCG
-            sweeps as a right preconditioner. It is currently diffusion-only
-            and opt-in while GPU scaling is measured.
+        step_solver : ``"monolithic"`` or ``"fixed-point"``. The former forms
+            the precursor-eliminated implicit equations of the step as one
+            matrix-free multigroup system and solves them with flexible GMRES,
+            using inexact energy-group PCG sweeps as a right preconditioner;
+            the latter iterates on the fission source. None (default since
+            2026-12-29): monolithic, unless a setting of the fixed point is
+            given (``max_sweeps`` (200), ``anderson_depth`` (5),
+            ``scatter_subsweeps``, ``rebalance``, ``linsolve_kwargs``,
+            ``reuse_krylov_workspaces``, ``step_driver``), or the solver has a
+            ``precond_dtype`` or ``symmetric_operator=False``, which
+            monolithic steps do not take, or a single-precision ``dtype``. On 133 runs of 5 steps (named and random
+            cores, step widths from 1e-5 to 10 s) every monolithic step
+            converged, in at most 86 iterations; the fixed point with
+            default settings failed in 22 runs. It keeps up to
+            ``2 restart`` multigroup fluxes in memory.
         multigroup_kwargs : expert controls for ``step_solver="monolithic"``:
             ``scatter_sweeps`` (default 3), ``inner_rtol`` (1e-3),
             ``inner_maxiter`` (300), ``precond_degree`` (the solver setting),
@@ -1136,9 +1163,16 @@ class TransientSolver:
         beta, lam = kin.beta, kin.decay
         scheme = make_time_scheme(time_scheme, time_weight, ftm_kwargs=ftm_kwargs)
         is_ftm = isinstance(scheme, FrequencyTransform)
-        step_solver = str(step_solver).lower()
+        step_solver = _default_step_solver(
+            self, step_solver, max_sweeps=max_sweeps, anderson_depth=anderson_depth,
+            scatter_subsweeps=scatter_subsweeps, rebalance=rebalance,
+            linsolve_kwargs=linsolve_kwargs, step_driver=step_driver,
+            reuse_krylov_workspaces=reuse_krylov_workspaces)
         if step_solver not in ("fixed-point", "monolithic"):
             raise ValueError("step_solver must be 'fixed-point' or 'monolithic'")
+        max_sweeps = 200 if max_sweeps is None else max_sweeps
+        anderson_depth = 5 if anderson_depth is None else anderson_depth
+        reuse_krylov_workspaces = reuse_krylov_workspaces in (None, True)
         drift = None
         if getattr(self, "precursor_flow", None) is not None:
             # Moving fuel (garnet.precursor_drift; plan: "Future: moving
@@ -2426,15 +2460,15 @@ class TransientSolver:
 
     @_time_typed(deprecate_loose=False)
     def solve(self, t_end: float, dt: float, tol_step: float = 1e-6,
-              max_sweeps: int = 200, anderson_depth: int = 5,
+              max_sweeps: int | None = None, anderson_depth: int | None = None,
               scatter_subsweeps: int | None = None,
               steady_kwargs: dict | None = None,
               initial_steady: Result | None = None,
               initial_precursors=None,
               rebalance: bool | None = None,
               linsolve_kwargs: dict | None = None,
-              reuse_krylov_workspaces: bool = True,
-              step_solver: str = "fixed-point",
+              reuse_krylov_workspaces: bool | None = None,
+              step_solver: str | None = None,
               multigroup_kwargs: dict | None = None,
               time_scheme: str = "backward-euler",
               time_weight: float | None = None,
@@ -2457,6 +2491,7 @@ class TransientSolver:
                        time_scheme=time_scheme, time_weight=time_weight,
                        ftm_kwargs=ftm_kwargs, max_feedback_iterations=max_feedback_iterations,
                        verbose=verbose, step_driver=step_driver)
+        step_solver = options["step_solver"] = _default_step_solver(self, **options)
         _shared_step_driver(step_driver, step_solver, adaptive_bdf, adaptive_ftm)
         schedule = dict(bdf_restart_times=bdf_restart_times, bdf_startup=bdf_startup,
                         step_alignment_times=step_alignment_times,
@@ -2491,6 +2526,9 @@ class TransientSolver:
             frozen = _FrozenLoop.__new__(_FrozenLoop)
             frozen.__dict__ = self.__dict__
             options["rebalance"] = bool(rebalance)    # None: off, as there
+            options.update(max_sweeps=200 if max_sweeps is None else max_sweeps,
+                           anderson_depth=5 if anderson_depth is None else anderson_depth,
+                           reuse_krylov_workspaces=reuse_krylov_workspaces in (None, True))
             del options["step_driver"]                # "own", which that loop is
             return _FrozenLoop.solve(frozen, t_end, dt, **options, **schedule)
         if adaptive_bdf is not None:

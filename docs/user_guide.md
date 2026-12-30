@@ -645,8 +645,7 @@ by default, avoiding repeated solver-vector allocation. This does not change
 iterations or tolerances. `reuse_krylov_workspaces=False` exists for profiling
 and regression A/B runs; ordinary simulations should leave reuse enabled.
 
-An experimental CPU-validated direct multigroup step is also available for
-strongly upscattering diffusion problems:
+Each time step is solved directly as one multigroup system; its settings:
 
 ```python
 direct = core.transient(
@@ -668,10 +667,9 @@ coupled_direct = core.coupled_transient(
 
 This solves the same analytically precursor-eliminated implicit BDF step as one
 matrix-free block system using flexible GMRES. On 11-group 2-D HP-MR CPU
-gates it reduced a tightly converged step by 2.5--3.3x. The default remains
-`step_solver="fixed-point"`: the direct method still needs GPU memory and
-throughput measurements, is diffusion-only, and should be compared with the
-default on a short representative interval before production use. Its
+gates it reduced a tightly converged step by 2.5--3.3x. It is the
+default since 2026-12-29, except when a setting of the fixed point is given.
+It keeps up to `2 restart` multigroup fluxes in memory (`restart` is 30). Its
 `step_iterations` and coupled `neutron_outer_iterations` count FGMRES applies,
 not fission-source sweeps.
 

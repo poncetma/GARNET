@@ -75,10 +75,12 @@ A combination the registry marks "no" raises `garnet.Unsupported` (a
 ignored. The models each method runs on are listed under
 [transient methods](model_api.md#transient-methods-and-mesh-kinetics).
 
-An SP_N/SDP_N step is solved as one linear system by GMRES
+A diffusion, SP_N or SDP_N step is solved as one linear system by GMRES
 (`step_solver="monolithic"`, the default since 2026-12-29). Giving any setting
 of the fixed point below selects the fixed point instead, as does
-`step_solver="fixed-point"`; diffusion defaults to the fixed point.
+`step_solver="fixed-point"`. Diffusion also falls back to it with
+`precond_dtype` or `symmetric_operator=False`, which monolithic steps do not
+take, and in single precision.
 
 The diffusion and SP_N/SDP_N steps share their fixed-point settings:
 `tol_step`, `max_sweeps`, `anderson_depth`, `scatter_subsweeps` (Gauss-Seidel

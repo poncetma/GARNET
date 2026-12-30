@@ -40,7 +40,7 @@ CASES = {
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_reference_loop_runs_and_equals_the_live_solver(case):
     results = [cls(R.GRID, STEP, R.KIN, bc="reflective", device="cpu").solve(
-        t_end=R.T_END, tol_step=1e-12, **CASES[case]) for cls in (ReferenceSolver, TransientSolver)]
+        t_end=R.T_END, tol_step=1e-12, **{"step_solver": "fixed-point", **CASES[case]}) for cls in (ReferenceSolver, TransientSolver)]
     np.testing.assert_array_equal(results[0].times, results[1].times)
     np.testing.assert_array_equal(results[0].power, results[1].power)
     reference = R._step_reference(R._one_group(), R._one_group(R.STEP), R.KIN,

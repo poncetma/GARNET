@@ -60,6 +60,8 @@ class MonolithicDiffusionStep:
     group preconditioner can be reused until coefficients change.
     """
 
+    ROUNDING = 4.0
+
     def __init__(self, operators, fields, emission_weights, k0, *, rhs_weight,
                  group_batch, options, precond_degree, drift=None):
         self.options = options
@@ -101,13 +103,20 @@ class MonolithicDiffusionStep:
             # Recalibrate the amplitude correction to the latest forward shape.
             preconditioner = AdjointCoarseCorrectionPreconditioner(
                 self.block, preconditioner, flux, coarse_adjoint)
+        # No solve gets below the rounding of the operator's own product,
+        # eps |D| |x| to a small factor: a tolerance tighter than that
+        # (tol_step below about 1e-11) ran out of iterations at up to 8 times
+        # its target.
+        xp = self.block.xp
+        rounding = (self.ROUNDING * float(np.finfo(flux.dtype).eps)
+                    * float(xp.sqrt(xp.sum((flux / self.block.inv_diag) ** 2))))
         try:
             solved, iterations = fgmres(
                 self.block.apply if self.drift is None else self._apply_with_drift,
                 rhs, flux, self.block.inv_diag, self.block.xp,
                 precond=preconditioner,
                 rtol=float(options.get("rtol", max(0.1 * tolerance, 1e-12))),
-                atol=float(options.get("atol", 0.0)),
+                atol=max(float(options.get("atol", 0.0)), rounding),
                 restart=int(options.get("restart", 30)),
                 maxiter=maxiter, workspace=workspace)
         except RuntimeError as error:
