@@ -36,8 +36,8 @@ import numpy as np
 from ..feedback import ThermalFeedback
 from ..thermal import ThermalMaterial
 from .hpmr import (AXIAL_REFLECTOR, BE_REFLECTOR, CENTRAL, CORE_HEIGHT,
-                   DRUM_ABSORBER, DRUM_BE, FUEL, MATERIAL_NAMES,
-                   MATERIAL_NAMES_3D, PITCH, VOID)
+                   DEFAULT_GEOMETRY, DRUM_ABSORBER, DRUM_BE, FUEL, MATERIAL_NAMES,
+                   MATERIAL_NAMES_3D, PITCH, VOID, _is_published)
 
 #: Rated thermal power of the VTB reference HP-MR.
 RATED_POWER_W = 2.0e6
@@ -74,6 +74,12 @@ K_FUEL_ASSEMBLY = 0.25
 K_GRAPHITE = 0.30
 K_BERYLLIUM = 0.90
 K_B4C = 0.20
+#: The empty central cell (published geometry): thermal radiation across it,
+#: 4 sigma T^3 L e/(2 - e) with T = 800 K, L = 26.7 cm across flats and an
+#: emissivity e = 0.8; the air and the 1 % of steel add little. The narrow gaps
+#: around the drums are the same material and so conduct too well, next to
+#: beryllium on all sides.
+K_CENTRAL_AIR = 0.21
 #: Void is outside the core; a small positive value only keeps the harmonic
 #: face mean finite. It conducts nothing because it is masked inactive.
 K_VOID = 1.0e-6
@@ -89,6 +95,8 @@ RHOCP_GRAPHITE = 3.4
 RHOCP_BERYLLIUM = 4.4
 RHOCP_B4C = 4.8
 RHOCP_VOID = 1.0e-6
+#: 1 % of steel (7.9 g/cm^3 x ~0.58 J/(g K)); the air adds nothing.
+RHOCP_CENTRAL_AIR = 0.046
 
 #: Fuel thermal time constant rho*cp/h ~ 3.6/0.0134 = 268 s. That is the number
 #: that matters for a transient: a drum rotation over a few seconds is fast
@@ -120,12 +128,26 @@ def sink_coefficient(power_w: float = RATED_POWER_W,
 
 def hpmr_thermal_materials(three_d: bool = False, power_w: float = RATED_POWER_W,
                            film_drop_k: float = DESIGN_FILM_DROP_K,
-                           sink_temperature: float = SINK_TEMPERATURE_K):
+                           sink_temperature: float = SINK_TEMPERATURE_K,
+                           problem=None, geometry: str = DEFAULT_GEOMETRY):
     """Thermal materials in MATERIAL_NAMES (or MATERIAL_NAMES_3D) order.
 
     Pass straight to :class:`garnet.ConductionSolver` alongside the SAME
     ``material_map`` and mix arrays the neutronics uses.
+
+    problem : an ``HpmrProblem``: one thermal material for each of its
+    materials instead, and its dimension and geometry in place of ``three_d``
+    and ``geometry``. The volume-mixed published core needs it (its drum rims
+    have materials of their own, which get the drum's thermal constants).
     """
+    if problem is not None:
+        three_d, geometry = len(problem.grid.shape) == 4, problem.geometry
+        listed = hpmr_thermal_materials(True, power_w, film_drop_k, sink_temperature,
+                                        geometry=geometry)
+        n = len(problem.materials)
+        slot = range(n) if problem.material_slot is None else problem.material_slot
+        return [listed[int(i)] for i in slot]
+    published = _is_published(geometry)
     h = sink_coefficient(power_w, film_drop_k)
     names = MATERIAL_NAMES_3D if three_d else MATERIAL_NAMES
     by_index = {
@@ -133,8 +155,9 @@ def hpmr_thermal_materials(three_d: bool = False, power_w: float = RATED_POWER_W
         FUEL: ThermalMaterial(K_FUEL_ASSEMBLY, sink_coeff=h,
                               sink_temperature=sink_temperature,
                               heat_capacity=RHOCP_FUEL_ASSEMBLY, name="fuel"),
-        CENTRAL: ThermalMaterial(K_GRAPHITE, heat_capacity=RHOCP_GRAPHITE,
-                                 name="central"),
+        CENTRAL: ThermalMaterial(K_CENTRAL_AIR if published else K_GRAPHITE,
+                                 heat_capacity=(RHOCP_CENTRAL_AIR if published
+                                                else RHOCP_GRAPHITE), name="central"),
         BE_REFLECTOR: ThermalMaterial(K_BERYLLIUM, heat_capacity=RHOCP_BERYLLIUM,
                                       name="be_reflector"),
         DRUM_BE: ThermalMaterial(K_BERYLLIUM, heat_capacity=RHOCP_BERYLLIUM,
@@ -160,9 +183,9 @@ _DOPPLER_SHAPE = {FUEL: 1.0}
 #: at refine 3, drums out (180 deg). Positive: denser fuel is more reactive.
 #: Library-dependent by a factor of ~4, so it is quoted per set, not assumed.
 #: "11-group" is measured on the prepared data (net absorption, out-scatter
-#: transport correction, the default since 2026-12-16): 7596 pcm; it was
-#: 7500 pcm on the raw library data (the same procedure gives it back).
-FUEL_DENSITY_WORTH_PCM = {"2-group": 1952.0, "11-group": 7596.0}
+#: transport correction, the default since 2026-12-16). In the former geometry
+#: (before 2026-12-30) the values are 1952 and 7596 pcm.
+FUEL_DENSITY_WORTH_PCM = {"2-group": 2152.7, "11-group": 8804.6}
 
 
 def hpmr_feedback(n_materials: int, target_pcm_per_K: float = -2.5,
@@ -217,7 +240,7 @@ def hpmr_feedback(n_materials: int, target_pcm_per_K: float = -2.5,
                            expansion=expansion)
 
 
-def hpmr_endfb8_builtin(three_d: bool = False):
+def hpmr_endfb8_builtin(three_d: bool = False, geometry: str = DEFAULT_GEOMETRY):
     """The real 11-group ENDF/B-8 core material list, self-contained.
 
     Flat-flux volume homogenization of the pin lattice into the fuel assembly
@@ -241,23 +264,16 @@ def hpmr_endfb8_builtin(three_d: bool = False):
     the out-scatter transport correction
     (:func:`garnet.materials.transport_corrected`: transport-corrected total,
     D = 1/(3 Sigma_tr), no moments). On the refine-3 2-D core (polar
-    absorber, diffusion; re-run 2026-12-16) k is 1.066088 with the drums in (0 deg) and
-    1.145856 out (180 deg), a worth of 6530 pcm, against 1.088620,
-    1.150950 and 4975 pcm on the raw library data used until then (library
-    absorption, D = 1/(3 Sigma_t) with the true total). The pin-resolved
-    anisotropic S_N P2 reference (refine 16) gives 1.0159931, 1.1126178 and
-    8548 pcm: what remains is diffusion at the B4C arc and flat-flux
-    homogenization without SPH. Pin powers with the drums in got worse at
-    refine 4 (the raw data had compensating errors), better with them out.
+    absorber, diffusion; 2026-12-30) k is 1.048619 with the drums in (0 deg) and
+    1.133240 out (180 deg), a worth of 7121 pcm; in the former geometry
+    (:data:`garnet.benchmarks.hpmr.GEOMETRIES`) 1.066088, 1.145856 and 6530 pcm,
+    against 8548 pcm for the pin-resolved S_N P2 reference: what remains is
+    diffusion at the B4C arc and flat-flux homogenization without SPH.
 
-    The Doppler coefficient quoted by :func:`hpmr_tabulated_feedback` and
-    ``FUEL_DENSITY_WORTH_PCM["11-group"]`` are these prepared materials'
-    (re-pinned 2026-12-16). Measured 2026-12-16 (refine 3,
-    drums out, polar absorber, diffusion): the tabulated Doppler is
-    -3.60 pcm/K over 600-1200 K (-4.03 across 600-700 K, -3.37 across
-    1000-1200 K), and the fuel-density worth W = 7596 pcm; the same
-    procedure on the raw data gives back -3.54 pcm/K (-3.98, -3.31) and
-    W = 7500 pcm.
+    With the same core, drums out, :func:`hpmr_tabulated_feedback` gives a
+    Doppler coefficient of -3.72 pcm/K over 600-1200 K (-4.17 across 600-700 K,
+    -3.48 across 1000-1200 K); ``FUEL_DENSITY_WORTH_PCM["11-group"]`` is the
+    fuel-density worth. Former geometry: -3.60 (-4.03, -3.37).
     """
     from ..griffin_xs import volume_homogenize
     from .hpmr import _ASSEMBLY_VOLUME_FRACTIONS, _XS_FUEL_COMPACT, hpmr_materials_builtin
@@ -268,7 +284,7 @@ def hpmr_endfb8_builtin(three_d: bool = False):
                              chi_from=_XS_FUEL_COMPACT, name="hpmr-fuel-asm")
     if fuel.kappa_fission is None:                       # pragma: no cover
         raise RuntimeError("homogenized fuel lost its kappaFission")
-    return hpmr_materials_builtin(fuel, three_d=three_d)
+    return hpmr_materials_builtin(fuel, three_d=three_d, geometry=geometry)
 
 
 #: Fallback 11-group boundaries in eV, high to low, used ONLY when no library
@@ -408,10 +424,9 @@ def hpmr_tabulated_feedback(strict: bool = True):
     solve interpolates evaluated data instead of scaling one node.
 
     Measured on the refine-3 core, this gives a Doppler coefficient of
-    **-3.6 pcm/K** averaged over 600-1200 K (-3.60, on the data prepared by
-    default since 2026-12-16; -3.5 on the raw library data), and it is not
-    constant: -4.03 pcm/K across 600-700 K easing to -3.37 across
-    1000-1200 K (raw data: -3.98 and -3.30), the
+    **-3.7 pcm/K** averaged over 600-1200 K, and it is not constant:
+    -4.17 pcm/K across 600-700 K easing to -3.48 across 1000-1200 K
+    (former geometry: -3.60, -4.03 and -3.37), the
     familiar flattening of resonance broadening with temperature. A single
     fitted coefficient cannot represent that, which is the argument for using
     the branches.
@@ -453,7 +468,8 @@ def hpmr_tabulated_feedback(strict: bool = True):
 
 
 def hpmr_drum_worth(angle_from, angles, *, refine: int = 4, nz: int = 0,
-                    materials=None, device: str = "cpu", samples: int = 10):
+                    materials=None, device: str = "cpu", samples: int = 10,
+                    geometry: str = DEFAULT_GEOMETRY):
     """Reactivity in pcm of each angle relative to ``angle_from``.
 
     Measured, not assumed: two static eigenvalue solves per point. Worth this
@@ -484,10 +500,10 @@ def hpmr_drum_worth(angle_from, angles, *, refine: int = 4, nz: int = 0,
 
     def k_of(a):
         p = (build_hpmr3d(refine=refine, nz=nz, drum_angle_deg=float(a),
-                          absorber="polar", materials=materials, samples=samples)
+                          absorber="polar", materials=materials, geometry=geometry)
              if nz else
              build_hpmr2d(refine=refine, drum_angle_deg=float(a),
-                          absorber="polar", materials=materials, samples=samples))
+                          absorber="polar", materials=materials, geometry=geometry))
         r = TriDiffusionEigenSolver(
             p.grid, p.materials, p.material_map, bc=p.bc, active=p.active,
             mask_bc=p.mask_bc, mix_material=p.mix_material,
@@ -606,11 +622,11 @@ def hpmr_drum_ramp(problem, *, angle_from: float, angle_to: float,
     angles = np.linspace(angle_from, angle_to, n_angles)
     build = ((lambda a: build_hpmr3d(refine=refine, nz=nz, drum_angle_deg=a,
                                      absorber="polar", materials=materials,
-                                     samples=samples))
+                                     geometry=problem.geometry))
              if nz else
              (lambda a: build_hpmr2d(refine=refine, drum_angle_deg=a,
                                      absorber="polar", materials=materials,
-                                     samples=samples)))
+                                     geometry=problem.geometry)))
     frames = []
     for a in angles:
         q = build(float(a))
@@ -664,8 +680,8 @@ def build_hpmr_coupling(problem, *, power_w: float = RATED_POWER_W,
     return CouplingContext(
         grid=problem.grid, materials=problem.materials,
         material_map=problem.material_map,
-        thermal_materials=hpmr_thermal_materials(three_d=three_d,
-                                                 power_w=design_power_w),
+        thermal_materials=hpmr_thermal_materials(power_w=design_power_w,
+                                                 problem=problem),
         # Default to the library's own temperature branches when the extract
         # carries them (11-group), falling back to the fitted analytic law for
         # the 2-group placeholder set, which has no branches to interpolate.

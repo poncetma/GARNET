@@ -25,7 +25,7 @@ from garnet.blend import blend_materials
 from garnet.benchmarks.hpmr_assembly import PIN_XS_IDS, pin_materials_builtin
 from garnet.griffin_xs import prepare_material, volume_homogenize
 
-_CORE_IDS = {"central": 803, "be_reflector": 805, "drum_be": 810, "drum_absorber": 811}
+_CORE_IDS = {"central": 820, "be_reflector": 805, "drum_be": 810, "drum_absorber": 811}
 
 
 def _npz():
@@ -58,7 +58,7 @@ def test_builtin_core_data_are_prepared_by_default():
     ``transport_corrected`` in garnet.griffin_xs to the identity): without the
     net absorption the check fails on every material (Be's fastest-group
     sigma_a +0.0060 against -0.0086 /cm; tolerance 1e-10 relative); without
-    the transport correction the totals miss by 15 % (central) to 41 % (Be,
+    the transport correction the totals miss by up to 41 % (Be,
     whose P1 out-scatter is 29 % of its total).
     """
     d = _npz()
@@ -95,8 +95,11 @@ def test_raw_option_returns_the_library_as_stored():
                                       transport_correction=None, absorption="library")
     assert [m.name for m in raw] == list(hpmr.MATERIAL_NAMES_3D[:1]) + [
         "raw-fuel", "central", "be_reflector", "drum_be", "drum_absorber",
-        "axial_reflector"]
-    for m in raw[2:]:
+        "axial_reflector", "upper_reflector"]
+    former = hpmr.hpmr_materials_builtin(_raw_fuel(), transport_correction=None,
+                                         absorption="library", geometry="former")
+    np.testing.assert_array_equal(former[hpmr.CENTRAL].sigma_a, d["803.sa"])      # graphite
+    for m in raw[2:-1]:
         n = str(_CORE_IDS.get(m.name, 805))
         np.testing.assert_array_equal(m.sigma_a, d[f"{n}.sa"])
         np.testing.assert_array_equal(m.diffusion, d[f"{n}.D"])

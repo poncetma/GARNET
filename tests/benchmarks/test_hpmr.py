@@ -14,22 +14,19 @@ from garnet.tri import TriDiffusionEigenSolver
 
 TOL = dict(tol_k=1e-8, tol_source=1e-7)
 
-# All-drum worth (1/k(0 deg) - 1/k(180 deg)) * 1e5 of the 2-D placeholder core,
-# mesh-converged with the exact-area polar absorber (V&V report
-# vv/verification/code-to-code/hpmr, ladder2d.json, one CPU thread, tol_k=1e-8):
-#   polar  refine  4 / 6 / 8 / 12 / 16 : 2648.9 / 2705.3 / 2720.7 / 2715.2 / 2713.7
-#   raster refine  4 / 6 / 8 / 12 / 16 : 1953.2 / 2688.4 / 2661.8 / 2678.4 / 2692.2
-# The polar values from refine 6 on lie within 9 pcm of the refine-16 value; the
-# raster's centroid staircase (absorber area -3.3% at refine 4, +29% at 6, +34%
-# at 8) puts it 761 pcm low at refine 4.
-HPMR2D_DRUM_WORTH_PCM = 2714.0
-# Tolerance: ~6x the measured refine-6 polar error (-8.7 pcm) and ~3x the
-# refine-6..16 spread (15 pcm), so it absorbs mesh and solver-tolerance noise
-# but rejects the refine-4 raster (-761 pcm) and even the refine-4 polar (-65).
-# The worth of the near-black arc is only weakly sensitive to its area and
-# cross section (measured at refine 6: area x0.90 -> -29 pcm, absorber XS x0.80
-# -> -43 pcm), so this pins the worth level, not the arc data; the exact arc
-# area is checked in tests/verification/test_drum_absorber.py.
+# All-drum worth (1/k(0 deg) - 1/k(180 deg)) * 1e5 of the 2-D placeholder core
+# in the published geometry (measured 2026-12-30, tol_k=1e-8):
+#   polar  refine  4 / 6 / 8 / 12 / 16 : 2666.1 / 2750.6 / 2771.1 / 2753.5 / 2731.9
+#   raster refine  4 / 6 / 8 / 12      : 1902.6 / 2782.5 / 2731.7 / 2739.3
+# The reference is the refine-16 value; it still falls by 22 pcm from refine 12.
+# (Former geometry: 2713.7 at refine 16.)
+HPMR2D_DRUM_WORTH_PCM = 2732.0
+# The same in 3-D, refine 6, 20 layers: more than in 2-D, as neutrons stream
+# along the empty central cell. 10 layers: 3127.2; refine 4, 10 layers: 3054.4.
+HPMR3D_DRUM_WORTH_PCM = 3123.6
+# Absorbs the refine-6 error (+19 pcm) and rejects the refine-4 raster (-829 pcm)
+# and even the refine-4 polar (-66). The exact arc area is checked in
+# tests/verification/test_drum_absorber.py.
 WORTH_TOL_PCM = 50.0
 
 
@@ -72,22 +69,21 @@ def test_drum_rotation_worth_is_monotone():
     k0, k90, k180 = (_k_polar(6, a) for a in (0.0, 90.0, 180.0))
     assert k0 < k90 < k180
     worth_pcm = (1 / k0 - 1 / k180) * 1e5    # magnitude of the insertion worth
-    # measured 2705.3 pcm (-8.7 vs the converged reference; see WORTH_TOL_PCM)
+    # measured 2750.6 pcm
     assert worth_pcm == pytest.approx(HPMR2D_DRUM_WORTH_PCM, abs=WORTH_TOL_PCM)
 
 
 def test_worth_reference_rejects_raster_staircase():
     # Negative control for the reference check above: the centroid raster at
     # refine 4 (the absorber the worth tests used before) misses the converged
-    # worth by ~761 pcm (measured 1953.2 pcm), 15x the tolerance.
+    # worth by 829 pcm (measured 1902.6 pcm), 16x the tolerance.
     worth_pcm = (1 / _k(4, 0.0) - 1 / _k(4, 180.0)) * 1e5
     assert abs(worth_pcm - HPMR2D_DRUM_WORTH_PCM) > 10 * WORTH_TOL_PCM
 
 
 # Spread allowed within a symmetry class of single-withdrawn-drum cores.
-# Measured 4.4e-16 (both classes, raster refine 4, tol_k 1e-8): the symmetric
-# images run the same iteration to round-off, so 1e-13 is 200x that floor.
-SYMMETRY_TOL = 1e-13
+# Measured 1.1e-15 and 7.2e-10 (raster refine 4): within the solver's tol_k.
+SYMMETRY_TOL = 1e-8
 
 
 def test_single_drum_symmetry_classes():
@@ -96,13 +92,12 @@ def test_single_drum_symmetry_classes():
     The core's 6-fold rotation (with its mirrors) maps the 12 drum sites onto
     two classes of 6: the ring-3 corners (drums 1-6) and the ring-4 mid-edges
     (drums 7-12). Within a class the 6 cores are images of each other, so k
-    must agree to round-off; the two classes are different cores and must not.
+    must agree to the solver tolerance; the two classes are different cores and must not.
 
-    Measured (2026-12-04): spread 4.4e-16 in each class; corner drum worth
-    207.5 pcm, mid-edge 174.2 pcm against all drums in, so the classes differ
-    by 33.2 pcm. Broken on purpose: each drum's arc azimuth measured from
+    The corner drums are worth 40.7 pcm more than the mid-edge ones (2026-12-30).
+    Broken on purpose: each drum's arc azimuth measured from
     atan2(x, y) instead of atan2(y, x) (a transposed frame that keeps the
-    point symmetry) spreads the classes by 4.8e-3 and 1.7e-3, 1e10 times the
+    point symmetry) spreads the classes by 4.8e-3 and 1.7e-3 (former geometry), 1e5 times the
     tolerance, while the former check (drum 1 against its diametral opposite,
     drum 4) still passed it exactly (difference 0.0). Assigning the angles to
     the drums in reversed order swaps the classes and fails the ordering.
@@ -115,9 +110,9 @@ def test_single_drum_symmetry_classes():
     ks = np.array(ks)
     assert np.ptp(ks[:6]) < SYMMETRY_TOL
     assert np.ptp(ks[6:]) < SYMMETRY_TOL
-    # not a no-op: the classes differ (33 pcm) and the corner drum is worth more
+    # not a no-op: the classes differ (41 pcm) and the corner drum is worth more
     assert 1e5 * (ks[:6].mean() - ks[6:].mean()) > 20.0
-    # and withdrawing any one drum raises k (174-207 pcm)
+    # and withdrawing any one drum raises k (158 pcm or more)
     assert 1e5 * (ks.min() - _k(4, 0.0)) > 100.0
 
 
@@ -125,20 +120,13 @@ def test_scalar_angle_broadcasts():
     assert _k(4, 90.0) == pytest.approx(_k(4, np.full(12, 90.0)), abs=1e-12)
 
 
-def test_k_stable_under_refinement():
-    """Drums-out (180 deg) k moves less than 40 pcm from refine 4 to 6.
+def test_k_changes_little_under_refinement():
+    """Drums out, polar arc: k rises by 20.1 pcm from refine 4 to 6.
 
-    Measured (2026-12-04, raster absorber): k = 1.0303722 / 1.0300579 /
-    1.0303074 / 1.0304576 at refine 4 / 6 / 8 / 12, i.e. -31.4 pcm from 4 to
-    6 and within 8.6 pcm of refine 4 at 8 and 12. The sequence is not
-    monotone -- the centroid staircase of the arc (area -3.3 % at refine 4,
-    +29 % at 6) dominates over the O(h^2) diffusion error -- so the refine-6
-    value is the largest excursion and the bound is that excursion plus the
-    8.6 pcm of the finer meshes. The former bound (100 pcm) let a 2.5 %
-    cell-size error through. Broken on purpose: a triangle side 1 % too small
-    at refine 6 moves k by -57.6 pcm (1.4x the bound); 0.5 % by -44.4 pcm.
+    Broken on purpose: a triangle side 1 % too small at refine 6 gives -14.1
+    pcm instead, 0.5 % gives +3.1.
     """
-    assert abs(_k(4, 180.0) - _k(6, 180.0)) < 40e-5
+    assert 1e5 * (_k_polar(6, 180.0) - _k_polar(4, 180.0)) == pytest.approx(20.1, abs=8.0)
 
 
 def _k_polar(refine, drum_angle_deg, samples=10):
@@ -162,13 +150,14 @@ def test_polar_builds_below_raster_floor():
     assert w.min() >= 0.0 and w.max() <= 1.0
     assert int((w > 0).sum()) >= 12            # absorber present on every drum
     # weight>0 exactly where a mix material is set
-    assert np.array_equal((w > 0), (p.mix_material == DRUM_ABSORBER))
+    assert np.array_equal(w > 0, p.mix_material >= 0)
+    assert set(p.material_slot[p.mix_material[w > 0]]) == {DRUM_ABSORBER}
 
 
 def test_polar_worth_ordering_and_symmetry():
     k0, k90, k180 = (_k_polar(4, a) for a in (0.0, 90.0, 180.0))
     assert k0 < k90 < k180                     # 0 = inserted (arcs at core) = min k
-    # refine 4 is still 65 pcm under-resolved (measured 2648.9 pcm); the
+    # refine 4 is still 65 pcm under-resolved (measured 2666.1 pcm); the
     # reference worth is asserted at refine 6 in test_drum_rotation_worth_is_monotone.
     assert (1 / k0 - 1 / k180) * 1e5 > 500
     a, b = np.zeros(12), np.zeros(12)
@@ -201,7 +190,9 @@ def test_3d_polar_absorber_extrudes_from_2d():
     # exactly the 2D mix.
     assert np.all(mw == mw[..., :1])
     assert np.array_equal(mw[..., 0], p2.mix_weight)
-    assert np.array_equal(p3.mix_material[..., 0], p2.mix_material)
+    names = [[m.name for m in p.materials] + [None] for p in (p2, p3)]     # -1: no mix
+    assert np.array_equal(np.array(names[1])[p3.mix_material[..., 0]],
+                          np.array(names[0])[p2.mix_material])
 
 
 def _solve3d_polar(refine, nz, angle):
@@ -225,40 +216,37 @@ def hpmr3d_polar_r4():
 
 
 def test_3d_polar_worth_resolved_at_coarse_mesh(hpmr3d_polar_r4):
-    # Cheap guard for the 3-D worth. Measured 2658.4 pcm at refine 4, nz 10:
-    # -56 pcm from the converged 2-D worth, the same radial under-resolution as
-    # the 2-D refine-4 polar (-65). Bound 100 pcm; the refine-4 raster (1954.7
-    # pcm in 3-D) misses it by 7x. The 50 pcm reference check is the slow
-    # refine-6 test below.
+    # Cheap guard for the 3-D worth: 3054.4 pcm at refine 4, nz 10, -69 pcm from
+    # refine 6, as in 2-D (-66). The 50 pcm check is the slow refine-6 test below.
     _, r_out, r_in = hpmr3d_polar_r4
     assert r_out.k_eff > r_in.k_eff
     worth_pcm = (1 / r_in.k_eff - 1 / r_out.k_eff) * 1e5
-    assert worth_pcm == pytest.approx(HPMR2D_DRUM_WORTH_PCM, abs=2 * WORTH_TOL_PCM)
+    assert worth_pcm == pytest.approx(HPMR3D_DRUM_WORTH_PCM, abs=2 * WORTH_TOL_PCM)
 
 
 @pytest.mark.slow
-def test_3d_polar_worth_matches_2d_reference():
-    # The drums and arcs run the full height and the axial reflector is
-    # drum-free, so the all-drum worth stays close to the 2-D value. Measured at
-    # refine 6: 2716.2 pcm (nz 10, +2.2) and 2712.3 pcm (nz 20, -1.7). ~30 s.
+def test_3d_polar_worth_at_refine_6():
+    # Measured 3127.2 pcm with 10 layers, +3.6 from 20 layers.
     _, r_out = _solve3d_polar(6, 10, 180.0)
     _, r_in = _solve3d_polar(6, 10, 0.0)
     worth_pcm = (1 / r_in.k_eff - 1 / r_out.k_eff) * 1e5
-    assert worth_pcm == pytest.approx(HPMR2D_DRUM_WORTH_PCM, abs=WORTH_TOL_PCM)
+    assert worth_pcm == pytest.approx(HPMR3D_DRUM_WORTH_PCM, abs=WORTH_TOL_PCM)
 
 
 def test_3d_geometry_counts():
-    from garnet.benchmarks.hpmr import AXIAL_REFLECTOR, build_hpmr3d
+    from garnet.benchmarks.hpmr import (AXIAL_REFLECTOR, CENTRAL, UPPER_REFLECTOR,
+                                        build_hpmr3d)
     r, nz = 4, 10
     p2, p3 = build_hpmr2d(refine=r), build_hpmr3d(refine=r, nz=nz)
     assert p3.grid.shape == p2.grid.shape + (nz,)
     assert p3.grid.dz == pytest.approx(20.0)
     n_fuel_2d = int((p2.material_map == FUEL).sum())
-    # fuel spans the central 160/200 of the height; axial Be replaces fuel and
-    # the central cell in the outer layers
+    # fuel spans the central 160/200 of the height; below and above it beryllium,
+    # above with the heat pipes; the central cell runs through
     assert int((p3.material_map == FUEL).sum()) == n_fuel_2d * (nz * 8 // 10)
-    assert int((p3.material_map == AXIAL_REFLECTOR).sum()) == \
-        (n_fuel_2d + int((p2.material_map == 2).sum())) * (nz * 2 // 10)
+    assert int((p3.material_map == AXIAL_REFLECTOR).sum()) == n_fuel_2d
+    assert int((p3.material_map == UPPER_REFLECTOR).sum()) == n_fuel_2d
+    assert int((p3.material_map == CENTRAL).sum()) == int((p2.material_map == CENTRAL).sum()) * nz
     # drums and their arcs run the full height
     assert int((p3.material_map == DRUM_ABSORBER).sum()) == \
         int((p2.material_map == DRUM_ABSORBER).sum()) * nz
@@ -305,8 +293,8 @@ def test_smeared_drum_is_one_material_per_hex():
     # absorber="smeared" is the hex-homogenized core: no arc cells, every drum
     # hex is the DRUM_BE slot, and that slot holds the area-weighted mix.
     import math
-    from garnet.benchmarks.hpmr import (DRUM_ABSORBER_INNER, DRUM_ARC_AREA_FRACTION,
-                                        DRUM_BE, DRUM_RADIUS, PITCH)
+    from garnet.benchmarks.hpmr import (CENTRAL, DRUM_ABSORBER_INNER, DRUM_ARC_AREA_FRACTION,
+                                        DRUM_BE, DRUM_OUTSIDE_AREA_FRACTION, DRUM_RADIUS, PITCH)
     r = 2                                        # below the raster's floor
     p = build_hpmr2d(refine=r, absorber="smeared")
     assert not (p.material_map == DRUM_ABSORBER).any()
@@ -318,10 +306,12 @@ def test_smeared_drum_is_one_material_per_hex():
     arc_area = math.pi / 4.0 * (DRUM_RADIUS ** 2 - DRUM_ABSORBER_INNER ** 2)
     assert 12 * hex_area * DRUM_ARC_AREA_FRACTION == pytest.approx(12 * arc_area, rel=1e-14)
     base = _placeholder_materials()
-    f = DRUM_ARC_AREA_FRACTION
+    f, air = DRUM_ARC_AREA_FRACTION, DRUM_OUTSIDE_AREA_FRACTION
+    assert air == pytest.approx(1 - math.pi * DRUM_RADIUS ** 2 / hex_area, rel=1e-14)
     mix = p.materials[DRUM_BE]
     for key in ("sigma_a", "sigma_t", "sigma_s"):
-        expect = (1 - f) * getattr(base[DRUM_BE], key) + f * getattr(base[DRUM_ABSORBER], key)
+        expect = ((1 - f - air) * getattr(base[DRUM_BE], key)
+                  + f * getattr(base[DRUM_ABSORBER], key) + air * getattr(base[CENTRAL], key))
         np.testing.assert_allclose(getattr(mix, key), expect, rtol=1e-14)
     np.testing.assert_allclose(mix.diffusion, 1.0 / (3.0 * mix.sigma_t), rtol=1e-14)
 

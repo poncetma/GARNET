@@ -21,6 +21,12 @@ than they depart from 1 (they are all transport, differing only in angular
 order). The companion example ``examples/hpmr_sph_reference_families.py`` prints
 the full comparison table.
 
+The FORMER geometry is used (graphite centre, Be up to the drum hexagons). In
+the published one the fixed-k fit of SDP1 and SDP2 did not converge with the drums
+in (best: SDP1, started from the SP3 factors, residual 3e-5 after 444 solves; "lm"
+from 1: 7e-3), nor that of SDP2 with the drums out. SP3 converges there
+(test_hpmr_sph.py). For models with a vacuum boundary SPH-DF is the default.
+
 The arc is the exact-area polar absorber, volume-mixed into the drum cells.
 All three references are the U-form solvers (TriSP3UEigenSolver,
 TriSDP1UEigenSolver, TriSDP2EigenSolver) with their default coupled Marshak
@@ -72,7 +78,7 @@ def sph_runs():
         if (family, state) not in runs:
             if state not in problems:
                 problems[state] = build_hpmr2d(refine=4, drum_angle_deg=STATES[state],
-                                               absorber="polar")
+                                               absorber="polar", geometry="former")
             runs[family, state] = run_sph(problems[state], REFERENCE_FAMILIES[family])
         return runs[family, state]
     return get

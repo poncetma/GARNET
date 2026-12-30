@@ -130,7 +130,9 @@ BENCHMARK_DRUM_FRACTION = 0.0
 def hpmr_materials(drum_fraction=BENCHMARK_DRUM_FRACTION):
     """11-group 3-D material list (MATERIAL_NAMES_3D order) with the drum body
     smeared at ``drum_fraction``; 0 keeps the library's drum beryllium as is."""
-    mats = hpmr_endfb8_builtin(three_d=True)
+    # the comparison keeps the geometry it was made with (graphite central cell,
+    # beryllium up to the drum hexagons' corners); it compares codes, not cores
+    mats = hpmr_endfb8_builtin(three_d=True, geometry="former")
     if drum_fraction:
         mats[DRUM_BE] = smeared_drum_material(mats, drum_fraction)
     return mats

@@ -8,6 +8,11 @@ The work plan and its rationale are in
 
 ### Added
 
+- **`HexLattice.set_drum(..., outside=material)`:** the material between a
+  drum's circle and its hexagon, at its exact area, on the raster and on the
+  refined drum band. For zones and homogenization take
+  `garnet.drum_mesh.pure_absorber(model)`.
+
 - **FTM schemes and adaptive FTM for SP_N and SDP_N transients:** `"ftm"`,
   `"ftm2"`, `"ftm-bdf2"` with `FTM(...)` settings and
   `TimeControl(adaptive=AdaptiveFTM(...))`, in `transient()` and in coupling
@@ -356,6 +361,27 @@ The work plan and its rationale are in
   layers); it was refused there before.
 
 ### Changed
+
+- **The HP-MR benchmark is now the published core.** Its central cell is air
+  with 1 % steel over the full height, not graphite; the same air lies between
+  the drums and their hexagons, not beryllium; in 3-D the heat pipes go on
+  through the upper reflector. Every HP-MR k, drum worth and table changes: with
+  pins in 3-D the worth is 10,322 pcm at refine 8 instead of 8,513 (Griffin
+  10,658; 10,460 at refine 12), and k falls by 3,000 to 4,200 pcm.
+  - `geometry="former"` in the builders and material functions gives the
+    earlier core. Tables and SPH factors made before 2026-12-30 need it.
+  - The 3-D material list has an eighth entry, the upper reflector.
+  - With `absorber="polar"` the cells on a drum's rim have materials of their
+    own after the listed ones. A list by slot (thermal, feedback) must follow
+    them: `hpmr_thermal_materials(problem=problem)`, or `problem.material_slot`.
+  - Zone averages and homogenization need `garnet.drum_mesh.pure_absorber(problem)`,
+    or `hpmr_material_regions(problem)` for one region per listed material.
+  - The pin-power references (`hpmr_pin_power_reference`) are new solves of this core.
+  ([docs](docs/qa/hpmr_modelling_review_2026-12.md), section 8;
+  tests/verification/test_hpmr_published_geometry.py).
+- **Mesh S_N keeps its CMFD where the flux undershoots zero.** Cells below zero
+  enter it with the sign of their flux instead of making the outer iteration
+  drop it. HP-MR with drums out: 24 outers, not converged after 30 before.
 
 - **Triangular S_N and 2D/1D use the fused sweep on GPUs by default**
   (`sweep="auto"`): same results, 1.4 to 5.5 times faster on whole corner-form

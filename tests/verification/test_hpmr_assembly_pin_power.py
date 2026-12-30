@@ -25,6 +25,7 @@ import functools
 import numpy as np
 import pytest
 
+from garnet.drum_mesh import pure_absorber
 from garnet.benchmarks.hpmr import FUEL as CORE_FUEL
 from garnet.benchmarks.hpmr import (PITCH, _FUEL_SITES, build_hpmr2d,
                                    hpmr_materials_builtin)
@@ -239,8 +240,8 @@ def test_reconstruction_is_shape_times_form():
     the assembly powers 33 % off.
 
     Measured with the flat mix (drums out, refine 4): within-assembly tilt
-    (max - min) / mean 0.27-0.51 over the 30 assemblies (bare compact:
-    0.13-1.35). Broken on purpose: sampling every pin at its assembly centre
+    (max - min) / mean 0.08-0.44 over the 30 assemblies (2026-12-30; former
+    geometry 0.27-0.51, where the graphite in the centre steepened the flux). Broken on purpose: sampling every pin at its assembly centre
     (one flux value per assembly) gives zero tilt and fails the last
     assertion; ignoring the form function fails the first (10 % off; with
     the former np.allclose, whose atol exceeds every pin power, it passed).
@@ -280,7 +281,7 @@ def test_reconstruction_is_shape_times_form():
     assert np.all(p_flat[:, ~fuel] == 0.0)
     # and the sampled shape actually varies across a single assembly
     tilt = np.ptp(p_flat[:, fuel], axis=1) / p_flat[:, fuel].mean(axis=1)
-    assert tilt.min() > 0.1
+    assert tilt.min() > 0.05 and tilt.max() > 0.4
 
 
 # --- accuracy against the pin-resolved S_N reference ---------------------------
@@ -290,6 +291,7 @@ def test_reconstruction_is_shape_times_form():
 # area) solved by anisotropic tri-S_N (P2, 4x16 angles) on a GH200, LIBRARY
 # absorption -- the convention of the homogenized model below. 1890 fuel-pin
 # powers per drum state, kappa*Sigma_f*phi over each compact's exact footprint.
+# Published geometry since 2026-12-30.
 #
 # Model under test: the 11-group assembly-homogenized core at refine 4 (polar
 # arc, diffusion, no SPH), pin powers by reconstruct_pin_powers (core power
@@ -297,7 +299,7 @@ def test_reconstruction_is_shape_times_form():
 # Fuel constants: the flat-flux volume mix of the six pin materials
 # (hpmr_pin_core_materials' fuel slot, library absorption). The bare fuel
 # compact (asm.materials[1], used as the fuel of every hexagon before
-# 2026-12-04) has no moderator, and against this reference it puts the
+# 2026-12-04) has no moderator, and in the former geometry it put the
 # assembly powers 33 % off with the drums out (pin RMS 29.6 %, flat form).
 # Form function: the S_N lattice (hpmr_sn_homogenization, refine 2) edited
 # exactly like the reference (kappa*Sigma_f*phi over each compact's exact
@@ -307,12 +309,13 @@ def test_reconstruction_is_shape_times_form():
 # dominated by the cell raster (spread 0.63-1.20 at lattice refine 2, up to
 # 0.2 between symmetric pins at refine 3, where the footprint edit has 0.925-
 # 1.074 and refine 2 and 3 agree to 0.01) and makes the drums-out pin RMS
-# 14.4 % (lattice refine 2; 8.4 % at refine 3) instead of 3.6 %; it is kept
+# 14.6 % (lattice refine 2) instead of 4.2 %; it is kept
 # only as a negative control.
 #
-# Measured (2026-12-04, CPU, see vv/verification/code-to-code/hpmr section "pinref"):
-#   drums out (180): pin RMS 3.59 %, max 13.7 %, peak pin -0.2 %, assembly 3.4 %
-#   drums in  (0)  : pin RMS 18.0 %, max 120 %,  peak pin -6.9 %, assembly 6.8 %
+# Measured (2026-12-30, CPU, see vv/verification/code-to-code/hpmr section "pinref"):
+#   drums out (180): pin RMS 4.16 %, max 15.8 %, peak pin 1.9 %, assembly 4.2 %
+#   drums in  (0)  : pin RMS 21.8 %, max 136 %,  peak pin 7.2 %, assembly 8.3 %
+# (former geometry: 3.59, 13.7, 0.2, 3.4 % and 18.0, 120, 6.9, 6.8 %).
 # Drums in, the error is that of diffusion on assembly constants without SPH
 # next to a black absorber (the SPH audit: 23.6 % RMS / 142 % worst pin at
 # refine 4 with zone constants, net absorption); it is pinned so that it cannot
@@ -320,11 +323,10 @@ def test_reconstruction_is_shape_times_form():
 
 SN_REF_ANGLES = (180.0, 0.0)
 # (pin RMS, pin max, |error at the reference peak pin|, assembly max), fractions.
-# Bounds = measured + ~10 % of the measured value (the drums-out peak pin:
-# measured 0.18 %, bound 0.5 %); every broken reconstruction of
-# test_broken_reconstructions_fail exceeds a bound by at least 7x.
-SN_REF_BOUNDS = {180.0: (0.040, 0.150, 0.005, 0.038),
-                 0.0: (0.198, 1.32, 0.076, 0.075)}
+# Bounds = measured + ~10 % of the measured value; every broken reconstruction
+# of test_broken_reconstructions_fail exceeds a bound by at least 1.9x.
+SN_REF_BOUNDS = {180.0: (0.0458, 0.175, 0.021, 0.0463),
+                 0.0: (0.240, 1.50, 0.080, 0.092)}
 
 
 def _lattice_form_functions(refine=2):
@@ -468,22 +470,22 @@ def test_sn_pin_power_reference_is_consistent():
         # only the compacts fission, so each hexagon's power is its pins' sum
         np.testing.assert_allclose(ref.pin_power.reshape(30, -1).mean(axis=1),
                                    ref.assembly_power, rtol=1e-12)
-        assert "535031" in ref.provenance
-    assert 1e5 * (1.0 / k[0.0] - 1.0 / k[180.0]) == pytest.approx(8084.5, abs=0.5)
+        assert "published geometry" in ref.provenance
+    # refine 16; 8084.5 pcm in the former geometry
+    assert 1e5 * (1.0 / k[0.0] - 1.0 / k[180.0]) == pytest.approx(8970.7, abs=0.5)
     with pytest.raises(ValueError):
         hpmr_pin_power_reference(90.0)
-    # the states added 2026-12-07 (job 638296): same pins, own normalization
-    for state, k_ref in ((22.5, 1.0184730), (45.0, 1.0298441), ("asym1", 1.0953030)):
+    # the other states: same pins, own normalization
+    for state, k_ref in ((22.5, 1.0022660), (45.0, 1.0145696), ("asym1", 1.0848628)):
         ref = hpmr_pin_power_reference(state)
-        assert ref.k == pytest.approx(k_ref, abs=1e-7) and "638296" in ref.provenance
+        assert ref.k == pytest.approx(k_ref, abs=1e-7)
         np.testing.assert_array_equal(ref.pin_xy, layout.xy[layout.fuel])
         assert ref.pin_power.mean() == pytest.approx(1.0, abs=1e-12)
         np.testing.assert_allclose(ref.pin_power.reshape(30, -1).mean(axis=1),
                                    ref.assembly_power, rtol=1e-12)
     sn = hpmr_pin_power_reference("asym1")
     assert sn.method.startswith("sn") and sn.drum_angles[0] == 0.0 and sn.drum_angles[6] == 90.0
-    # the S_N asym1 reference is not the diffusion one it replaces (RMS 6.6 %,
-    # max 105 % next to the inserted drum)
+    # the S_N asym1 reference is not the diffusion one
     diff = hpmr_pin_power_reference("asym1", method="diffusion").pin_power / sn.pin_power - 1.0
     assert np.sqrt((diff ** 2).mean()) > 0.05
 
@@ -528,14 +530,14 @@ BROKEN = ("unity form", "ownership form", "pins permuted", "other drum state",
 def test_broken_reconstructions_fail(sn_reconstruction, broken):
     """Negative controls: each defect must break a bound of the test above.
 
-    Measured worst ratio to a bound (2026-12-04; the correct reconstruction
-    is at 0.92): unity form 7.6 (drums-out peak pin +3.8 %, RMS 4.85 %);
-    pin_powers' ownership form 21 (drums-out RMS 14.4 %, peak -10.7 %); pins
-    permuted within every assembly (seed 1) 65; the core flux of the other
-    drum state 81; one scalar per assembly instead of the flux sampled at
-    every pin 56 (drums-out peak pin -28 %, drums-in RMS 40 %). Not caught on
-    these two states: reversing the form function's pin order (1.15) and
-    sampling the flux at mirrored points x -> -x (both cores are
+    Measured worst ratio to a bound (2026-12-30; the correct reconstruction
+    is at 0.91): unity form 2.2 (drums-out peak pin 4.5 %, RMS 5.4 %);
+    pin_powers' ownership form 19 (drums-out RMS 14.6 %); pins permuted within
+    every assembly (seed 1) 3.8; the core flux of the other drum state 19; one
+    scalar per assembly instead of the flux sampled at every pin 1.9 (drums-in
+    RMS 46 % against 22 %). The former geometry gave 7.6 to 81, because its
+    drums-out peak pin happened to agree to 0.2 %. Not caught on these two
+    states: reversing the form function's pin order and sampling the flux at mirrored points x -> -x (both cores are
     mirror-symmetric); see test_orientation_defects_fail_on_the_asymmetric_state.
     """
     from garnet.benchmarks.hpmr_core_pins import hpmr_pin_power_reference
@@ -558,7 +560,7 @@ def test_broken_reconstructions_fail(sn_reconstruction, broken):
             p = _one_scalar_per_assembly(core, flux, form, fuel)
         got = _pin_errors(p, hpmr_pin_power_reference(angle))
         worst = max(worst, max(g / b for g, b in zip(got, SN_REF_BOUNDS[angle])))
-    assert worst > 3.0, (broken, worst)
+    assert worst > 1.5, (broken, worst)
 
 
 # --- orientation: a drum state without symmetry --------------------------------
@@ -569,19 +571,16 @@ def test_broken_reconstructions_fail(sn_reconstruction, broken):
 # such a state. asym1 (HPMR_DRUM_STATES: drum 1 in, drum 7 at 90 deg, the
 # other ten out) leaves no symmetry. Reference: hpmr_pin_power_reference(
 # "asym1"), the same refine-16 S_N solve as the 0/180 references (library
-# absorption, Slurm job 638296, 2026-12-07). Until then the reference was the
-# pin-resolved DIFFUSION solve of the same core (method="diffusion", kept);
-# against it the model measured 7.00 % / 23.1 % / 2.50 % / 7.92 %, and that
-# reference differs from S_N by 6.6 % RMS, 105 % max (next to the inserted
-# drum). Against S_N the error is dominated, as at 0 deg, by diffusion on
+# absorption). The pin-resolved DIFFUSION solve of the same core is kept
+# (method="diffusion"). Against S_N the error is dominated, as at 0 deg, by diffusion on
 # assembly constants next to the inserted drum: pinned so that it cannot
 # grow, not claimed as accuracy.
 
 ASYM_STATE = "asym1"
 # (pin RMS, pin max, |error at the reference peak pin|, assembly max).
-# Measured (2026-12-07, S_N reference): 6.82 %, 133 %, 0.74 %, 11.0 %;
-# bounds = measured + ~10 %.
-ASYM_BOUNDS = (0.075, 1.47, 0.0082, 0.121)
+# Measured (2026-12-30): 8.66 %, 155 %, 5.5 %, 13.5 % (former geometry 6.82 %,
+# 133 %, 0.74 %, 11.0 %); bounds = measured + ~10 %.
+ASYM_BOUNDS = (0.0953, 1.70, 0.060, 0.148)
 
 
 def _orientation_variants(core, flux, form):
@@ -628,23 +627,19 @@ def test_pin_powers_asymmetric_state(asym_reconstruction):
 def test_orientation_defects_fail_on_the_asymmetric_state(asym_reconstruction, defect):
     """Each orientation defect must break an ASYM_BOUNDS bound by a margin.
 
-    Measured worst ratio to a bound (2026-12-07, S_N reference): sampling at
-    (-x, y) 9.5 (assembly error 115 %, RMS 49 %); the whole pin vector
-    reversed 9.6; the pins reversed within every assembly 42 (peak pin 35 %);
-    the core flux of the all-out state 8.3 (assembly 90 %). The same defects
-    at the mirror-symmetric 0/180 deg states: mirror 1.00x the model's own
-    error (invisible), vector reversed 2.3x the drums-out pin max,
-    within-assembly reversal caught. Not caught here either: the lattice form
-    function's pin order reversed (1.01x the asym1 bounds, pin RMS 7.6 %; the
-    infinite-lattice form is nearly symmetric, so the defect is physically
-    almost a no-op). Against the earlier diffusion reference the first three
-    missed by 10.7 / 10.7 / 11.7.
+    Measured worst ratio to a bound (2026-12-30): sampling at (-x, y) 12
+    (assembly error 118 %, RMS 52 %); the whole pin vector reversed 12; the pins
+    reversed within every assembly 2.8 (peak pin 17 %, RMS 26 %); the core flux
+    of the all-out state 6.3 (assembly 94 %). At the mirror-symmetric 0/180 deg
+    states the mirror is invisible. Not caught here either: the lattice form
+    function's pin order reversed (0.98; the infinite-lattice form is nearly
+    symmetric, so the defect is physically almost a no-op).
     """
     from garnet.benchmarks.hpmr_core_pins import hpmr_pin_power_reference
 
     ref = hpmr_pin_power_reference(ASYM_STATE)
     got = _pin_errors(asym_reconstruction[defect], ref)
-    assert max(g / b for g, b in zip(got, ASYM_BOUNDS)) > 3.0, (defect, got)
+    assert max(g / b for g, b in zip(got, ASYM_BOUNDS)) > 2.0, (defect, got)
 
 
 # --- per-group form functions + SPH (Kumar et al. 2026) against the net S_N ---
@@ -658,8 +653,7 @@ def test_orientation_defects_fail_on_the_asymmetric_state(asym_reconstruction, d
 #     f_{p,g} = R^ref_{p,g} / (kappa~Sigma_f,{z(p),g} Phi_{p,g}),
 #     P_p     = sum_g f_{p,g} kappa~Sigma_f,{z(p),g} Phi_{p,g}.
 # Reference and data: hpmr_pin_power_reference(angle, absorption="net"), the
-# net-absorption refine-16 S_N solve (job 535030; identical to the SPH-audit
-# reference of docs/qa/sph_audit_evidence/assess_sph_form_functions_g11_p2.out)
+# net-absorption refine-16 S_N solve of the published geometry (request 0248)
 # with its per-group pin rates, zone data and the SPH factors
 # (tools/vendor_hpmr_pin_power_references.py).
 #
@@ -680,13 +674,13 @@ def test_orientation_defects_fail_on_the_asymmetric_state(asym_reconstruction, d
 #     own flux. This tests that f is attached to the right physical pin, group
 #     and zone, and that the reference and node footprints share a frame --
 #     none of which the identity sees. Its floor is the reference's own 120-deg
-#     asymmetry (S_N quadrature: 0.14 % RMS, 0.40 % max); it does not test SPH
+#     asymmetry (S_N quadrature: 0.15 % RMS, 0.58 % max); it does not test SPH
 #     (form functions absorb a consistent coarse-model error: without SPH the
-#     hold-out is the same, 0.13 % RMS).
+#     hold-out is the same, measured on the former geometry).
 #   * f = 1 (the SPH-corrected node's own flux over each footprint): the
 #     intra-assembly shape of the coarse solve, which SPH does not constrain.
 #   * drum-state sensitivity: the node flux of the other drum state misses by
-#     48-88 % RMS (negative control).
+#     39-79 % RMS (negative control).
 # SPH-DF and interpolation between table angles: the SPH-DF section below. A
 # mirrored node frame (x -> -x is a symmetry of the 0/180 cores, so every
 # check above passes it) is caught on the asymmetric state asym1 against its
@@ -718,7 +712,8 @@ def _kumar_state(angle, frame_shift=None):
 
     ref = hpmr_pin_power_reference(angle, absorption="net")
     zd = ref.zones
-    core = build_hpmr2d(refine=4, drum_angle_deg=angle, absorber="polar")
+    # zone constants: the rim cells of a drum count as its body (pure_absorber)
+    core = pure_absorber(build_hpmr2d(refine=4, drum_angle_deg=angle, absorber="polar"))
     zones = hpmr_assembly_zones(core)
     assert tuple(zones.names) == zd["names"]
     corrected = apply_sph_factors(zd["materials"], zd["sph_factors"])
@@ -786,7 +781,7 @@ def test_kumar_net_reference_is_consistent():
     layout = hpmr_pin_layout()
     for angle in KUMAR_ANGLES:
         ref = hpmr_pin_power_reference(angle, absorption="net")
-        assert ref.absorption == "net" and "535030" in ref.provenance
+        assert ref.absorption == "net" and "published geometry" in ref.provenance
         np.testing.assert_array_equal(ref.pin_xy, layout.xy[layout.fuel])
         rate = ref.pin_rate_g.sum(axis=1)
         np.testing.assert_allclose(rate / rate.mean(), ref.pin_power, rtol=1e-6)
@@ -795,7 +790,7 @@ def test_kumar_net_reference_is_consistent():
         assert len(ref.zones["names"]) == 35 and ref.zones["fuel"].sum() == 30
     k0 = hpmr_pin_power_reference(0.0, absorption="net").k
     k180 = hpmr_pin_power_reference(180.0, absorption="net").k
-    assert 1e5 * (1.0 / k0 - 1.0 / k180) == pytest.approx(8547.7, abs=0.5)
+    assert 1e5 * (1.0 / k0 - 1.0 / k180) == pytest.approx(9443.7, abs=0.5)
 
 
 @pytest.mark.parametrize("angle", KUMAR_ANGLES)
@@ -804,16 +799,17 @@ def test_kumar_sph_node_reproduces_the_reference_zone_rates(kumar, angle):
 
     Circular by design (the factors were solved for this): k equals the
     reference k and mu * Phi equals the reference flux of every fuel zone and
-    group up to one common level. Measured (2026-12-04): |dk| 1.5e-9 (0 deg)
-    and 5.1e-11 (180 deg); fuel-zone spread of log(phi_ref / mu Phi) 1.6e-7
-    and 1.8e-7 (the factor solve's tolerance is 1e-7). The uncorrected zones
-    are not reproduced (largest |log| mismatch per zone 0.29-2.4: central,
+    group up to one common level. Measured (2026-12-30): |dk| 2.6e-11 (0 deg)
+    and 8.1e-11 (180 deg); fuel-zone spread of log(phi_ref / mu Phi) 1.8e-8
+    and 1.5e-7 (the factor solve's tolerance is 1e-7). The uncorrected zones
+    are not reproduced (largest |log| mismatch per zone 0.18-1.5: central,
     Be reflector, drum Be, drum absorber), so the check is not vacuous. Fixed-k
-    SPH on the fuel only distorts the fuel factors (thermal 0.09-0.19 drums
+    SPH on the fuel only distorts the fuel factors (thermal 0.21-0.27 drums
     in), as the control-drums skill warns; SPH-DF is the supported method and
     is not testable from the stored data. Broken on purpose
-    (test_kumar_broken_workflows): no SPH misses k by 2586 / 1122 pcm (drums
-    in / out), the other state's factors by 2009 / 5390 pcm.
+    (test_kumar_broken_workflows): no SPH misses k by 2665 / 512 pcm (drums
+    in / out), the other state's factors by 2397 / 5227 pcm; the node with the
+    rim cells' own weights (no pure_absorber) by 92 / 1.6 pcm.
     """
     s = kumar[angle]
     zd = s["ref"].zones
@@ -846,18 +842,17 @@ def test_kumar_generation_identity(kumar, angle):
     np.testing.assert_allclose(back, ref.pin_rate_g.sum(axis=1), rtol=1e-12)
 
 
-# (pin RMS, pin max) of the hold-out sectors, fractions. Measured (2026-12-04):
-# 0.113 % / 0.376 % drums in, 0.096 % / 0.226 % out. The floor is the
+# (pin RMS, pin max) of the hold-out sectors, fractions. Measured (2026-12-30):
+# 0.098 % / 0.643 % drums in, 0.082 % / 0.591 % out. The floor is the
 # reference's own 120-deg asymmetry over the same pins (S_N quadrature and
-# raster): 0.135 % / 0.398 % in, 0.137 % / 0.360 % out; the bounds are 1.5x
+# raster): 0.142 % / 0.579 % in, 0.151 % / 0.545 % out; the bounds are 1.5x
 # that floor, since a reconstruction cannot be held to a symmetry its
 # reference lacks. Every defect of test_kumar_broken_workflows exceeds them
-# by 18x or more.
-HOLDOUT_BOUNDS = {0.0: (0.0020, 0.0060), 180.0: (0.0020, 0.0060)}
-# (pin RMS, pin max, assembly max) of f = 1, fractions. Measured: 17.13 % /
-# 93.6 % / 0.346 % drums in, 4.40 % / 11.6 % / 0.828 % out (the SPH audit's
-# "SPH, f = 1" column); bounds = measured + ~10 %.
-UNITY_BOUNDS = {0.0: (0.188, 1.03, 0.0038), 180.0: (0.0484, 0.128, 0.0091)}
+# by 5.9x or more.
+HOLDOUT_BOUNDS = {0.0: (0.0021, 0.0087), 180.0: (0.0023, 0.0082)}
+# (pin RMS, pin max, assembly max) of f = 1, fractions. Measured: 18.87 % /
+# 112.5 % / 0.460 % drums in, 4.23 % / 10.1 % / 0.902 % out; bounds = measured + ~10 %.
+UNITY_BOUNDS = {0.0: (0.208, 1.24, 0.0051), 180.0: (0.0466, 0.111, 0.0099)}
 
 
 def _holdout(s, src, gen, phi=None, f_map=None, table=None, zone_of_pin=None):
@@ -970,11 +965,11 @@ def test_kumar_broken_workflows(kumar, broken):
     """Negative controls: each defect breaks a bound of the checks above by a
     factor > 3 at one drum state at least.
 
-    Measured worst ratio to a bound, drums in / out (2026-12-04): form
-    functions moved by local pin index instead of the rotation 344 / 24;
-    node flux of the other state 535 / 193; form-function groups reversed 104
-    / 21; node groups reversed 57 / 83; zone of pin shifted by one assembly
-    119 / 22; node footprints shifted 0.5 cm in x (frame) 28 / 18; no SPH and
+    Measured worst ratio to a bound, the higher drum state (2026-12-30): form
+    functions moved by local pin index instead of the rotation 254;
+    node flux of the other state 376; form-function groups reversed 87;
+    node groups reversed 73; zone of pin shifted by one assembly
+    56; node footprints shifted 0.5 cm in x (frame) 19; no SPH and
     the other state's SPH factors 1e5-5e5 (k). Not caught here: footprints
     sampled at (-x, y) (mirror-symmetric states); see
     test_kumar_mirrored_footprints_fail_on_the_asymmetric_state.
@@ -990,20 +985,18 @@ def test_kumar_broken_workflows(kumar, broken):
 # SPH-corrected node) applied to the node of asym1 (drum 1 in, drum 7 at 90
 # deg, the rest out), built from the same SPH-corrected zone constants, and
 # compared with the asym1 net-absorption S_N reference
-# (hpmr_pin_power_reference("asym1", absorption="net"), job 638295; same
+# (hpmr_pin_power_reference("asym1", absorption="net"); same
 # absorption convention as the node). The form functions, zone constants and
 # SPH factors are those of another drum state, and drum 1 is inserted, so the
 # error is that of the drums-in diffusion node next to a black arc (f = 1 at
-# 0 deg: 17 % RMS): pinned so that it cannot grow, and a check that only a
+# 0 deg: 19 % RMS): pinned so that it cannot grow, and a check that only a
 # correctly oriented footprint passes (at 0/180 deg x -> -x maps the core
 # onto itself, here it moves the inserted drum to the other side).
 
-# (pin RMS, pin max, assembly max), fractions. Measured (2026-12-07, CPU):
-# 6.92 %, 156 %, 12.2 %; bounds = measured + ~10 %. For scale: f = 1 on the
-# same node gives 8.13 %, 150 %, 12.7 % (1.07x the RMS bound). Against the
-# earlier pin-resolved diffusion reference (library absorption) the same
-# path gave 2.44 %, 22.5 %, 4.34 %.
-KUMAR_ASYM_BOUNDS = (0.0761, 1.71, 0.134)
+# (pin RMS, pin max, assembly max), fractions. Measured (2026-12-30, CPU):
+# 9.77 %, 185 %, 16.9 %; bounds = measured + ~10 %. (Former geometry: 6.92 %,
+# 156 %, 12.2 %.)
+KUMAR_ASYM_BOUNDS = (0.1075, 2.04, 0.186)
 
 
 def _kumar_asym_pins(s180, mirror_generation=False, mirror_application=False):
@@ -1017,8 +1010,9 @@ def _kumar_asym_pins(s180, mirror_generation=False, mirror_application=False):
 
     key = "_asym_node"
     if key not in s180:
-        core = build_hpmr2d(refine=4, drum_angle_deg=np.array(HPMR_DRUM_STATES[ASYM_STATE]),
-                            absorber="polar")
+        core = pure_absorber(build_hpmr2d(
+            refine=4, drum_angle_deg=np.array(HPMR_DRUM_STATES[ASYM_STATE]),
+            absorber="polar"))
         zones = hpmr_assembly_zones(core)
         flux, _ = _zone_solve(core, zones, s180["corrected"])
         s180[key] = (core, zones, flux)
@@ -1064,13 +1058,12 @@ def test_kumar_mirrored_footprints_fail_on_the_asymmetric_state(kumar, mirror):
     """Negative control: node footprints at (-x, y), or the node flux of the
     wrong drum state, break a KUMAR_ASYM_BOUNDS bound by a factor > 3.
 
-    Measured worst ratio to a bound (2026-12-07, S_N reference): mirrored when
-    applying the form functions 9.6x (assembly error 129 %, pin RMS 53 %),
-    mirrored in both generation and application 9.7x; the 180-deg node flux
-    instead of the asym1 one 7.6x (assembly 102 %). Mirrored at generation
-    only passes (7.00 % RMS, 0.93x): the 180-deg state is mirror-symmetric,
-    which is why the 0/180 checks cannot see this defect. Against the earlier
-    diffusion reference the two mirrors missed by 21.8 / 21.9x.
+    Measured worst ratio to a bound (2026-12-30): mirrored when
+    applying the form functions 7.1x (assembly error 133 %, pin RMS 56 %),
+    mirrored in both generation and application 7.2x; the 180-deg node flux
+    instead of the asym1 one 5.8x (assembly 108 %). Mirrored at generation
+    only passes (9.89 % RMS, 0.93x): the 180-deg state is mirror-symmetric,
+    which is why the 0/180 checks cannot see this defect. 
     """
     from garnet.benchmarks.hpmr_core_pins import hpmr_pin_power_reference
     from garnet.pin_power import group_form_functions, reconstruct_group_form_functions
@@ -1094,8 +1087,8 @@ def test_kumar_sph_factors_are_reproducible(angle):
     same node, zone data and settings (tools/vendor_hpmr_pin_power_references.py:
     fixed k, fuel zones, tol 1e-7). Passed at rtol 1e-5 on 2026-12-04 in 331 s
     (0 deg) and 187 s (180 deg) on two CPU threads. Not broken separately:
-    the factors of the two states differ by O(1) (fuel thermal 0.09-0.19
-    drums in, 0.57-0.69 out), far outside the tolerance."""
+    the factors of the two states differ by O(1) (fuel thermal 0.21-0.27
+    drums in, 0.81-0.84 out), far outside the tolerance."""
     from garnet import region_average, sph_correct
     from garnet.benchmarks.hpmr import hpmr_assembly_zones
 

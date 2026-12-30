@@ -154,7 +154,7 @@ D = 1/(3 Σtr), no moments). Since 2026-12-16 the HP-MR builders
 `griffin_xs.volume_homogenize` hand out prepared data by default. The raw
 library data stay available on request: `transport_correction=None,
 absorption="library"` (for an anisotropic S_N solve, `transport_correction=None`
-with the default net absorption). On the refine-3 2-D HP-MR core (diffusion,
+with the default net absorption). On the refine-3 2-D HP-MR core (former geometry, diffusion,
 polar absorber) the preparation moved k from 1.088620 to 1.066088 with the
 drums in and from 1.150950 to 1.145856 with them out, and the drum worth from
 4975 to 6530 pcm, against 8548 pcm from a pin-resolved anisotropic S_N

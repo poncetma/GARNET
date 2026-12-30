@@ -447,7 +447,9 @@ def drum_core_zones(lattice, model, n_sectors: int = 4, r_inner=None,
     named by their material (``"fuel(0, 1)"``), drums ``"drum(R, C)"``; fuel
     sites are those whose material has fission. Returns (zones, NodeCells,
     boundary zones, drum specs). ``n_sectors``: see
-    :func:`drum_equivalence_zones`.
+    :func:`drum_equivalence_zones`. For drums with an ``outside`` material pass
+    :func:`garnet.drum_mesh.pure_absorber` of the model, here and to whatever
+    takes its ``mix_weight``.
     """
     from .hexraster import cell_sites, point_sites
     drums = lattice.drum_specs()
@@ -504,8 +506,10 @@ class SphDfNode:
 
     @classmethod
     def mesh(cls, zones, boundary, problem, device="cpu", tol=None):
-        """``problem``: a :class:`garnet.drum_mesh.TriMeshProblem`."""
-        return cls("mesh", zones, boundary, device, tol, problem=problem)
+        """``problem``: a :class:`garnet.drum_mesh.TriMeshProblem`; its
+        absorber enters with its own area (:func:`garnet.drum_mesh.pure_absorber`)."""
+        from .drum_mesh import pure_absorber
+        return cls("mesh", zones, boundary, device, tol, problem=pure_absorber(problem))
 
     def _cell_volume(self):
         if self.kind == "raster":

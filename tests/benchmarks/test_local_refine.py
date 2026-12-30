@@ -85,12 +85,13 @@ def test_polar_refined_mesh_carries_the_exact_absorber_area():
     import math
     from garnet.benchmarks.hpmr import (DRUM_ABSORBER_INNER, DRUM_ARC_HALF_DEG,
                                         DRUM_RADIUS, hpmr_locally_refined_problem)
+    from garnet.drum_mesh import pure_absorber
     sector = math.radians(DRUM_ARC_HALF_DEG) * (DRUM_RADIUS ** 2 - DRUM_ABSORBER_INNER ** 2)
     for refine, levels, angle in ((3, 1, 0.0), (4, 2, 37.0)):
         p = hpmr_locally_refined_problem(refine=refine, drum_angle_deg=angle,
                                          levels=levels, absorber="polar")
-        area = float((p.mix_weight * p.mesh.area).sum())
-        assert area == pytest.approx(12 * sector, rel=1e-12)
+        area = float((pure_absorber(p).mix_weight * p.mesh.area).sum())
+        assert area == pytest.approx(12 * sector, rel=1e-11)
         assert not np.any(p.cell_material == 5)            # no painted absorber
 
 

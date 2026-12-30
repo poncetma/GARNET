@@ -21,10 +21,12 @@ import subprocess
 import time
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
+try:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+except ImportError:             # run_cases.py needs none; make_figures.py does
+    plt = None
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -37,11 +39,12 @@ C = {
 }
 CYCLE = [C[k] for k in ("blue", "red", "green", "orange", "purple", "brown", "pink", "cyan", "olive")]
 
-plt.rcParams.update({
-    "font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9, "legend.fontsize": 7.5,
-    "figure.dpi": 160, "savefig.bbox": "tight", "axes.grid": True, "grid.alpha": 0.25,
-    "axes.prop_cycle": matplotlib.cycler(color=CYCLE),
-})
+if plt is not None:
+    plt.rcParams.update({
+        "font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9, "legend.fontsize": 7.5,
+        "figure.dpi": 160, "savefig.bbox": "tight", "axes.grid": True, "grid.alpha": 0.25,
+        "axes.prop_cycle": matplotlib.cycler(color=CYCLE),
+    })
 
 
 class Report:

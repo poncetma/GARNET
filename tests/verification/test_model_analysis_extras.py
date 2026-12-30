@@ -180,9 +180,11 @@ def test_sphdf_equals_the_raw_call(sphdf_case):
     out = c["coarse"].sph(c["reference"], regions, boundary_regions=boundary, device="cpu",
                           tol_k=TOL["tol_k"], tol_source=TOL["tol_source"], tol=1e-8,
                           max_iter=400)
-    np.testing.assert_allclose(out.factors, raw.factors, rtol=1e-9)
-    np.testing.assert_allclose(out.bcf, raw.bcf, rtol=1e-9)
-    assert out.k_eff == pytest.approx(raw.k_eff, abs=1e-10)
+    # Both stop at a residual of 1e-8, after 43 to 48 solves on slightly different
+    # paths: the factors then differ by 1e-8 to 1.4e-7 (2026-12-30).
+    np.testing.assert_allclose(out.factors, raw.factors, rtol=1e-6)
+    np.testing.assert_allclose(out.bcf, raw.bcf, rtol=1e-6)
+    assert out.k_eff == pytest.approx(raw.k_eff, abs=1e-9)
 
 
 def test_sphdf_refusals(sphdf_case):

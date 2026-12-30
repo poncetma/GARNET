@@ -2826,6 +2826,7 @@ class TriReactor(_CoupledModel):
         self.name = str(name)
         self._geometry = geometry_line or (
             f"{int(self.active.sum()):,} active triangular cells")
+        self.drum_rims = self.material_slot = None   # garnet.drum_mesh.DrumRims
         self._thermal_config = None
 
     @property
@@ -3253,7 +3254,7 @@ class HexLattice:
         return self.set_sites(hex_disk(radius), material)
 
     def set_drum(self, rc, body, absorber, inner_radius, outer_radius, arc_deg,
-                 angle_deg=0.0) -> "HexLattice":
+                 angle_deg=0.0, outside=None) -> "HexLattice":
         """Place a control drum at hex site ``rc``: a ``body`` assembly carrying a
         rotatable ``absorber`` arc, volume-mixed by area fraction.
 
@@ -3268,6 +3269,10 @@ class HexLattice:
         that is not. Any number of drums may be placed, each rotated
         independently -- the drum-worth curve is swept by rerunning with different
         ``angle_deg``.
+
+        ``outside`` : the material between the circle of ``outer_radius`` and
+        the hexagon, at its exact area (default: the body's). All drums must
+        share it.
         """
         rc = tuple(rc)
         inner_radius, outer_radius, arc_deg = (float(inner_radius),
@@ -3284,8 +3289,15 @@ class HexLattice:
         self._drums[rc] = dict(absorber=absorber, inner=inner_radius,
                                outer=outer_radius,
                                arc_half=math.radians(arc_deg) / 2.0,
-                               angle_deg=float(angle_deg))
+                               angle_deg=float(angle_deg), outside=outside)
         return self
+
+    def _drum_outside(self):
+        """The material around the drums, None where it is the drum body."""
+        found = {id(d["outside"]): d["outside"] for d in self._drums.values()}
+        if len(found) > 1:
+            raise ValueError("all drums of a lattice must share one outside material")
+        return next(iter(found.values()), None)
 
     def set_drum_angle(self, rc, angle_deg) -> "HexLattice":
         """Rotate an already-defined control drum without redefining its arc."""
@@ -3392,6 +3404,9 @@ class HexLattice:
             register(mat)
         for dm in self._drums.values():
             register(dm["absorber"])
+        outside = self._drum_outside()
+        if outside is not None:
+            register(outside)
         for mat, _z, _replace in self._axial_regions:
             register(mat)
         groups = uniq[0].n_groups
@@ -3424,6 +3439,11 @@ class HexLattice:
                 self._cache["mix"] = (mix_key, _drum_absorber_mix(raster, self.pitch, specs))
             mix_material, mix_weight = (a.copy() for a in self._cache["mix"][1])
         mmap = raster.material_map
+        rims = None
+        if outside is not None:
+            mmap, rims, mix_material, mix_weight = self._around_drums(
+                raster, materials, id_of, mix_material, mix_weight)
+            materials = rims.materials
         if self._height is None:
             grid = TriGrid(shape=mmap.shape, side=raster.side)
             active = mmap > 0
@@ -3447,7 +3467,7 @@ class HexLattice:
                         raise ValueError("axial replace materials are not present "
                                          f"in the radial lattice: {missing}")
                     replace_ids = [id_of[id(m)] for m in replace]
-                    radial = np.isin(mmap, replace_ids)
+                    radial = np.isin(mmap if rims is None else rims.slot[mmap], replace_ids)
                 painted = radial & zsel[None, None, None, :]
                 mmap[painted] = id_of[id(mat)]
                 if mix_weight is not None:
@@ -3473,6 +3493,8 @@ class HexLattice:
             mix_material=mix_material, mix_weight=mix_weight,
             kinetics=self._kinetics, raster=raster, name=name,
             geometry_line=geo)
+        if rims is not None:
+            reactor.drum_rims, reactor.material_slot = rims, rims.slot
         if self._thermal is not None:
             reactor.configure_thermal(**self._thermal)
         return reactor
@@ -3480,7 +3502,9 @@ class HexLattice:
     def _material_ids(self):
         """(materials with the void first, {id(material): index})."""
         uniq, id_of = [], {}
-        for mat in list(self._sites.values()) + [d["absorber"] for d in self._drums.values()]:
+        outside = self._drum_outside()
+        for mat in (list(self._sites.values()) + [d["absorber"] for d in self._drums.values()]
+                    + ([] if outside is None else [outside])):
             if id(mat) not in id_of:
                 id_of[id(mat)] = len(uniq) + 1
                 uniq.append(mat)
@@ -3494,16 +3518,35 @@ class HexLattice:
         and :mod:`garnet.equivalence`: ``site``, ``centre`` (x, y) cm,
         ``inner``/``outer`` absorber radii, ``arc_az`` (direction of the arc
         centre, rad, at the drum's current angle), ``arc_half`` (rad) and
-        ``absorber_id`` (index in the built model's material list)."""
+        ``absorber_id`` (index in the built model's material list); with a
+        material around the drums also its ``outside_id`` and the ``pitch``."""
         _, id_of = self._material_ids()
+        outside = self._drum_outside()
+        around = {} if outside is None else dict(outside_id=id_of[id(outside)], pitch=self.pitch)
         out = []
         for rc, dm in self._drums.items():
             x, y = hex_site_xy(rc[0], rc[1], self.pitch)
             out.append(dict(site=rc, centre=(x, y), inner=dm["inner"], outer=dm["outer"],
                             arc_half=dm["arc_half"],
                             arc_az=math.atan2(y, x) + math.radians(180.0 + dm["angle_deg"]),
-                            absorber_id=id_of[id(dm["absorber"])]))
+                            absorber_id=id_of[id(dm["absorber"])], **around))
         return out
+
+    def _around_drums(self, raster, materials, id_of, mix_material, mix_weight):
+        """The map, rims and mix with the drums' ``outside`` material
+        (:class:`garnet.drum_mesh.DrumRims`)."""
+        from .drum_mesh import DrumRims
+        from .hexraster import cell_sites
+        rims = DrumRims(materials, id_of[id(self._drum_outside())])
+        mmap = raster.material_map.copy()
+        rows, cols = cell_sites(raster, self.pitch)
+        for rc, dm in self._drums.items():
+            centre = hex_site_xy(rc[0], rc[1], self.pitch)
+            for cell in zip(*np.nonzero((rows == rc[0]) & (cols == rc[1]) & (mmap > 0))):
+                mmap[cell], mix_material[cell], mix_weight[cell] = rims.cell(
+                    raster.cell_vertices(*cell), centre, dm["outer"], int(mmap[cell]),
+                    id_of[id(dm["absorber"])], float(mix_weight[cell]))
+        return mmap, rims, mix_material, mix_weight
 
     def refine_mesh(self, where="drums", levels: int = 1, *, axial: bool = False,
                     band_margin: float = 1.5) -> "MeshModel":

@@ -35,6 +35,7 @@ from garnet.benchmarks.hpmr import (DRUM_ABSORBER, DRUM_ABSORBER_INNER, DRUM_ARC
                                     build_hpmr2d, build_hpmr3d, hpmr_locally_refined_mesh,
                                     hpmr_locally_refined_problem, hpmr_materials_builtin,
                                     hpmr_raster)
+from garnet.drum_mesh import pure_absorber  # noqa: E402
 from garnet.mesh import UnstructuredDiffusionSolver  # noqa: E402
 from garnet.tri import TriDiffusionEigenSolver  # noqa: E402
 
@@ -169,20 +170,19 @@ def threed():
 
 def unstructured3d():
     """Unstructured wedge mesh vs structured tri-prisms on the 3-D core (slow test)."""
-    sys.path.insert(0, str(HERE.parents[3] / "tests" / "validation"))
+    sys.path.insert(0, str(HERE.parents[3] / "tests" / "benchmarks"))
     from test_hpmr_3d_mesh import _extrude_wedges  # noqa: E402
     from garnet.benchmarks.hpmr import TOTAL_HEIGHT
     from garnet.mesh import assemble_mesh_3d
     refine, nz, angle = 4, 10, 180.0
     mesh2d, cmat2d, _, _ = hpmr_locally_refined_mesh(refine=refine, drum_angle_deg=angle,
                                                      refine_drums=False)
-    mats3d = _placeholder_materials(three_d=True)
     c3, cells3, cm3 = _extrude_wedges(mesh2d.coords, mesh2d.cells, cmat2d, nz, TOTAL_HEIGHT)
     mesh3d = assemble_mesh_3d(c3, cells3, cm3)
-    with vv.Timer() as tu:
-        ku = UnstructuredDiffusionSolver(mesh3d, mats3d, cm3, alpha_boundary=0.5,
-                                         device="cpu").solve(**TOL3).k_eff
     p = build_hpmr3d(refine=refine, drum_angle_deg=angle, nz=nz)
+    with vv.Timer() as tu:
+        ku = UnstructuredDiffusionSolver(mesh3d, p.materials, cm3, alpha_boundary=0.5,
+                                         device="cpu").solve(**TOL3).k_eff
     r, ss = solve(p, TOL3)
     out = dict(refine=refine, nz=nz, cells_unstructured=int(mesh3d.n_cells),
                cells_structured=int(p.active.sum()), k_unstructured=ku, k_structured=r.k_eff,
@@ -198,17 +198,17 @@ def localrefine():
     kinf = k_infinite(fuel)
     cons = []
     for refine_drums in (False, True):
-        mesh, cm, _, _ = hpmr_locally_refined_mesh(refine=3, drum_angle_deg=90.0,
-                                                   refine_drums=refine_drums, materials=homog)
-        k = UnstructuredDiffusionSolver(mesh, homog, cm, alpha_boundary=0.0, device="cpu").solve(
+        mesh, cm, mats, _ = hpmr_locally_refined_mesh(refine=3, drum_angle_deg=90.0,
+                                                      refine_drums=refine_drums, materials=homog)
+        k = UnstructuredDiffusionSolver(mesh, mats, cm, alpha_boundary=0.0, device="cpu").solve(
             tol_k=1e-10).k_eff
         cons.append(dict(refined=refine_drums, cells=int(mesh.n_cells), k=k, kinf=kinf))
 
     def kh(refine, refine_drums):
-        mesh, cm, _, alpha = hpmr_locally_refined_mesh(refine=refine, drum_angle_deg=90.0,
-                                                       refine_drums=refine_drums, materials=homog)
+        mesh, cm, mats, alpha = hpmr_locally_refined_mesh(refine=refine, drum_angle_deg=90.0,
+                                                          refine_drums=refine_drums, materials=homog)
         with vv.Timer() as t:
-            k = UnstructuredDiffusionSolver(mesh, homog, cm, alpha, device="cpu").solve(
+            k = UnstructuredDiffusionSolver(mesh, mats, cm, alpha, device="cpu").solve(
                 tol_k=1e-10).k_eff
         return k, int(mesh.n_cells), t.s
 
@@ -235,8 +235,8 @@ def localrefine():
             print(f"  local worth r={refine} refined={rd}: {wr[-1]['worth_pcm']:.1f}", flush=True)
     area = []
     for refine, levels, angle in ((3, 1, 0.0), (3, 2, 37.0), (4, 2, 37.0), (6, 1, 120.0)):
-        p = hpmr_locally_refined_problem(refine=refine, drum_angle_deg=angle, levels=levels,
-                                         absorber="polar")
+        p = pure_absorber(hpmr_locally_refined_problem(refine=refine, drum_angle_deg=angle,
+                                                       levels=levels, absorber="polar"))
         a = float((p.mix_weight * p.mesh.area).sum())
         area.append(dict(refine=refine, levels=levels, angle=angle, area=a, exact=12 * SECTOR,
                          cells=int(p.mesh.n_cells)))
@@ -322,7 +322,7 @@ def pinref():
     """11-group pin powers against the committed pin-resolved S_N reference.
 
     Reference: garnet.benchmarks.hpmr_core_pins.hpmr_pin_power_reference (refine 16,
-    sn-p2:4:16, library absorption, GH200 job 535031). Models: the refine-4
+    sn-p2:4:16, library absorption, GH200). Models: the refine-4
     homogenized diffusion core (polar arc, no SPH) with three fuel/form choices,
     reconstructed with reconstruct_pin_powers; the asserted one is that of
     tests/verification/test_hpmr_assembly_pin_power.py::test_pin_powers_against_sn_reference.
@@ -380,8 +380,7 @@ def orient():
 
     Model: the refine-4 flat-mix core with the S_N lattice form function of
     pinref; reference: the pin-resolved refine-16 S_N solve at every state
-    (hpmr_pin_power_reference(state), library absorption; asym1 from job
-    638296, 2026-12-07). The pin-resolved DIFFUSION solve (method="diffusion",
+    (hpmr_pin_power_reference(state), library absorption). The pin-resolved DIFFUSION solve (method="diffusion",
     the asym1 reference until 2026-12-07) is kept as a second column and
     compared with S_N. Defects: sampling at (-x, y), the pin vector reversed,
     the pins reversed within each assembly, the form function's pin order
@@ -420,7 +419,7 @@ def orient():
 
 def kumarasym():
     """Kumar footprint path on asym1: 180-deg form functions applied to the
-    asym1 node, against the asym1 net S_N reference (job 638295), with the
+    asym1 node, against the asym1 net S_N reference, with the
     mirrored-frame and wrong-state defects of
     test_kumar_mirrored_footprints_fail_on_the_asymmetric_state."""
     sys.path.insert(0, str(HERE.parents[3] / "tests" / "verification"))

@@ -3,6 +3,10 @@
 **DRAFT, 2026-12-29.** Numbers marked PENDING wait for running jobs. Scripts, logs and results: `results/code-review-2026-12-15/`
 (`c1/` to `c5/`, not in git).
 
+**The core is GARNET's former geometry (`geometry="former"`) in sections 1 to 7.** Since 2026-12-30 the published one is the default. The former differs from it mostly in the central cell: section 8. All worths
+and k values of sections 1 to 7 will change with the published geometry; what they say about methods and meshes should carry over, but that
+has not been checked.
+
 Unless stated otherwise: 2-D HP-MR core, 11 groups, vacuum outside, out-scatter-corrected P0 data, net absorption, corner-form SCB,
 4 polar x 16 azimuthal angles. Drums at 0 degrees are in, at 180 degrees out. Worth = 1/k(0) - 1/k(180). "Conforming" means drums meshed
 along the B4C arc (`conform_drums`), so that no cell mixes B4C and Be.
@@ -68,7 +72,7 @@ Homogenized core, conforming drums, 2-D:
   the worth changes by 2 pcm. The S_N worth itself still moves by up to 54 pcm between refine 4, 8 and 12.
 - Steepest slope: 67 pcm per degree between 67.5 and 75 degrees.
 - One inner drum in, all others out: 680 pcm; one outer drum: 392. Inner ring 5460, outer ring 2836.
-- **No comparison with published worths:** the reports found could not be read here.
+- Comparison with the published worths: section 8.
 
 ## 5. SPH-corrected diffusion
 
@@ -134,7 +138,48 @@ With 5 degree tables 16-18 pcm of 577 remain, about what the reference's own rip
 - **SP_N/SDP_N and diffusion worths on conforming meshes with 6 rings:** withdrawn, replaced by section 4.
 - **Quoted drum worths from linearly mixed cells above 1 cm:** too high by up to several hundred pcm.
 
-## 8. Proposed changes to the control-drums guidance
+## 8. Comparison with the published worth (30 December 2026)
+
+Reference: ANL/NEAMS-24/3, Table 3-4, 3-D core, geometry from the Serpent and Griffin inputs in the Virtual Test Bed. GARNET: 3-D S_N with
+pins, corner-form SCB, 2 x 12 angles, 20 layers, out-scatter-corrected P0. Worth = 1/k(in) - 1/k(out).
+
+| | k, drums in | k, drums out | Worth (pcm) |
+|---|---|---|---|
+| Serpent | 0.935949 | 1.041300 | 10,810 |
+| Griffin | 0.940171 | 1.044869 | 10,658 |
+| GARNET, former geometry, refine 8 | 0.998837 | 1.091661 | 8,513 |
+| GARNET, published geometry, refine 8 | 0.956117 | 1.061788 | 10,409 |
+| GARNET, published geometry, refine 12 | 0.948848 | 1.054259 | 10,538 |
+| `build_hpmr3d_pins` (no plane cut, no air around the core), refine 8 | 0.957061 | 1.061976 | 10,322 |
+| the same, refine 12 | 0.950043 | 1.054877 | 10,460 |
+| extrapolated from the former two, order 1.5 to 2.0 | 0.9402 to 0.9430 | 1.0453 to 1.0482 | 10,640 to 10,700 |
+
+- **The published worth is reproduced:** the extrapolated value agrees with Griffin within about 40 pcm and is 1.1 to 1.5 % below Serpent. The
+  order is taken from the 2-D sequence (refine 8, 16, 24: 1.7 to 1.9), as there are only two meshes in 3-D.
+- **k is 0 to 340 pcm above Griffin** and 400 to 710 above Serpent.
+
+What the geometry differences are worth, refine 8, k with drums in / out and worth in pcm:
+
+| Difference | k in | k out | Worth |
+|---|---|---|---|
+| Central cell: air with 1 % steel instead of graphite (Be in the reflectors) | -3114 | -1689 | +1782 |
+| Drum hexagon corners: the same air instead of Be | -380 | -608 | -131 |
+| Centre, corners and B4C cut by a plane, together | -3673 | -2414 | +1751 |
+| the same and heat pipes through the upper reflector | -4286 | -3010 | +1892 |
+| all, with air around the core | -4272 | -2987 | +1896 |
+
+- P2 instead of corrected P0 changes the worth by 3 pcm, 700 K instead of 800 K by -118 pcm. The homogenized core goes from 8,203 to 9,940.
+- The builders, extrapolated the same way: 0.9417 to 0.9444, 1.0464 to 1.0492 and 10,570 to 10,630 pcm, so within 500 pcm and 1 % of Griffin.
+- Homogenized fuel in the builders, refine 8: S_N 9,988 pcm, SP3 9,586, diffusion 10,047 (former geometry, diffusion: 7,375).
+- 3 x 24 angles instead of 2 x 12 change k by -69 pcm with the drums in (refine 8). Refine 16 and the drums-out solve with 3 x 24 need more
+  than 96 GB, and 40 layers ended in a segmentation fault.
+- In 2-D the published geometry gives 9,331, 9,525 and 9,582 pcm at refine 8, 16 and 24: a 2-D worth must not be compared with the published one.
+- `geometry="published"`, the default of every builder, has the central cell, the corners and the heat pipes in the upper reflector. Left out:
+  the plane cut of the B4C (+37 pcm of worth in 2-D) and the air around the core (+4 pcm).
+- **Why this was missed:** no document, test or tool compared GARNET's k (or worth) with the published 0.936-0.940 / 1.041-1.045. Every reference
+  was GARNET's own S_N on the same geometry, which cannot show a wrong geometry.
+
+## 9. Proposed changes to the control-drums guidance
 
 1. References for worths and tables: conforming drums, S_N with corner-form SCB, 3 rings or more. For diffusion and SP_N 48 rings.
 2. Drum sectors: 4 instead of 8 (the default in GARNET since 2026-12-29; older tables need `n_sectors=8`). One sector only for tables that stay above 30 degrees.
@@ -143,9 +188,9 @@ With 5 degree tables 16-18 pcm of 577 remain, about what the reference's own rip
 4. Check rho(angle) between table angles before any transient: this, not the kinetics, sets the power error.
 5. Do not extend the hybrid to `SphDfTable` and `TransientSolver`.
 
-## 9. Not covered
+## 10. Not covered
 
 - Other cross-section libraries; the outer boundary law; P2 on the conforming mesh (mesh S_N is isotropic).
-- Comparison with published worths.
+- The worth with more layers or angles than 20 and 2 x 12 in 3-D with the published geometry (memory, see section 8).
 - A space-time S_N transient as reference: the "space-time" column above contains the error of point kinetics too.
 - Error of the hanging nodes on their own.

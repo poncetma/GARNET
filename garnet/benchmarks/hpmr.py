@@ -13,8 +13,11 @@ rings 1-2 plus the twelve ring-3 edge cells; the six ring-3 corner sites
 drums; twelve ring-4 sites hold the Be hexes. Each drum is a beryllium
 cylinder of radius 13.25 cm carrying a 1 cm thick B4C absorber layer
 (12.25-13.25 cm) spanning a 90 degree arc; rotating the arc toward the core
-inserts negative reactivity. Vacuum boundary outside (the surrounding air is
-treated as void).
+inserts negative reactivity. The central cell and the space between a drum and
+its hexagon are air with 1 % steel. Vacuum boundary outside (the surrounding
+air is treated as void). Until 2026-12-30 the central cell was graphite and the
+drum hexagons beryllium up to their corners: ``geometry="former"``
+(:data:`GEOMETRIES`).
 
 The core is rasterized onto the structured triangular lattice exactly like
 the VVER-440 benchmark (6 r^2 triangles per hex at refinement r); the drum
@@ -35,12 +38,12 @@ Engineering (2024), doi:10.1080/00295639.2024.2375175.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from ..backend import asnumpy
-from ..drum_mesh import TriMeshProblem, refine_drum_band
+from ..drum_mesh import DrumRims, TriMeshProblem, pure_absorber, refine_drum_band
 from ..equivalence import EquivalenceZones
 from ..griffin_xs import TRANSPORT_CORRECTION
 from ..hexraster import (TriRaster, cell_sites, hex_site_xy, point_sites,
@@ -90,6 +93,8 @@ HPMR_DRUM_SITES = tuple(_DRUM_SITES)
 
 # material_map indices; keep in sync with _placeholder_materials().
 VOID, FUEL, CENTRAL, BE_REFLECTOR, DRUM_BE, DRUM_ABSORBER, AXIAL_REFLECTOR = range(7)
+#: published 3-D geometry only: beryllium with the heat pipes above the fuel
+UPPER_REFLECTOR = 7
 MATERIAL_NAMES = ("void", "fuel", "central", "be_reflector", "drum_be",
                   "drum_absorber")
 MATERIAL_NAMES_3D = MATERIAL_NAMES + ("axial_reflector",)
@@ -113,8 +118,34 @@ _ASSEMBLY_VOLUME_FRACTIONS = {
 }
 
 
+#: The descriptions of the core outside the fuel, the ``geometry`` of the
+#: builders. "published" (default since 2026-12-30): the Virtual Test Bed
+#: inputs (ANL/NEAMS-24/3). The central cell is air with 1 % steel (library
+#: material 820) over the full height, so is what lies in the drum hexagons
+#: outside the drums' circles, and in 3-D the heat pipes go on through the upper
+#: reflector. "former": the central cell a graphite block with beryllium above
+#: and below, the drum hexagons beryllium up to their corners, no heat pipes in
+#: the reflector. The 3-D core with pins (S_N, refine 8) has k = 0.956 / 1.062
+#: with the drums in / out and a worth of 10,409 pcm as published, 0.999 / 1.092
+#: and 8,513 pcm in the former geometry; Griffin 0.940 / 1.045 and 10,658.
+#: Two details of the Serpent input are left out: its B4C is cut by a plane
+#: (+37 pcm of worth), and the core stands in air out to 115 cm (+4 pcm).
+GEOMETRIES = ("published", "former")
+DEFAULT_GEOMETRY = "published"
+
+#: Share of a drum hexagon outside the drum's circle.
+DRUM_OUTSIDE_AREA_FRACTION = 1.0 - (math.pi * DRUM_RADIUS ** 2
+                                    / (math.sqrt(3.0) / 2.0 * PITCH ** 2))
+
+
+def _is_published(geometry):
+    if geometry not in GEOMETRIES:
+        raise ValueError(f"geometry must be one of {GEOMETRIES}, got {geometry!r}")
+    return geometry == "published"
+
+
 def hpmr_materials_builtin(fuel, three_d=False, transport_correction=TRANSPORT_CORRECTION,
-                           absorption="net"):
+                           absorption="net", geometry=DEFAULT_GEOMETRY):
     """Core material list in MATERIAL_NAMES order, from VENDORED cross sections.
 
     The structural constants (graphite/central cell, Be reflector, drum body,
@@ -140,6 +171,10 @@ def hpmr_materials_builtin(fuel, three_d=False, transport_correction=TRANSPORT_C
     :func:`garnet.griffin_xs.volume_homogenize` and
     :func:`hpmr_sn_homogenization` return it by default).
 
+    geometry : see :data:`GEOMETRIES`; give the core's builder the same value.
+    It decides what the ``central`` slot holds; with ``three_d`` the published
+    list has an eighth entry, the upper reflector with its heat pipes.
+
     The raw data: ``transport_correction=None, absorption="library"`` returns
     the library as stored (TRUE total, D = 1/(3 Sigma_t), library absorption,
     P0-P5 moments): for an anisotropic S_N solve, after
@@ -150,7 +185,7 @@ def hpmr_materials_builtin(fuel, three_d=False, transport_correction=TRANSPORT_C
     (1967 / 347 at refine 4), and the all-drum worth at 4975 instead of 6530
     pcm (5246 / 6866 at refine 4). Against the pin-resolved anisotropic S_N
     reference with net absorption (:func:`~garnet.benchmarks.hpmr_core_pins.
-    hpmr_pin_power_reference`, k = 1.0159931 / 1.1126178, worth 8548 pcm) the
+    hpmr_pin_power_reference`, k = 1.0159931 / 1.1126178, worth 8548 pcm; all in the former geometry) the
     refine-4 diffusion core is still +4421 pcm (in) / +2740 pcm (out) and the
     worth 20 % low (raw data: +6389 / +3087 pcm, 39 % low): what remains is
     diffusion next to the B4C arc and flat-flux homogenization, which SPH
@@ -160,6 +195,7 @@ def hpmr_materials_builtin(fuel, three_d=False, transport_correction=TRANSPORT_C
 
     from ..griffin_xs import prepare_material
 
+    published = _is_published(geometry)
     path = os.path.join(os.path.dirname(__file__), "data",
                         "hpmr_core_xs_g11.npz")
     d = np.load(path, allow_pickle=False)
@@ -180,16 +216,29 @@ def hpmr_materials_builtin(fuel, three_d=False, transport_correction=TRANSPORT_C
     void = Material(name="void", diffusion=[1.0] * G, sigma_a=[0.0] * G,
                     nu_sigma_f=[0.0] * G, sigma_s=np.zeros((G, G)))
     mats = [void, prepare_material(fuel, transport_correction, absorption),
-            mat(803, "central"), mat(805, "be_reflector"),
+            mat(_XS_CENTRAL if published else _XS_GRAPHITE, "central"), mat(805, "be_reflector"),
             mat(810, "drum_be"), mat(811, "drum_absorber")]
     if three_d:
         mats.append(mat(805, "axial_reflector"))
+        if published:
+            from .hpmr_assembly import PIN_XS_IDS, pin_materials_builtin
+            pins = dict(zip(PIN_XS_IDS, pin_materials_builtin()))
+            mats.append(_upper_reflector(mats[-1], *(
+                prepare_material(pins[i], transport_correction, absorption)
+                for i in (_XS_HEATPIPE, _XS_HP_SHELL))))
     return mats
+
+
+def _upper_reflector(beryllium, pipe, shell):
+    """A fuel hexagon above the fuel: beryllium with the 37 heat pipes."""
+    from ..blend import blend_materials
+    f = [_ASSEMBLY_VOLUME_FRACTIONS[i] for i in (_XS_HEATPIPE, _XS_HP_SHELL)]
+    return blend_materials([beryllium, pipe, shell], [1.0 - sum(f)] + f, name="upper_reflector")
 
 
 def hpmr_endfb8_materials(xs_path, grid_index="3 3", three_d=True,
                           sph_fuel=None, transport_correction=TRANSPORT_CORRECTION,
-                          absorption="net") -> list:
+                          absorption="net", geometry=DEFAULT_GEOMETRY) -> list:
     """Real multigroup HP-MR materials from a Griffin/YakXs library.
 
     Reads the VTB HP-MR cross-section library (e.g.
@@ -213,6 +262,7 @@ def hpmr_endfb8_materials(xs_path, grid_index="3 3", three_d=True,
     multipliers from a transport reference) to apply a superhomogenization
     correction to the fuel material.
 
+    geometry : :data:`GEOMETRIES`, as in :func:`hpmr_materials_builtin`.
     grid_index : temperature node of the library to read ("3 3" ~ 800 K, the
                  node nearest the 873 K operating point).
     """
@@ -221,6 +271,7 @@ def hpmr_endfb8_materials(xs_path, grid_index="3 3", three_d=True,
     ids = (_XS_FUEL_COMPACT, _XS_MODERATOR, _XS_GRAPHITE, _XS_BERYLLIUM,
            _XS_DRUM_BE, _XS_DRUM_B4C, _XS_HEATPIPE, _XS_MOD_SHELL,
            _XS_HP_SHELL, _XS_CENTRAL)
+    published = _is_published(geometry)
     lib = read_library(xs_path, ids, grid_index)
     G = lib[_XS_FUEL_COMPACT].n_groups
 
@@ -234,17 +285,19 @@ def hpmr_endfb8_materials(xs_path, grid_index="3 3", three_d=True,
                              transport_correction=transport_correction,
                              absorption=absorption)
     mats = [void, fuel,
-            prep(_XS_GRAPHITE),     # central: graphite block, rod withdrawn
+            prep(_XS_CENTRAL if published else _XS_GRAPHITE),   # central
             prep(_XS_BERYLLIUM),    # radial Be reflector
             prep(_XS_DRUM_BE),      # drum body (Be)
             prep(_XS_DRUM_B4C),     # B4C absorber arc
             ]
     if three_d:
         mats.append(prep(_XS_BERYLLIUM))  # axial Be reflector
+        if published:
+            mats.append(_upper_reflector(mats[-1], prep(_XS_HEATPIPE), prep(_XS_HP_SHELL)))
     return mats
 
 
-def _placeholder_materials(three_d: bool = False) -> list:
+def _placeholder_materials(three_d: bool = False, geometry: str = DEFAULT_GEOMETRY) -> list:
     """Two-group placeholder set (see module docstring); index = map id."""
     def mat(name, D, sa, nsf=(0.0, 0.0), s12=0.0, chi=None):
         return Material(name=f"hpmr-{name} (placeholder)", diffusion=D,
@@ -257,8 +310,10 @@ def _placeholder_materials(three_d: bool = False) -> list:
         # TRISO fuel + graphite monolith + YH2 pins + heat pipes, homogenized;
         # nu_sigma_f trimmed so k_eff(drums out) ~ 1.03, the Griffin reference
         mat("fuel", [1.4, 0.9], [0.010, 0.100], nsf=[0.005, 0.1265], s12=0.025),
-        # central shutdown-rod cell, rod withdrawn: graphite + SS tube + air
-        mat("central", [1.1, 0.7], [0.0004, 0.004], s12=0.030),
+        # central shutdown-rod cell, rod withdrawn: air with 1 % steel, or
+        # (former geometry) a graphite block
+        (mat("central", [25.0, 20.0], [0.0001, 0.0015], s12=0.0002) if _is_published(geometry)
+         else mat("central", [1.1, 0.7], [0.0004, 0.004], s12=0.030)),
         # beryllium reflector hex / drum body
         mat("be_reflector", [0.60, 0.45], [0.0006, 0.0012], s12=0.055),
         mat("drum_be", [0.60, 0.45], [0.0006, 0.0012], s12=0.055),
@@ -273,14 +328,15 @@ def _placeholder_materials(three_d: bool = False) -> list:
     return mats
 
 
-def hpmr_placeholder_materials(three_d: bool = False) -> list:
+def hpmr_placeholder_materials(three_d: bool = False,
+                               geometry: str = DEFAULT_GEOMETRY) -> list:
     """Return the illustrative HP-MR material set used by simple examples.
 
     The constants exercise geometry and solver behavior; they are not a
     predictive reactor library. Prefer :func:`hpmr_materials_builtin` for the
     vendored 11-group benchmark data.
     """
-    return _placeholder_materials(three_d=three_d)
+    return _placeholder_materials(three_d=three_d, geometry=geometry)
 
 
 def _drum_geometry(drum_angle_deg):
@@ -299,7 +355,8 @@ def _drum_geometry(drum_angle_deg):
     return drum_xy, arc_az
 
 
-def hpmr_raster(refine: int, drum_angle_deg, paint_absorber: bool = True) -> TriRaster:
+def hpmr_raster(refine: int, drum_angle_deg, paint_absorber: bool = True,
+                geometry: str = DEFAULT_GEOMETRY) -> TriRaster:
     """Rasterize the radial core (see :mod:`garnet.hexraster`).
 
     drum_angle_deg : per-drum absorber rotation (12,); 0 = arc facing the core
@@ -307,7 +364,11 @@ def hpmr_raster(refine: int, drum_angle_deg, paint_absorber: bool = True) -> Tri
     paint_absorber : if True (default) the B4C arc is stamped by centroid
     (staircase); if False the drum cells stay drum-body Be, for the polar
     volume-mixing path (see :func:`absorber_fraction_map`).
+    geometry : with "published" the painted map also has CENTRAL (air) where a
+    centroid of a drum hexagon lies outside the drum. The unpainted map is the
+    map of the sites in both.
     """
+    published = _is_published(geometry)
     site_mat = {(0, 0): CENTRAL}
     site_mat.update({s: FUEL for s in _FUEL_SITES})
     site_mat.update({s: BE_REFLECTOR for s in _BE_SITES})
@@ -326,7 +387,8 @@ def hpmr_raster(refine: int, drum_angle_deg, paint_absorber: bool = True) -> Tri
         d = drum_index[site]
         dx, dy = cx - drum_xy[d][0], cy - drum_xy[d][1]
         rr = math.hypot(dx, dy)
-        # rr > DRUM_RADIUS: hex-corner slivers, kept as drum body.
+        if published and rr > DRUM_RADIUS:
+            return CENTRAL
         if DRUM_ABSORBER_INNER < rr <= DRUM_RADIUS:
             dphi = (math.atan2(dy, dx) - arc_az[d] + math.pi) \
                    % (2 * math.pi) - math.pi
@@ -385,7 +447,7 @@ def absorber_fraction_map(raster: TriRaster, drum_angle_deg, samples: int = 10):
 
 
 def smeared_drum_material(materials, fraction: float = DRUM_ARC_AREA_FRACTION,
-                          name: str = "drum_smeared"):
+                          name: str = "drum_smeared", outside: float = 0.0):
     """One material for a whole drum hex: the B4C arc smeared into the drum body.
 
     Flat-flux (area-weighted) mix of ``materials[DRUM_ABSORBER]`` at area
@@ -393,7 +455,9 @@ def smeared_drum_material(materials, fraction: float = DRUM_ARC_AREA_FRACTION,
     (moments included) and production are averaged and 1/(3D) too, so every
     cross section -- the transport one included -- is linear in ``fraction``.
     The arc's rotation is invisible at this level: this is the hex-homogenized
-    drum. The two materials are mixed as given, in whatever convention they
+    drum. ``outside`` is the share of ``materials[CENTRAL]`` (the air around the
+    drum: :data:`DRUM_OUTSIDE_AREA_FRACTION` in the published geometry); the
+    body takes the rest. The materials are mixed as given, in whatever convention they
     are (prepared by default, raw with moments for anisotropic S_N): smearing
     does not prepare data.
     """
@@ -402,16 +466,41 @@ def smeared_drum_material(materials, fraction: float = DRUM_ARC_AREA_FRACTION,
     if not 0.0 <= fraction <= 1.0:
         raise ValueError(f"fraction must lie in [0, 1], got {fraction}")
     parts = {DRUM_BE: materials[DRUM_BE], DRUM_ABSORBER: materials[DRUM_ABSORBER]}
-    return volume_homogenize(parts, {DRUM_BE: 1.0 - fraction, DRUM_ABSORBER: fraction},
+    shares = {DRUM_BE: 1.0 - fraction, DRUM_ABSORBER: fraction}
+    if outside:
+        parts[CENTRAL], shares[CENTRAL] = materials[CENTRAL], outside
+        shares[DRUM_BE] -= outside
+    return volume_homogenize(parts, shares,
                              name=name, transport_correction=None,
                              absorption="library")
 
 
-def _smear_drums(materials):
+def _smear_drums(materials, geometry=DEFAULT_GEOMETRY):
     """Copy of ``materials`` with the drum body replaced by the smeared drum."""
     mats = list(materials)
-    mats[DRUM_BE] = smeared_drum_material(mats)
+    mats[DRUM_BE] = smeared_drum_material(
+        mats, outside=DRUM_OUTSIDE_AREA_FRACTION if _is_published(geometry) else 0.0)
     return mats
+
+
+def _add_drum_rims(raster, mmap, mats, absorber_fraction, slot=None):
+    """The published drum hexagons (:class:`garnet.drum_mesh.DrumRims`), with
+    ``mats[CENTRAL]`` around the drums. Returns (material_map, materials,
+    mix_material, mix_weight, rims); the map and the materials do not depend on
+    the drum angle."""
+    from ..pin_power import tri_cell_centroids, tri_cell_vertices
+    mmap, mix = np.array(mmap), np.full(np.shape(mmap), -1, dtype=np.int64)
+    weight = np.zeros(mmap.shape)
+    cells = np.nonzero(raster.material_map == DRUM_BE)
+    V, cen = tri_cell_vertices(raster)[cells], tri_cell_centroids(raster)[cells]
+    xy = np.asarray(_drum_geometry(np.zeros(len(_DRUM_SITES)))[0])
+    own = ((cen[:, None] - xy) ** 2).sum(axis=-1).argmin(axis=1)
+    rims = DrumRims(mats, CENTRAL, slot)
+    for *cell, v, d in zip(*cells, V, own):
+        cell = tuple(cell)
+        mmap[cell], mix[cell], weight[cell] = rims.cell(
+            v, xy[d], DRUM_RADIUS, DRUM_BE, DRUM_ABSORBER, float(absorber_fraction[cell]))
+    return mmap, rims.materials, mix, weight, rims
 
 
 @dataclass
@@ -429,21 +518,23 @@ class HpmrMeshProblem(TriMeshProblem):
     drum_angle_deg: np.ndarray = None
 
 
-def hpmr_drum_specs(drum_angle_deg) -> list:
+def hpmr_drum_specs(drum_angle_deg, geometry: str = DEFAULT_GEOMETRY) -> list:
     """Drum specs of the 2-D HP-MR for :func:`garnet.drum_mesh.refine_drum_band`
     and :mod:`garnet.equivalence`: centre, absorber radii, arc direction and
     half-angle, absorber material, hex site."""
     angles = np.broadcast_to(np.asarray(drum_angle_deg, dtype=float), (len(_DRUM_SITES),))
     drum_xy, arc_az = _drum_geometry(angles)
+    air = dict(outside_id=CENTRAL, pitch=PITCH) if _is_published(geometry) else {}
     return [dict(centre=(float(x), float(y)), inner=DRUM_ABSORBER_INNER, outer=DRUM_RADIUS,
                  arc_az=float(az), arc_half=math.radians(DRUM_ARC_HALF_DEG),
-                 absorber_id=DRUM_ABSORBER, site=tuple(rc))
+                 absorber_id=DRUM_ABSORBER, site=tuple(rc), **air)
             for (x, y), az, rc in zip(drum_xy, arc_az, _DRUM_SITES)]
 
 
 def hpmr_locally_refined_problem(refine: int = 3, drum_angle_deg=0.0, levels: int = 1,
                                  band_margin: float = 1.5, absorber: str = "polar",
-                                 materials=None) -> HpmrMeshProblem:
+                                 materials=None,
+                                 geometry: str = DEFAULT_GEOMETRY) -> HpmrMeshProblem:
     """Locally refined 2-D HP-MR: the drum absorber band split ``levels`` times.
 
     Coarse triangular lattice (``refine``) everywhere; each coarse cell whose
@@ -458,12 +549,13 @@ def hpmr_locally_refined_problem(refine: int = 3, drum_angle_deg=0.0, levels: in
         every drum cell (:func:`absorber_fraction_map`'s geometry), smooth in
         drum angle; "centroid" paints a cell B4C when its centroid is in the
         arc (the staircase of :func:`hpmr_locally_refined_mesh`).
+    geometry : :data:`GEOMETRIES`.
     """
     angles = np.broadcast_to(np.asarray(drum_angle_deg, dtype=float),
                              (len(_DRUM_SITES),))
-    mats = _placeholder_materials() if materials is None else list(materials)
+    mats = _placeholder_materials(geometry=geometry) if materials is None else list(materials)
     raster = hpmr_raster(refine, angles, paint_absorber=False)   # drums = DRUM_BE
-    q = refine_drum_band(raster, mats, hpmr_drum_specs(angles), levels=levels,
+    q = refine_drum_band(raster, mats, hpmr_drum_specs(angles, geometry), levels=levels,
                          band_margin=band_margin, absorber=absorber, refine=refine,
                          drum_cell=lambda m: m == DRUM_BE)
     return HpmrMeshProblem(**{f: getattr(q, f) for f in q.__dataclass_fields__},
@@ -471,7 +563,8 @@ def hpmr_locally_refined_problem(refine: int = 3, drum_angle_deg=0.0, levels: in
 
 
 def hpmr_conforming_problem(refine: int = 8, drum_angle_deg=0.0, materials=None,
-                            core=None, **drum_mesh) -> HpmrMeshProblem:
+                            core=None, geometry: str = DEFAULT_GEOMETRY,
+                            **drum_mesh) -> HpmrMeshProblem:
     """2-D HP-MR whose drum hexagons are meshed along the B4C arc: every cell is
     pure absorber or pure beryllium (:func:`garnet.drum_mesh.conform_drums`,
     which takes ``sectors``, ``absorber_rings`` ...). For mesh S_N.
@@ -479,6 +572,7 @@ def hpmr_conforming_problem(refine: int = 8, drum_angle_deg=0.0, materials=None,
     core : a problem of :func:`~garnet.benchmarks.hpmr_core_pins.build_hpmr2d_pins`,
         whose cells outside the drums, materials and angles are used; ``refine`` and
         ``materials`` then come from it. Default: the homogenized assemblies.
+    geometry : :data:`GEOMETRIES`, the core's own where one is given.
     """
     from dataclasses import replace
 
@@ -487,20 +581,26 @@ def hpmr_conforming_problem(refine: int = 8, drum_angle_deg=0.0, materials=None,
         if materials is not None:
             raise ValueError("materials come with core")
         angles, mats = np.asarray(core.drum_angle_deg, dtype=float), core.materials
-        raster = replace(core.raster, material_map=core.material_map)
+        if core.geometry != geometry:
+            raise ValueError(f"the core has geometry={core.geometry!r}, not {geometry!r}")
+        # the drum hexagons are meshed anew: their cells go back to the drum body
+        sites = np.asarray(core.raster.material_map)
+        raster = replace(core.raster, material_map=np.where(sites == DRUM_BE, DRUM_BE,
+                                                            core.material_map))
         refine = round(PITCH / (math.sqrt(3.0) * raster.side))
     else:
         angles = np.broadcast_to(np.asarray(drum_angle_deg, dtype=float), (len(_DRUM_SITES),))
-        mats = _placeholder_materials() if materials is None else list(materials)
+        mats = _placeholder_materials(geometry=geometry) if materials is None else list(materials)
         raster = hpmr_raster(refine, angles, paint_absorber=False)
-    q = conform_drums(raster, mats, hpmr_drum_specs(angles), PITCH, refine=refine, **drum_mesh)
+    q = conform_drums(raster, mats, hpmr_drum_specs(angles, geometry), PITCH, refine=refine,
+                      **drum_mesh)
     return HpmrMeshProblem(**{f: getattr(q, f) for f in q.__dataclass_fields__},
                            drum_angle_deg=np.array(angles))
 
 
 def hpmr_locally_refined_mesh(refine: int = 3, drum_angle_deg=0.0,
                               refine_drums: bool = True, band_margin: float = 1.5,
-                              materials=None):
+                              materials=None, geometry: str = DEFAULT_GEOMETRY):
     """Locally-refined 2D HP-MR triangular finite-volume mesh.
 
     Coarse triangular lattice everywhere; each coarse cell whose centroid lies
@@ -523,7 +623,7 @@ def hpmr_locally_refined_mesh(refine: int = 3, drum_angle_deg=0.0,
     p = hpmr_locally_refined_problem(refine, drum_angle_deg,
                                      levels=1 if refine_drums else 0,
                                      band_margin=band_margin, absorber="centroid",
-                                     materials=materials)
+                                     materials=materials, geometry=geometry)
     return p.mesh, p.cell_material, p.materials, p.alpha_boundary
 
 
@@ -544,6 +644,12 @@ class HpmrProblem:
     # pin-power reconstruction (garnet.pin_power), which must land in the same
     # frame the raster used or the sampled flux is taken from the wrong cells.
     raster: object = None
+    geometry: str = DEFAULT_GEOMETRY
+    #: For every material the listed one (``MATERIAL_NAMES_3D``) it stands for:
+    #: a rim blend its drum body or absorber, a pin material the fuel; None
+    #: where each stands for itself.
+    material_slot: object = None
+    drum_rims: object = None             # the garnet.drum_mesh.DrumRims, if any
 
     def to_model(self):
         """This core as a :class:`~garnet.TriReactor` (every field carried over).
@@ -554,16 +660,46 @@ class HpmrProblem:
         ``"reflective"`` placeholder there was never applied)."""
         from ..model import TriReactor
         z = self.bc[2] if isinstance(self.bc, (tuple, list)) else self.bc
-        return TriReactor(self.grid, self.materials, self.material_map, active=self.active,
-                          bc=(self.mask_bc, self.mask_bc, z), mask_bc=self.mask_bc,
-                          mix_material=self.mix_material,
-                          mix_weight=self.mix_weight, kinetics=self.kinetics,
-                          raster=self.raster, name="HP-MR")
+        out = TriReactor(self.grid, self.materials, self.material_map, active=self.active,
+                         bc=(self.mask_bc, self.mask_bc, z), mask_bc=self.mask_bc,
+                         mix_material=self.mix_material,
+                         mix_weight=self.mix_weight, kinetics=self.kinetics,
+                         raster=self.raster, name="HP-MR")
+        out.drum_rims, out.material_slot = self.drum_rims, self.material_slot
+        return out
+
+
+def _radial_core(refine, angles, mats, absorber, geometry):
+    """(raster, material_map, materials, mix_material, mix_weight, rims) of the
+    core's cross section with the material list ``mats``."""
+    published = _is_published(geometry)
+    if absorber == "raster" and refine < 4:
+        raise ValueError("refine >= 4 required for absorber='raster': below "
+                         "that the 1 cm B4C annulus is thinner than a triangle "
+                         "and no absorber is rasterized (use absorber='polar', "
+                         "which volume-mixes the arc at any refinement)")
+    if absorber == "raster":
+        raster = hpmr_raster(refine, angles, geometry=geometry)
+        return raster, raster.material_map, mats, None, None, None
+    raster = hpmr_raster(refine, angles, paint_absorber=False)
+    if absorber == "smeared":
+        return raster, raster.material_map, _smear_drums(mats, geometry), None, None, None
+    if absorber != "polar":
+        raise ValueError("absorber must be 'raster', 'polar' or 'smeared', "
+                         f"got {absorber!r}")
+    frac = absorber_fraction_map(raster, angles)
+    if published:
+        mmap, mats, mix_material, mix_weight, rims = _add_drum_rims(
+            raster, raster.material_map, mats, frac)
+        return raster, mmap, mats, mix_material, mix_weight, rims
+    mix_material = np.where(frac > 0.0, DRUM_ABSORBER, -1).astype(np.int64)
+    return raster, raster.material_map, mats, mix_material, frac, None
 
 
 def build_hpmr2d(refine: int = 4, drum_angle_deg=0.0,
                  materials: list | None = None,
-                 absorber: str = "raster", samples: int = 10) -> HpmrProblem:
+                 absorber: str = "raster", samples: int = 10,
+                 geometry: str = DEFAULT_GEOMETRY) -> HpmrProblem:
     """Assemble the 2D HP-MR core on a body-fitted triangular mesh.
 
     refine         : triangles per hex = 6 refine^2; also sets the drum-arc
@@ -584,6 +720,12 @@ def build_hpmr2d(refine: int = 4, drum_angle_deg=0.0,
                      "smeared" is the fully hex-homogenized core.
     samples        : ignored (the polar area fractions are exact); kept for
                      compatibility.
+    geometry       : "published" (default) or "former" (:data:`GEOMETRIES`).
+                     ``materials`` must hold that geometry's central cell
+                     (``hpmr_materials_builtin(..., geometry=...)``). In the
+                     published one the space around the drums is CENTRAL, and
+                     with absorber="polar" the cells on a drum's rim get
+                     materials of their own after the listed ones.
 
     Use with TriDiffusionEigenSolver, e.g.::
 
@@ -593,40 +735,21 @@ def build_hpmr2d(refine: int = 4, drum_angle_deg=0.0,
                                       mix_material=p.mix_material,
                                       mix_weight=p.mix_weight).solve()
     """
-    if absorber == "raster" and refine < 4:
-        raise ValueError("refine >= 4 required for absorber='raster': below "
-                         "that the 1 cm B4C annulus is thinner than a triangle "
-                         "and no absorber is rasterized (use absorber='polar', "
-                         "which volume-mixes the arc at any refinement)")
     angles = np.broadcast_to(np.asarray(drum_angle_deg, dtype=float),
                              (len(_DRUM_SITES),))
-    mats = _placeholder_materials() if materials is None else list(materials)
+    mats = _placeholder_materials(geometry=geometry) if materials is None else list(materials)
     if len(mats) != len(MATERIAL_NAMES):
         raise ValueError(f"expected {len(MATERIAL_NAMES)} materials "
                          f"({', '.join(MATERIAL_NAMES)}), got {len(mats)}")
-
-    mix_material = mix_weight = None
-    if absorber == "raster":
-        raster = hpmr_raster(refine, angles)
-    elif absorber == "polar":
-        raster = hpmr_raster(refine, angles, paint_absorber=False)
-        frac = absorber_fraction_map(raster, angles, samples=samples)
-        mix_weight = frac
-        mix_material = np.where(frac > 0.0, DRUM_ABSORBER, -1).astype(np.int64)
-    elif absorber == "smeared":
-        raster = hpmr_raster(refine, angles, paint_absorber=False)
-        mats = _smear_drums(mats)
-    else:
-        raise ValueError("absorber must be 'raster', 'polar' or 'smeared', "
-                         f"got {absorber!r}")
-
-    mmap, side = raster.material_map, raster.side
-    return HpmrProblem(grid=TriGrid(shape=mmap.shape, side=side),
+    raster, mmap, mats, mix_material, mix_weight, rims = _radial_core(
+        refine, angles, mats, absorber, geometry)
+    return HpmrProblem(grid=TriGrid(shape=mmap.shape, side=raster.side),
                        materials=mats, material_map=mmap, active=mmap > 0,
                        mask_bc="vacuum", kinetics=HPMR_KINETICS,
                        drum_angle_deg=np.array(angles),
                        mix_material=mix_material, mix_weight=mix_weight,
-                       raster=raster)
+                       raster=raster, geometry=geometry, drum_rims=rims,
+                       material_slot=None if rims is None else rims.slot)
 
 
 # Homogenization / SPH zones of an HP-MR raster or mesh: the generic
@@ -645,10 +768,17 @@ def _site_lookup(sites, rows, cols):
     return np.where(hit, order[pos], -1)
 
 
-def _zones_from_sites(rows, cols, mmap, mix_material, merge_drum, per_hex=False):
+def _zones_from_sites(rows, cols, mmap, mix_material, merge_drum, per_hex=False, slot=None):
     """Zone map from per-cell hex sites and base materials (see
-    :func:`hpmr_assembly_zones`)."""
+    :func:`hpmr_assembly_zones`). ``slot``: the problem's ``material_slot``."""
     mmap = np.asarray(mmap)
+    if slot is not None:
+        mmap = np.asarray(slot)[mmap]
+        mix_material = np.where(np.asarray(mix_material) >= 0,
+                                np.asarray(slot)[np.maximum(mix_material, 0)], -1)
+    # the air around a drum belongs to the drum's hexagon, not to the central cell
+    around = (mmap == CENTRAL) & (_site_lookup(_DRUM_SITES, rows, cols) >= 0)
+    mmap = np.where(around, DRUM_BE, mmap)
     zone_of_material = np.full(max(int(mmap.max()) + 1, len(MATERIAL_NAMES)), -1,
                                dtype=np.int64)
     if not per_hex:
@@ -713,6 +843,21 @@ def _zones_from_sites(rows, cols, mmap, mix_material, merge_drum, per_hex=False)
                      site=tuple(sites + list(_FUEL_SITES)))
 
 
+def hpmr_material_regions(problem):
+    """``(view, region_map)``: one homogenization region per listed material.
+
+    A drum's rim cells hold blends of the drum body with the air around it
+    (:data:`GEOMETRIES`); they count as the drum body, and the absorber is the
+    mixed component of ``view`` (:func:`garnet.drum_mesh.pure_absorber`). Solve,
+    homogenize and average on ``view``.
+    """
+    view = pure_absorber(problem)
+    if view.material_slot is None:
+        return view, np.asarray(view.material_map)
+    slot = np.array([i if s is None else s for i, s in enumerate(view.material_slot)])
+    return view, slot[np.asarray(view.material_map)]
+
+
 def hpmr_assembly_zones(problem: HpmrProblem, merge_drum: bool = False,
                         per_hex: bool = False) -> HpmrZones:
     """One zone per fuel assembly and one per other material.
@@ -746,7 +891,7 @@ def hpmr_assembly_zones(problem: HpmrProblem, merge_drum: bool = False,
         raise ValueError("hpmr_assembly_zones needs a 2-D problem from build_hpmr2d")
     rows, cols = cell_sites(problem.raster, PITCH)
     return _zones_from_sites(rows, cols, problem.material_map, problem.mix_material,
-                             merge_drum, per_hex)
+                             merge_drum, per_hex, problem.material_slot)
 
 
 def hpmr_mesh_zones(problem, merge_drum: bool = False, per_hex: bool = False) -> HpmrZones:
@@ -755,7 +900,7 @@ def hpmr_mesh_zones(problem, merge_drum: bool = False, per_hex: bool = False) ->
     (n_cells,)."""
     rows, cols = point_sites(np.asarray(problem.mesh.centroid)[:, :2], PITCH)
     return _zones_from_sites(rows, cols, problem.cell_material, problem.mix_material,
-                             merge_drum, per_hex)
+                             merge_drum, per_hex, problem.material_slot)
 
 
 def hpmr_drum_sector_zones(problem, n_sectors: int = 4, r_inner: float = 10.25,
@@ -769,6 +914,8 @@ def hpmr_drum_sector_zones(problem, n_sectors: int = 4, r_inner: float = 10.25,
     options pass through to :func:`garnet.equivalence.drum_ring_sectors`
     (``outer_arc_to_sector`` default True, ``outer_sectors``); ``drum_outer=
     False`` splits only the Be hexes, leaving the drum sectors on the boundary.
+    Give zone averages and homogenizations the weights of
+    :func:`garnet.drum_mesh.pure_absorber` of the problem.
     Returns (zones, NodeCells, boundary zones, {zone: outer zone}).
     """
     from ..equivalence import (NodeCells, boundary_zones, drum_ring_sectors,
@@ -790,23 +937,27 @@ def hpmr_drum_sector_zones(problem, n_sectors: int = 4, r_inner: float = 10.25,
 
 
 def hpmr_sphdf_geometry(refine: int = 4, levels: int = 1, absorber: str = "polar",
-                        n_sectors: int = 4, r_inner: float = 10.25, **options):
+                        n_sectors: int = 4, r_inner: float = 10.25,
+                        geometry: str = DEFAULT_GEOMETRY, **options):
     """``geometry_at(angle) -> (zones, mix_weight)`` of the baseline SPH-DF node
     for :class:`garnet.equivalence.SphDfTable`: the drum-band refined mesh
     (:func:`hpmr_locally_refined_problem`; ``levels=0`` the refine-``refine``
     triangles as a mesh) zoned by :func:`hpmr_drum_sector_zones`. The mesh and
-    zone map are the same at every angle; the zones' absorber blend moves.
+    zone map are the same at every angle; the zones' absorber blend moves: the
+    absorber's own area fraction (:func:`garnet.drum_mesh.pure_absorber`).
     ``geometry_at.problem(angle)`` returns the node problem itself (its
     ``mesh`` for :class:`garnet.mesh.MeshGrid`).
 
     ``n_sectors`` must be the table's own: 4 by default since 2026-12-29, 8 in
-    tables made with the earlier default."""
+    tables made with the earlier default. So must ``geometry``: a table made
+    before 2026-12-30 needs ``"former"``."""
     def problem(angle):
         return hpmr_locally_refined_problem(refine=refine, levels=levels,
-                                            drum_angle_deg=float(angle), absorber=absorber)
+                                            drum_angle_deg=float(angle), absorber=absorber,
+                                            geometry=geometry)
 
     def geometry_at(angle):
-        q = problem(angle)
+        q = pure_absorber(problem(angle))
         zones = hpmr_drum_sector_zones(q, n_sectors=n_sectors, r_inner=r_inner,
                                        **dict(options))[0]
         return zones, q.mix_weight
@@ -832,6 +983,8 @@ def hpmr_transport_mask(problem: HpmrProblem, region: str = "drum") -> np.ndarra
             interface then sits right at the absorber edge.
     """
     mmap = np.asarray(problem.material_map)
+    if problem.material_slot is not None:          # rim blends count as drum
+        mmap = np.asarray(problem.material_slot)[mmap]
     if region == "drum":
         mask = (mmap == DRUM_BE) | (mmap == DRUM_ABSORBER)
     elif region == "absorber":
@@ -846,22 +999,27 @@ def hpmr_transport_mask(problem: HpmrProblem, region: str = "drum") -> np.ndarra
 
 def build_hpmr3d(refine: int = 4, nz: int = 20, drum_angle_deg=0.0,
                  materials: list | None = None,
-                 absorber: str = "raster", samples: int = 10) -> HpmrProblem:
+                 absorber: str = "raster", samples: int = 10,
+                 geometry: str = DEFAULT_GEOMETRY) -> HpmrProblem:
     """Assemble the 3D HP-MR: the 2D radial core extruded to 200 cm.
 
     The fueled length is 160 cm with 20 cm beryllium axial reflectors above
-    and below (fuel and central cells become AXIAL_REFLECTOR there); the
+    and below (fuel cells become AXIAL_REFLECTOR there, UPPER_REFLECTOR with the
+    heat pipes above the fuel; the central cell runs through. In the former
+    geometry fuel and central cells become AXIAL_REFLECTOR at both ends); the
     radial Be ring and the drums -- including their B4C arcs -- run the full
     height, as in the VTB Serpent model. Vacuum on both z faces.
 
-    refine, drum_angle_deg, absorber, samples : as in :func:`build_hpmr2d`.
+    refine, drum_angle_deg, absorber, samples, geometry : as in :func:`build_hpmr2d`.
     Because the drums (arc included) run the full height, the ``"polar"``
     absorber volume-mixing is the same in every axial layer, so the 2D
     ``mix_material``/``mix_weight`` are simply extruded over z.
     nz        : number of uniform axial layers over the 200 cm height; must be
                 a multiple of 10 so layer boundaries fall on the 20/180 cm
                 core-reflector interfaces (nz=20 -> dz=10 cm).
-    materials : optional replacement list ordered as MATERIAL_NAMES_3D.
+    materials : optional replacement list ordered as MATERIAL_NAMES_3D; the
+                published geometry takes the upper reflector as an eighth entry
+                and uses the axial reflector for it if there is none.
 
     Use with TriDiffusionEigenSolver, passing ``bc=p.bc`` for the vacuum z
     faces (and the mix arrays for absorber="polar")::
@@ -877,38 +1035,48 @@ def build_hpmr3d(refine: int = 4, nz: int = 20, drum_angle_deg=0.0,
                          "align with the 20 cm axial reflectors")
     angles = np.broadcast_to(np.asarray(drum_angle_deg, dtype=float),
                              (len(_DRUM_SITES),))
-    mats = _placeholder_materials(three_d=True) if materials is None \
-        else list(materials)
-    if len(mats) != len(MATERIAL_NAMES_3D):
-        raise ValueError(f"expected {len(MATERIAL_NAMES_3D)} materials "
+    published, slot = _is_published(geometry), None
+    mats = (_placeholder_materials(three_d=True, geometry=geometry) if materials is None
+            else list(materials))
+    n = len(MATERIAL_NAMES_3D)
+    if len(mats) != n and not (published and len(mats) == n + 1):
+        raise ValueError(f"expected {n} materials "
                          f"({', '.join(MATERIAL_NAMES_3D)}), got {len(mats)}")
-    if absorber == "smeared":
-        mats = _smear_drums(mats)
-    p2d = build_hpmr2d(refine=refine, drum_angle_deg=angles,
-                       absorber=absorber, samples=samples)
+    if published and len(mats) == n:
+        axial = mats[AXIAL_REFLECTOR]                  # its own name: regions go by name
+        name = axial.name or "axial_reflector"
+        mats.append(replace(axial, name=name.replace("axial", "upper") if "axial" in name
+                            else name + "-upper"))
+    raster, mmap, mats, mix_material, mix_weight, rims = _radial_core(
+        refine, angles, mats, absorber, geometry)
+    if published:
+        slot = np.arange(len(mats)) if rims is None else rims.slot
+        slot[UPPER_REFLECTOR] = AXIAL_REFLECTOR
 
     def extrude(a):
         return None if a is None else np.repeat(a[..., None], nz, axis=3)
 
-    mmap = extrude(p2d.material_map)
-    mix_material = extrude(p2d.mix_material)
-    mix_weight = extrude(p2d.mix_weight)
-
+    mmap = extrude(mmap)
     dz = TOTAL_HEIGHT / nz
     zc = (np.arange(nz) + 0.5) * dz
-    refl = (zc < AXIAL_REFLECTOR_HEIGHT) | (zc > TOTAL_HEIGHT - AXIAL_REFLECTOR_HEIGHT)
-    fuelish = (mmap == FUEL) | (mmap == CENTRAL)
-    mmap[fuelish & refl[None, None, None, :]] = AXIAL_REFLECTOR
-    grid = TriGrid(shape=mmap.shape, side=p2d.grid.side, height=TOTAL_HEIGHT)
+    lower, upper = zc < AXIAL_REFLECTOR_HEIGHT, zc > TOTAL_HEIGHT - AXIAL_REFLECTOR_HEIGHT
+    if published:
+        fuel = mmap == FUEL
+        mmap[fuel & lower] = AXIAL_REFLECTOR
+        mmap[fuel & upper] = UPPER_REFLECTOR
+    else:
+        mmap[((mmap == FUEL) | (mmap == CENTRAL)) & (lower | upper)] = AXIAL_REFLECTOR
+    grid = TriGrid(shape=mmap.shape, side=raster.side, height=TOTAL_HEIGHT)
     return HpmrProblem(grid=grid, materials=mats, material_map=mmap,
                        active=mmap > 0, mask_bc="vacuum",
                        bc=("reflective", "reflective", "vacuum"),
                        kinetics=HPMR_KINETICS, drum_angle_deg=np.array(angles),
-                       mix_material=mix_material, mix_weight=mix_weight,
+                       mix_material=extrude(mix_material), mix_weight=extrude(mix_weight),
                        # The extrusion keeps the 2D raster's physical frame, so
                        # anything given in core coordinates (pin positions,
                        # coupling-mesh vertices) can be placed in 3D too.
-                       raster=p2d.raster)
+                       raster=raster, geometry=geometry, material_slot=slot,
+                       drum_rims=rims)
 
 
 def hpmr_sn_homogenization(refine: int = 6, n_polar: int = 2, n_azi: int = 12,

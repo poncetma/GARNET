@@ -32,6 +32,7 @@ from garnet import TriDiffusionEigenSolver, region_average  # noqa: E402
 from garnet.backend import asnumpy  # noqa: E402
 from garnet.benchmarks.hpmr import (build_hpmr2d, hpmr_assembly_zones,  # noqa: E402
                                     hpmr_locally_refined_problem, hpmr_mesh_zones)
+from garnet.drum_mesh import pure_absorber  # noqa: E402
 from garnet.mesh import UnstructuredDiffusionSolver  # noqa: E402
 from garnet.pin_power import mesh_pin_footprints, pin_footprints  # noqa: E402
 
@@ -72,6 +73,7 @@ def node_model(spec: str, angle: float, device: str = "auto", pin_xy=None,
     if kind in ("raster", "smeared"):
         q = build_hpmr2d(refine=int(rest[0]), drum_angle_deg=angle,
                          absorber="polar" if kind == "raster" else "smeared")
+        q = pure_absorber(q)              # zone weights that add up between meshes
         z = hpmr_assembly_zones(q, merge_drum=(kind == "smeared"), per_hex=per_hex)
         if zones_hook is not None:
             z = zones_hook(z, q)
@@ -129,6 +131,7 @@ def node_model(spec: str, angle: float, device: str = "auto", pin_xy=None,
         r, levels, mode = int(rest[0]), int(rest[1]), rest[2]
         q = hpmr_locally_refined_problem(refine=r, drum_angle_deg=angle,
                                          levels=levels, absorber=mode)
+        q = pure_absorber(q)
         z = hpmr_mesh_zones(q, per_hex=per_hex)
         if zones_hook is not None:
             z = zones_hook(z, q)
@@ -222,7 +225,7 @@ def pin_reference(refine: int, method: str, angle: float, merge: bool = False,
             warnings.simplefilter("ignore", RuntimeWarning)   # by the solve tools
             p, _ = build_hpmr2d_pins(refine=refine, drum_angle_deg=angle,
                                      transport_correction=homogenize_tc)
-    flux = np.asarray(r["flux"])
+    flux, p = np.asarray(r["flux"]), pure_absorber(p)
     z = hpmr_assembly_zones(p, merge_drum=merge, per_hex=per_hex)
     if zones_hook is not None:
         z = zones_hook(z, p)

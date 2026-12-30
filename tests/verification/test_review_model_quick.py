@@ -214,10 +214,11 @@ def test_hpmr_to_model_keeps_its_k():
     HEAD TriReactor on the same fields gave 1.0039478732475815 (2-D, refine
     1, polar; refine 1 "raster" is refused by the builder) and
     0.9953267841449873 (3-D, nz 10), the hand-built solver with the former
-    bc bit for bit. Breaks checked on 2026-12-15: with the old to_model both
+    bc bit for bit (the core's geometry of then, "former"). Breaks checked on 2026-12-15: with the old to_model both
     cases raise "gives in-plane faces 'reflective'"."""
-    for p, before in ((build_hpmr2d(refine=1, absorber="polar"), 1.0039478732475815),
-                      (build_hpmr3d(refine=1, nz=10, absorber="polar"), 0.9953267841449873)):
+    for p, before in ((build_hpmr2d(refine=1, absorber="polar", geometry="former"), 1.0039478732475815),
+                      (build_hpmr3d(refine=1, nz=10, absorber="polar", geometry="former"),
+                       0.9953267841449873)):
         k = p.to_model().steady(device="cpu", **TOL).k_eff
         raw = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map, active=p.active,
                                       mask_bc=p.mask_bc, bc=p.bc, mix_material=p.mix_material,

@@ -35,7 +35,7 @@ from garnet import (TriDiffusionEigenSolver, TriSDP1UEigenSolver,
                    TriSDP2EigenSolver, TriSP3UEigenSolver,
                    flux_weighted_homogenize, region_average, sph_correct)
 from garnet.benchmarks.hpmr import (CENTRAL, DRUM_ABSORBER, DRUM_BE, FUEL,
-                                    build_hpmr2d)
+                                    build_hpmr2d, hpmr_material_regions)
 from garnet.tri_sn import TriSNTransportSolver
 
 refine = int(sys.argv[1]) if len(sys.argv) > 1 else 4
@@ -79,14 +79,15 @@ def reference(name, p, common):
 
 def solve_state(angle):
     """Diffusion + SPH-from-each-reference at one drum angle."""
-    p = build_hpmr2d(refine=refine, drum_angle_deg=angle, absorber="polar")
+    # one homogenization region per material; the air around a drum counts as its body
+    p, region = hpmr_material_regions(
+        build_hpmr2d(refine=refine, drum_angle_deg=angle, absorber="polar"))
     dV = p.grid.cell_volume
     common = dict(active=p.active, mask_bc=p.mask_bc,
                   mix_material=p.mix_material, mix_weight=p.mix_weight)
     mixkw = dict(mix_material=p.mix_material, mix_weight=p.mix_weight)
-    region = p.material_map
 
-    dif = TriDiffusionEigenSolver(p.grid, p.materials, region,
+    dif = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map,
                                   **common).solve(**TIGHT)
     if not dif.converged:
         raise SystemExit(f"diffusion not converged at {angle} deg")
@@ -104,7 +105,7 @@ def solve_state(angle):
         if not ok:
             raise SystemExit(f"{name} reference not converged at {angle} deg")
         hmats, rflux, _ = flux_weighted_homogenize(
-            flux, p.materials, region, region, cell_volume=dV, **mixkw)
+            flux, p.materials, p.material_map, region, cell_volume=dV, **mixkw)
         sph = sph_correct(hmats, region, rflux, coarse_solve, normalization="none",
                           k_ref=k_ref, tol=1e-7,
                           sph_regions=np.isin(np.arange(len(hmats)), INTERIOR))

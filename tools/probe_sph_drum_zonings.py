@@ -39,6 +39,7 @@ from sph_hpmr_nodes import (boundary_cell_currents, node_model,  # noqa: E402
                             sector_zoning_hooks, zone_boundary_currents)
 
 from garnet import flux_weighted_homogenize  # noqa: E402
+from garnet.drum_mesh import pure_absorber  # noqa: E402
 from garnet.benchmarks.hpmr_core_pins import (R_FUEL, build_hpmr2d_pins,  # noqa: E402
                                               hpmr_pin_layout)
 
@@ -83,6 +84,7 @@ for angle in angles:
         warnings.simplefilter("ignore", RuntimeWarning)
         p, _ = build_hpmr2d_pins(refine=REFINE, drum_angle_deg=angle,
                                  transport_correction="outscatter")
+        p = pure_absorber(p)
     cells = J = None
     print(f"angle {angle:g}: min index over boundary zones per group, infeasible conditions, "
           f"worst zone and group", flush=True)

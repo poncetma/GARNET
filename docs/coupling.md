@@ -280,11 +280,10 @@ not core expansion, and it should not be reported as one.
 `hpmr_feedback(expansion_pcm_per_K=..., fuel_density_worth_pcm=W)` converts a
 reactivity coefficient to `beta_exp = -alpha / W` through the core's measured
 fuel-density worth `W = d rho / d ln N`
-(`garnet.benchmarks.hpmr_thermal.FUEL_DENSITY_WORTH_PCM`: 1952 pcm on the
-2-group set and 7596 pcm on the 11-group set, refine 3, drums out). The
-11-group value is measured on the data prepared for diffusion, the default
-since 2026-12-16; the same procedure on the raw library data gives 7500 pcm,
-the value quoted until then. `W` is required whenever `expansion_pcm_per_K`
+(`garnet.benchmarks.hpmr_thermal.FUEL_DENSITY_WORTH_PCM`: 2153 pcm on the
+2-group set and 8805 pcm on the 11-group set, refine 3, drums out). The
+values are for the published geometry, the default since 2026-12-30; with
+`geometry="former"` they are 1952 and 7596 pcm. `W` is required whenever `expansion_pcm_per_K`
 is given; the old call without it raises.
 
 **Tabulated branches.** `garnet.feedback.TabulatedFeedback` replaces the

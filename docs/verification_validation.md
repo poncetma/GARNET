@@ -188,8 +188,9 @@ linear in sqrt(T), transfers linear in T and floored at zero) and warns once
 per object: predicting a dropped HP-MR end node misses `k` by +28.6 pcm at
 1200 K and −2.9 pcm at 600 K, where the clamp missed by +659.4 and
 −395.1 pcm. The HP-MR fuel-density worth `FUEL_DENSITY_WORTH_PCM["11-group"]`
-is 7596 pcm and the tabulated Doppler coefficient −3.6 pcm/K over
-600–1200 K, both re-measured on the prepared data (refine 3, drums out).
+is 8805 pcm and the tabulated Doppler coefficient −3.7 pcm/K over
+600–1200 K (refine 3, drums out, published geometry; 7596 pcm and −3.6 pcm/K
+in the former one).
 
 Thermal coupling through the one-call `coupled_*` entry points is diffusion
 only; the other transient methods couple through their steppers

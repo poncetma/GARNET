@@ -42,7 +42,8 @@ def hpmr(drum_angle_deg):
     for s in HPMR_DRUM_SITES:
         lat.set_drum(s, body=drum_body, absorber=b4c,
                      inner_radius=DRUM_ABSORBER_INNER, outer_radius=DRUM_RADIUS,
-                     arc_deg=2 * DRUM_ARC_HALF_DEG, angle_deg=drum_angle_deg)
+                     arc_deg=2 * DRUM_ARC_HALF_DEG, angle_deg=drum_angle_deg,
+                     outside=central)          # air between the drum and its hexagon
     return lat.steady(device=device, tol_k=1e-9, tol_source=1e-8)
 
 

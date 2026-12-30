@@ -227,13 +227,28 @@ def test_gpu_tri_sn_transient_with_graphs_matches_the_cpu_lu_engine(cuda, form, 
     np.testing.assert_allclose(hold.power, 1.0, rtol=0, atol=1e-10)
 
 
-def test_gpu_broken_graph_capture_without_sync_misses_the_cpu(cuda, monkeypatch):
-    """In the cell form: the corner form came out right without it too (8e-13),
-    which a race does not promise."""
+def test_gpu_every_graph_capture_waits_for_queued_work(cuda, monkeypatch):
+    """Without the wait the capture races the work still queued: the cell form
+    missed the CPU by more than 1e-6 on one GH200 job and agreed to 3e-13 on
+    another (2026-12-30), so a wrong result cannot be asserted, the wait can."""
     from garnet.tri_sn import TriSNTransportSolver
-    monkeypatch.setattr(TriSNTransportSolver, "_sync_before_capture", lambda self: None)
-    lu, gpu, _ = _tri_sn_transients("cell")
-    assert np.abs(gpu.power - lu.power).max() > 1e-6
+    events, wait = [], TriSNTransportSolver._sync_before_capture
+    monkeypatch.setattr(TriSNTransportSolver, "_sync_before_capture",
+                        lambda self: (events.append("wait"), wait(self))[1])
+    monkeypatch.setattr(cuda.cuda, "Stream", _recording_stream(cuda.cuda.Stream, events))
+    _tri_sn_transients("cell")
+    captures = [i for i, e in enumerate(events) if e == "capture"]
+    assert captures
+    assert all("wait" in events[(captures[n - 1] + 1 if n else 0):i]
+               for n, i in enumerate(captures))
+
+
+def _recording_stream(stream, events):
+    class Recording(stream):
+        def begin_capture(self, *a, **k):
+            events.append("capture")
+            return super().begin_capture(*a, **k)
+    return Recording
 
 
 def _prism_p2_k(device, engine, cache="all", form="corner", sweep="levels"):

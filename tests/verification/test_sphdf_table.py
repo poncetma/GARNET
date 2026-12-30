@@ -175,19 +175,26 @@ def test_a_geometry_with_other_drum_sectors_is_refused(named):
 
 
 def test_the_hpmr_table_loader_uses_the_sectors_of_its_file(tmp_path, monkeypatch):
-    """hpmr_sphdf_tables_r16_net.npz is made with 8 drum sectors (176 zones),
-    whatever the default is: a file of that layout must load on its own node."""
+    """A file of the default layout must load on its own node; one made with 8
+    drum sectors must be refused."""
     import garnet.benchmarks.hpmr_core_pins as pins
     from garnet.benchmarks.hpmr import hpmr_sphdf_geometry
-    zones = hpmr_sphdf_geometry(n_sectors=8)(45.0)[0]
-    assert zones.n_zones == 176
+    monkeypatch.setattr(pins, "__file__", str(tmp_path / "hpmr_core_pins.py"))
+    (tmp_path / "data").mkdir()
+    _write_table(tmp_path, hpmr_sphdf_geometry(n_sectors=8)(45.0)[0])
+    with pytest.raises(ValueError, match="n_sectors"):
+        pins.hpmr_sphdf_table()[0]._geometry(45.0)
+    zones = hpmr_sphdf_geometry()(45.0)[0]
+    _write_table(tmp_path, zones)
+    table, region_map, _ = pins.hpmr_sphdf_table()
+    np.testing.assert_array_equal(table._geometry(45.0)[0].region_map, region_map)
+
+
+def _write_table(folder, zones):
+    n = zones.n_zones
     data = dict(names=np.array(zones.names), bregs=np.array([0]), angles=np.array([0.0, 45.0]),
                 region_map=np.asarray(zones.region_map), provenance="synthetic")
     for a in ("a0_", "a45_"):
-        data.update({a + key: np.ones((176, 2)) for key in ZONE_KEYS + ("mu", "gamma", "form")})
-        data.update({a + "has_kf": np.ones(176, bool), a + "k": 1.0, a + "k_ref": 1.0})
-    (tmp_path / "data").mkdir()
-    np.savez(tmp_path / "data" / "hpmr_sphdf_tables_r16_net.npz", **data)
-    monkeypatch.setattr(pins, "__file__", str(tmp_path / "hpmr_core_pins.py"))
-    table, region_map, _ = pins.hpmr_sphdf_table()
-    np.testing.assert_array_equal(table._geometry(45.0)[0].region_map, region_map)
+        data.update({a + key: np.ones((n, 2)) for key in ZONE_KEYS + ("mu", "gamma", "form")})
+        data.update({a + "has_kf": np.ones(n, bool), a + "k": 1.0, a + "k_ref": 1.0})
+    np.savez(folder / "data" / "hpmr_sphdf_tables_r16_net.npz", **data)

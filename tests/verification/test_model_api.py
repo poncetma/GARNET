@@ -316,7 +316,7 @@ def test_hexlattice_drum_arc_matches_polar_benchmark():
         for s in _DRUM_SITES:
             lat.set_drum(s, body=m[DRUM_BE], absorber=m[DRUM_ABSORBER],
                          inner_radius=DRUM_ABSORBER_INNER, outer_radius=DRUM_RADIUS,
-                         arc_deg=2 * DRUM_ARC_HALF_DEG, angle_deg=angle)
+                         arc_deg=2 * DRUM_ARC_HALF_DEG, angle_deg=angle, outside=m[CENTRAL])
         return lat.steady(tol_k=1e-9, tol_source=1e-8).k_eff
 
     def ref_k(angle):

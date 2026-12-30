@@ -19,6 +19,7 @@ from garnet import (TriDiffusionEigenSolver, flux_weighted_homogenize, region_av
                     sph_bcf_correct, sph_correct)
 from garnet.benchmarks.hpmr import build_hpmr2d, hpmr_assembly_zones
 from garnet.benchmarks.hpmr_core_pins import build_hpmr2d_pins
+from garnet.drum_mesh import pure_absorber
 from garnet.tri import tri_boundary_leakage
 from tools.sph_hpmr_nodes import (exposed_cells, sector_zoning_hooks, split_boundary_layer,
                                   transfer_boundary_layer)
@@ -29,9 +30,10 @@ TIGHT = dict(tol_k=1e-11, tol_source=1e-10)
 @pytest.fixture(scope="module")
 def case():
     """Pin-resolved placeholder core (reference) and a split-zone node raster."""
-    q = build_hpmr2d(refine=4, drum_angle_deg=30.0, absorber="polar")
+    q = pure_absorber(build_hpmr2d(refine=4, drum_angle_deg=30.0, absorber="polar"))
     zn, outer, outer_of = split_boundary_layer(hpmr_assembly_zones(q, per_hex=True), q)
     p, _ = build_hpmr2d_pins(refine=8, drum_angle_deg=30.0, data="placeholder", mixing="two")
+    p = pure_absorber(p)
     zr = transfer_boundary_layer(hpmr_assembly_zones(p, per_hex=True), p, q, outer, outer_of)
     ref = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map, active=p.active,
                                   mask_bc=p.mask_bc, mix_material=p.mix_material,
@@ -107,8 +109,8 @@ def test_drum_sectors_are_the_same_regions_on_nested_rasters_and_keep_the_absorb
     refine 4 the outer layer swallows the sectors that face away from the core.
     With ``outer_arc_to_sector`` no outer (boundary) zone holds absorber."""
     from garnet.benchmarks.hpmr import DRUM_ABSORBER_INNER, DRUM_RADIUS
-    q = build_hpmr2d(refine=8, drum_angle_deg=165.0, absorber="polar")
-    p, _ = build_hpmr2d_pins(refine=16, drum_angle_deg=165.0, data="placeholder")
+    q = pure_absorber(build_hpmr2d(refine=8, drum_angle_deg=165.0, absorber="polar"))
+    p = pure_absorber(build_hpmr2d_pins(refine=16, drum_angle_deg=165.0, data="placeholder")[0])
     node_hook, ref_hook, state = sector_zoning_hooks(8, **variant)
     zn, zr = node_hook(None, q), ref_hook(None, p)
     assert zn.names == zr.names and len(zn.names) == 176

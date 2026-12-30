@@ -48,8 +48,9 @@ import numpy as np
 
 from ..hexraster import hex_site_xy
 from ..tri import TriGrid
-from .hpmr import (DRUM_ABSORBER, FUEL, HPMR_FUEL_SITES, HPMR_KINETICS,
-                   MATERIAL_NAMES, PITCH, HpmrProblem, _placeholder_materials,
+from .hpmr import (DEFAULT_GEOMETRY, DRUM_ABSORBER, DRUM_BE, FUEL, HPMR_FUEL_SITES,
+                   HPMR_KINETICS, MATERIAL_NAMES, PITCH, HpmrProblem,
+                   _add_drum_rims, _is_published, _placeholder_materials,
                    absorber_fraction_map, hpmr_raster)
 from .hpmr_assembly import (_PIN_LAYERS, GRAPHITE, PIN_MATERIAL_NAMES, R_FUEL,
                             _placeholder_pin_materials, pin_layer_fractions,
@@ -94,7 +95,7 @@ def hpmr_pin_layout() -> PinLayout:
 
 
 def hpmr_pin_core_materials(data: str = "g11", transport_correction: str | None = None,
-                            absorption: str = "net"):
+                            absorption: str = "net", geometry: str = DEFAULT_GEOMETRY):
     """(core, pin) material lists for :func:`build_hpmr2d_pins`.
 
     absorption : "net" (default) replaces the library absorption with
@@ -125,6 +126,9 @@ def hpmr_pin_core_materials(data: str = "g11", transport_correction: str | None 
     B4C arc (:func:`~garnet.benchmarks.hpmr.hpmr_materials_builtin`); the unused
     homogenized-fuel slot holds the flat-flux mix of the pins at the documented
     volume fractions. data="placeholder": the two-group stand-ins.
+
+    geometry : :data:`garnet.benchmarks.hpmr.GEOMETRIES`; it decides the
+        central cell's material.
     """
     from ..blend import blend_materials
     from .hpmr import _ASSEMBLY_VOLUME_FRACTIONS, hpmr_materials_builtin
@@ -135,7 +139,7 @@ def hpmr_pin_core_materials(data: str = "g11", transport_correction: str | None 
     if data == "placeholder":
         if transport_correction is not None:
             raise ValueError("the placeholder data carry no scattering moments")
-        return _placeholder_materials(), _placeholder_pin_materials()
+        return _placeholder_materials(geometry=geometry), _placeholder_pin_materials()
     if data != "g11":
         raise ValueError(f"data must be 'g11' or 'placeholder', got {data!r}")
     pins = pin_materials_builtin()
@@ -145,7 +149,8 @@ def hpmr_pin_core_materials(data: str = "g11", transport_correction: str | None 
     # this function applies its own absorption and transport_correction
     # below, so the builder's default preparation (2026-12-16) must not
     # run first
-    core = hpmr_materials_builtin(fuel, transport_correction=None, absorption="library")
+    core = hpmr_materials_builtin(fuel, transport_correction=None, absorption="library",
+                                  geometry=geometry)
     if absorption == "net":
         from ..materials import net_absorption
         # the void keeps its zero data; the flat-mix fuel slot is linear in
@@ -171,7 +176,7 @@ def build_hpmr2d_pins(refine: int = 16, drum_angle_deg=0.0,
                       core_materials: list | None = None,
                       data: str = "g11", mixing: str = "exact",
                       transport_correction: str | None = None,
-                      absorption: str = "net"):
+                      absorption: str = "net", geometry: str = DEFAULT_GEOMETRY):
     """Pin-resolved 2-D HP-MR core on the triangular raster.
 
     refine : triangles per hex = 6 refine^2; the triangle side is
@@ -183,6 +188,9 @@ def build_hpmr2d_pins(refine: int = 16, drum_angle_deg=0.0,
              gives the raw data with scattering moments for anisotropic S_N.
     absorption : "net" (default, keeps the Be (n,2n) gain) or "library"; see
              :func:`hpmr_pin_core_materials`.
+    geometry : "published" (default) or "former", as in
+             :func:`garnet.benchmarks.hpmr.build_hpmr2d`. Core materials passed
+             explicitly must hold that geometry's central cell.
     mixing : "exact" (default): every fuel-hex cell with more than one
              constituent gets its own flat-flux blend of all of them
              (:func:`garnet.blend.blend_materials`), so every pin layer keeps
@@ -203,7 +211,7 @@ def build_hpmr2d_pins(refine: int = 16, drum_angle_deg=0.0,
     if mixing not in ("exact", "two"):
         raise ValueError(f"mixing must be 'exact' or 'two', got {mixing!r}")
     default_core, default_pins = (hpmr_pin_core_materials(data, transport_correction,
-                                                          absorption)
+                                                          absorption, geometry)
                                   if core_materials is None or pin_materials is None
                                   else (None, None))
     core = default_core if core_materials is None else list(core_materials)
@@ -266,12 +274,23 @@ def build_hpmr2d_pins(refine: int = 16, drum_angle_deg=0.0,
         mix_weight[fuel_cells] = 0.0
 
     mmap = flat.reshape(shape)
+    mix_material, mix_weight = mix_material.reshape(shape), mix_weight.reshape(shape)
+    slot = np.where(np.arange(len(materials)) < PIN_OFFSET, np.arange(len(materials)), FUEL)
+    rims = None
+    if _is_published(geometry):
+        mmap, materials, rim_material, rim_weight, rims = _add_drum_rims(
+            raster, mmap, materials, absorber.reshape(shape), slot)
+        slot = rims.slot
+        drums = raster.material_map == DRUM_BE
+        mix_material = np.where(drums, rim_material, mix_material)
+        mix_weight = np.where(drums, rim_weight, mix_weight)
     problem = HpmrProblem(grid=TriGrid(shape=shape, side=raster.side),
                           materials=materials, material_map=mmap,
                           active=mmap > 0, mask_bc="vacuum",
                           kinetics=HPMR_KINETICS, drum_angle_deg=np.array(angles),
-                          mix_material=mix_material.reshape(shape),
-                          mix_weight=mix_weight.reshape(shape), raster=raster)
+                          mix_material=mix_material, mix_weight=mix_weight,
+                          raster=raster, geometry=geometry, material_slot=slot,
+                          drum_rims=rims)
     return problem, pins
 
 
@@ -288,7 +307,7 @@ class PinPowerReference:
     pin_assembly   : (1890,) index of the pin's site in ``HPMR_FUEL_SITES``.
     assembly_power : (30,) fuel-hexagon powers, mean 1, ``HPMR_FUEL_SITES`` order.
     provenance     : how, where and from which commit it was computed.
-    state          : "0", "180" or the label of a per-drum state ("asym1").
+    state          : the angle ("0", "22.5", "45", "180") or the label of a per-drum state ("asym1").
     drum_angles    : (12,) per-drum angles (``HPMR_DRUM_SITES`` order).
     absorption     : "library" or "net" (:func:`hpmr_pin_core_materials`).
     method         : the reference solve (tools/hpmr_pin_reference.py methods).
@@ -334,40 +353,39 @@ def hpmr_pin_power_reference(state, absorption: str = "library",
                              method: str = "sn") -> PinPowerReference:
     """Pin-resolved per-pin powers of the 2-D HP-MR core.
 
-    state      : 0 (drums in) or 180 (drums out), or the label of a per-drum
-                 state of :data:`HPMR_DRUM_STATES` ("asym1").
+    state      : drum angle of all 12 drums (0 in, 22.5, 45, 180 out), or the
+                 label of a per-drum state of :data:`HPMR_DRUM_STATES` ("asym1").
     absorption : "library" (default) or "net", see :func:`hpmr_pin_core_materials`.
     method     : "sn" (default) or "diffusion".
 
-    Available (vendored in ``garnet/benchmarks/data``):
+    Available (vendored in ``garnet/benchmarks/data``), each for the states 0,
+    22.5, 45, 180 and "asym1", in the published geometry
+    (:data:`garnet.benchmarks.hpmr.GEOMETRIES`) since 2026-12-30:
 
-    * ``sn``, ``library``, 0 and 180 (``hpmr_pin_power_sn_r16.npz``, 33 kB):
-      the reference of the 11-group pin-power reconstruction check
+    * ``sn``, ``library`` (``hpmr_pin_power_sn_r16.npz``): the reference of the
+      11-group pin-power reconstruction check
       (tests/verification/test_hpmr_assembly_pin_power.py).
       :func:`build_hpmr2d_pins` at refine 16 (``mixing="exact"``, every pin
-      layer at its exact area) with the LIBRARY absorption -- the convention
-      of ``hpmr_materials_builtin`` and ``build_hpmr_assembly2d``, i.e. of the
-      homogenized core it is compared with -- solved by anisotropic tri-S_N
-      (SCB, P2 scattering, 4 polar x 16 azimuthal angles) on a GH200 (Slurm
-      job 535031, 2026-12-04, with tools/hpmr_pin_power_reference.py).
-      k = 1.0147051 (0 deg) and 1.1053840 (180 deg), all-drum worth 8085 pcm.
-    * ``sn``, ``net``, 0 and 180 (``hpmr_pin_power_sn_r16_net.npz``): the
-      same core and solver with the NET absorption (job 535030, identical to
-      the SPH-audit references), k = 1.0159931 / 1.1126178, worth 8548 pcm;
-      also the per-group pin rates, the fission production, the reference's
-      assembly-zone constants and fluxes, and the fixed-k fuel-zone SPH
-      factors of a refine-4 node (tools/vendor_hpmr_pin_power_references.py), for
-      the per-group form-function workflow (Kumar et al. 2026).
-    * ``sn``, both absorptions, 22.5, 45 and "asym1": the same core and solver
-      (Slurm jobs 638296 library / 638295 net, 2026-12-07); library k =
-      1.0184730 / 1.0298441 / 1.0953030, net k = 1.0199104 / 1.0317603 /
-      1.1020788. The net file holds their per-group pin rates and production
-      too, but zone data and SPH factors only at 0 and 180 deg.
-    * ``diffusion``, ``library``, 0, 180 and "asym1"
-      (``hpmr_pin_power_diffusion_r16.npz``): the same pin-resolved core solved
-      by DIFFUSION with out-scatter transport-corrected data (``diffusion-tco``
-      of tools/hpmr_pin_reference.py, CPU) -- not a transport reference; kept
-      as the diffusion-vs-transport comparison of the asym1 checks.
+      layer at its exact area) with the LIBRARY absorption, solved by
+      anisotropic tri-S_N (corner SCB, P2 scattering, 4 polar x 16 azimuthal
+      angles) on a GH200 with tools/hpmr_pin_power_reference.py.
+      k = 0.9976339 (0 deg) and 1.0956930 (180 deg), all-drum worth 8971 pcm.
+    * ``sn``, ``net`` (``hpmr_pin_power_sn_r16_net.npz``): the same core and
+      solver with the NET absorption, k = 0.9987616 / 1.1027754, worth 9444 pcm;
+      also the per-group pin rates and the fission production, and at 0 and
+      180 deg the reference's assembly-zone constants and fluxes and the fixed-k
+      fuel-zone SPH factors of a refine-4 node
+      (tools/vendor_hpmr_pin_power_references.py), for the per-group
+      form-function workflow (Kumar et al. 2026).
+    * ``diffusion``, ``library`` (``hpmr_pin_power_diffusion_r16.npz``): the same
+      pin-resolved core solved by DIFFUSION with out-scatter transport-corrected
+      data (``diffusion-tco`` of tools/hpmr_pin_reference.py) -- not a transport
+      reference; kept as the diffusion-vs-transport comparison of the asym1
+      checks.
+
+    Refine 16 is not mesh-converged: with the net absorption refine 32 gives k
+    305, 269 and 303 pcm lower at 0, 90 and 180 deg, so the worth moves by
+    57 pcm only.
 
     Pin power is kappa*Sigma_f*phi integrated over each fuel compact's exact
     footprint (radius ``R_FUEL``), normalized to mean 1 over the 1890 fuel
@@ -427,13 +445,12 @@ def hpmr_pin_power_reference(state, absorption: str = "library",
 def hpmr_sphdf_table():
     """The vendored SPH-DF table of the 2-D HP-MR in drum angle, as a
     :class:`garnet.equivalence.SphDfTable` on its node
-    (:func:`garnet.benchmarks.hpmr.hpmr_sphdf_geometry` with 8 drum sectors, not
-    the default 4), and the node's zone
+    (:func:`garnet.benchmarks.hpmr.hpmr_sphdf_geometry`), and the node's zone
     map it was generated on: ``(table, region_map, provenance)``.
 
     Entries at 0, 45 and 180 deg (``hpmr_sphdf_tables_r16_net.npz``, float32):
     zone constants of the net-absorption refine-16 S_N reference collapsed on
-    the 176 node zones, SPH factors ``mu``, boundary factors ``gamma`` on the
+    the node zones, SPH factors ``mu``, boundary factors ``gamma`` on the
     boundary zones ``bregs``, per-group pin form functions ``form`` (Kumar et
     al. 2026 Eq. 4) of the 1890 fuel compacts, and the reference and node k.
     Compare a node solve at another angle with
@@ -447,8 +464,8 @@ def hpmr_sphdf_table():
     path = os.path.join(os.path.dirname(__file__), "data", "hpmr_sphdf_tables_r16_net.npz")
     if not os.path.exists(path):
         raise FileNotFoundError(
-            f"{path} is not vendored yet: generate the x86 CPU tables "
-            "(slurm/stage_and_submit_sphdf_cpu.sh), then run "
+            f"{path} is not vendored yet: generate the tables "
+            "(tools/assess_sph_df_tables.py generate), then run "
             "tools/vendor_hpmr_pin_power_references.py sphdf <dir>")
     entries = {}
     with np.load(path, allow_pickle=False) as d:
@@ -460,7 +477,37 @@ def hpmr_sphdf_table():
                      k=float(d[pre + "k"]), k_ref=float(d[pre + "k_ref"]), converged=True)
             entries[float(a)] = e
         region_map, provenance = d["region_map"].astype(np.int64), str(d["provenance"])
-    return SphDfTable(entries, hpmr_sphdf_geometry(n_sectors=8)), region_map, provenance
+    return SphDfTable(entries, hpmr_sphdf_geometry()), region_map, provenance
+
+
+def _paint_heat_pipes(raster, pins, plane, materials, pin_materials):
+    """Heat pipes and their shells in the beryllium ``plane`` above the fuel, at
+    their exact areas; the blends are appended to ``materials``."""
+    from scipy.spatial import cKDTree
+
+    from ..blend import blend_materials
+    from ..pin_power import tri_cell_centroids, tri_cell_vertices
+    from .hpmr import BE_REFLECTOR
+    cells = np.argwhere(raster.material_map == FUEL)
+    at = tuple(cells.T)
+    V, tree = tri_cell_vertices(raster)[at], cKDTree(tri_cell_centroids(raster)[at])
+    reach = _PIN_LAYERS["hp"][-1][0] + raster.side / np.sqrt(3.0)
+    parts = np.zeros((len(cells), len(PIN_MATERIAL_NAMES)))
+    for xy, kind in zip(pins.xy, pins.kind):
+        if kind == "hp":
+            for j in tree.query_ball_point(xy, reach):
+                for material, f in pin_layer_fractions(V[j], xy, kind):
+                    parts[j, material] += f
+    blends = {}
+    for j in np.flatnonzero(parts.sum(axis=1) > 1e-12):
+        key = tuple(np.round(parts[j], 12))
+        if key not in blends:
+            blends[key] = len(materials)
+            rest = max(1.0 - sum(key), 0.0)
+            f = np.array((rest,) + key)
+            materials.append(blend_materials([materials[BE_REFLECTOR], *pin_materials],
+                                             f / f.sum(), name=f"pipe-blend-{len(blends)}"))
+        plane[tuple(cells[j])] = blends[key]
 
 
 def build_hpmr3d_pins(refine: int = 8, nz: int = 20, drum_angle_deg=0.0, **kwargs):
@@ -468,38 +515,53 @@ def build_hpmr3d_pins(refine: int = 8, nz: int = 20, drum_angle_deg=0.0, **kwarg
 
     As in :func:`garnet.benchmarks.hpmr.build_hpmr3d`, the fueled length is
     160 cm with 20 cm beryllium axial reflectors above and below: there every
-    cell of a fuel hex (pins, pin blends, the homogenized fuel slot) and the
-    central cell becomes ``be_reflector``; the radial Be ring and the drums,
+    cell of a fuel hex (pins, pin blends, the homogenized fuel slot) becomes
+    ``be_reflector``, above the fuel with the heat pipes at their exact areas,
+    and the central cell keeps its air. (Former geometry: no heat pipes there,
+    and the central cell becomes ``be_reflector`` too.) The radial Be ring and the drums,
     B4C arc and its volume mixing included, run the full height. Vacuum on
     both z faces. ``nz`` must be a multiple of 10 so that layer boundaries
     fall on the core-reflector interfaces. Other keywords go to
     :func:`build_hpmr2d_pins`. Returns (problem, pins).
     """
-    from .hpmr import (AXIAL_REFLECTOR_HEIGHT, BE_REFLECTOR, CENTRAL, FUEL,
-                       TOTAL_HEIGHT)
+    from .hpmr import AXIAL_REFLECTOR_HEIGHT, BE_REFLECTOR, CENTRAL, TOTAL_HEIGHT
 
     if nz % 10 != 0:
         raise ValueError("nz must be a multiple of 10 so layer boundaries "
                          "align with the 20 cm axial reflectors")
     p2d, pins = build_hpmr2d_pins(refine=refine, drum_angle_deg=drum_angle_deg,
                                   **kwargs)
+    materials, slot = list(p2d.materials), np.asarray(p2d.material_slot)
+    sites = p2d.raster.material_map
+    lower = np.array(p2d.material_map)
+    lower[sites == FUEL] = BE_REFLECTOR
+    upper = lower.copy()
+    if _is_published(p2d.geometry):
+        given = kwargs.get("pin_materials")
+        if given is None:
+            given = hpmr_pin_core_materials(
+                kwargs.get("data", "g11"), kwargs.get("transport_correction"),
+                kwargs.get("absorption", "net"))[1]
+        _paint_heat_pipes(p2d.raster, pins, upper, materials, given)
+        slot = np.concatenate([slot, np.full(len(materials) - len(slot), BE_REFLECTOR)])
+    else:
+        lower[sites == CENTRAL] = upper[sites == CENTRAL] = BE_REFLECTOR
 
     def extrude(a):
         return None if a is None else np.repeat(np.asarray(a)[..., None], nz, axis=3)
 
     mmap = extrude(p2d.material_map)
-    dz = TOTAL_HEIGHT / nz
-    zc = (np.arange(nz) + 0.5) * dz
-    refl = (zc < AXIAL_REFLECTOR_HEIGHT) | (zc > TOTAL_HEIGHT - AXIAL_REFLECTOR_HEIGHT)
-    fuel_hex = (mmap == FUEL) | (mmap == CENTRAL) | (mmap >= PIN_OFFSET)
-    mmap[fuel_hex & refl[None, None, None, :]] = BE_REFLECTOR
+    zc = (np.arange(nz) + 0.5) * TOTAL_HEIGHT / nz
+    mmap[..., zc < AXIAL_REFLECTOR_HEIGHT] = lower[..., None]
+    mmap[..., zc > TOTAL_HEIGHT - AXIAL_REFLECTOR_HEIGHT] = upper[..., None]
     grid = TriGrid(shape=mmap.shape, side=p2d.grid.side, height=TOTAL_HEIGHT)
-    problem = HpmrProblem(grid=grid, materials=p2d.materials, material_map=mmap,
+    problem = HpmrProblem(grid=grid, materials=materials, material_map=mmap,
                           active=mmap > 0, mask_bc="vacuum",
                           bc=("reflective", "reflective", "vacuum"),
                           kinetics=HPMR_KINETICS, drum_angle_deg=p2d.drum_angle_deg,
                           mix_material=extrude(p2d.mix_material),
-                          mix_weight=extrude(p2d.mix_weight), raster=p2d.raster)
+                          mix_weight=extrude(p2d.mix_weight), raster=p2d.raster,
+                          geometry=p2d.geometry, material_slot=slot, drum_rims=p2d.drum_rims)
     return problem, pins
 
 

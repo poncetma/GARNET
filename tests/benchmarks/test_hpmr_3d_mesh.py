@@ -15,17 +15,20 @@ import pytest
 
 from garnet.mesh import assemble_mesh_3d, UnstructuredDiffusionSolver
 from garnet.tri import TriDiffusionEigenSolver
-from garnet.benchmarks.hpmr import (hpmr_locally_refined_mesh, build_hpmr3d,
-                                   _placeholder_materials, FUEL, CENTRAL,
-                                   AXIAL_REFLECTOR, TOTAL_HEIGHT,
-                                   AXIAL_REFLECTOR_HEIGHT)
+from garnet.benchmarks.hpmr import (hpmr_locally_refined_mesh, build_hpmr3d, FUEL,
+                                   AXIAL_REFLECTOR, MATERIAL_NAMES, TOTAL_HEIGHT,
+                                   UPPER_REFLECTOR, AXIAL_REFLECTOR_HEIGHT)
 
 TOL = dict(tol_k=1e-7, tol_source=1e-6)
 
 
 def _extrude_wedges(coords2d, tris, cmat2d, nz, height):
-    """Extrude 2D triangles into nz layers of 6-node prisms, applying the same
-    fuel->axial-reflector remap in the top/bottom 20 cm that build_hpmr3d does."""
+    """Extrude 2D triangles into nz layers of 6-node prisms with the materials of
+    build_hpmr3d: the two axial reflectors replace the fuel in the bottom and top
+    20 cm; the drum-rim blends follow them in the 3-D list."""
+    cmat2d = np.asarray(cmat2d)
+    rims = cmat2d >= len(MATERIAL_NAMES)
+    cmat2d = np.where(rims, cmat2d + UPPER_REFLECTOR + 1 - len(MATERIAL_NAMES), cmat2d)
     coords2d = np.asarray(coords2d, float)
     n2 = len(coords2d)
     dz = height / nz
@@ -34,14 +37,15 @@ def _extrude_wedges(coords2d, tris, cmat2d, nz, height):
         coords3d[lev * n2:(lev + 1) * n2, :2] = coords2d
         coords3d[lev * n2:(lev + 1) * n2, 2] = lev * dz
     zc = (np.arange(nz) + 0.5) * dz
-    refl = (zc < AXIAL_REFLECTOR_HEIGHT) | (zc > height - AXIAL_REFLECTOR_HEIGHT)
+    in_fuel = np.where(zc < AXIAL_REFLECTOR_HEIGHT, AXIAL_REFLECTOR,
+                       np.where(zc > height - AXIAL_REFLECTOR_HEIGHT, UPPER_REFLECTOR, FUEL))
     cells, cmat = [], []
     for t, (a, b, c) in enumerate(tris):
         for lev in range(nz):
             o0, o1 = lev * n2, (lev + 1) * n2
             cells.append((a + o0, b + o0, c + o0, a + o1, b + o1, c + o1))
             m = cmat2d[t]
-            cmat.append(AXIAL_REFLECTOR if (m in (FUEL, CENTRAL) and refl[lev]) else m)
+            cmat.append(in_fuel[lev] if m == FUEL else m)
     return coords3d, cells, np.array(cmat)
 
 
@@ -50,15 +54,14 @@ def test_unstructured_3d_matches_tri_prism_on_hpmr():
     refine, nz, angle = 4, 10, 180.0
     mesh2d, cmat2d, _, _ = hpmr_locally_refined_mesh(refine=refine, drum_angle_deg=angle,
                                                      refine_drums=False)
-    mats3d = _placeholder_materials(three_d=True)
     coords3d, cells3d, cmat3d = _extrude_wedges(mesh2d.coords, mesh2d.cells, cmat2d,
                                                 nz, TOTAL_HEIGHT)
     mesh3d = assemble_mesh_3d(coords3d, cells3d, cmat3d)
 
-    ku = UnstructuredDiffusionSolver(mesh3d, mats3d, cmat3d,
+    p = build_hpmr3d(refine=refine, drum_angle_deg=angle, nz=nz)
+    ku = UnstructuredDiffusionSolver(mesh3d, p.materials, cmat3d,
                                      alpha_boundary=0.5).solve(**TOL).k_eff
 
-    p = build_hpmr3d(refine=refine, drum_angle_deg=angle, nz=nz)
     ks = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map, active=p.active,
                                  mask_bc=p.mask_bc, bc=p.bc).solve(**TOL).k_eff
 

@@ -18,7 +18,7 @@ HP-MR core they are generated from.
 import numpy as np
 import pytest
 
-from garnet.benchmarks.hpmr import (HPMR_FUEL_SITES, PITCH, build_hpmr2d,
+from garnet.benchmarks.hpmr import (FUEL, HPMR_FUEL_SITES, PITCH, build_hpmr2d,
                                     hpmr_assembly_zones)
 from garnet.benchmarks.hpmr_assembly import FUEL as FUEL_COMPACT
 from garnet.benchmarks.hpmr_core_pins import (PIN_OFFSET, R_FUEL, build_hpmr2d_pins,
@@ -86,7 +86,8 @@ def test_pin_resolved_core_puts_the_lattice_in_every_fuel_assembly():
     # only pin materials inside the fuel zones, and none outside
     fuel_cells = np.isin(zone, np.flatnonzero(z.fuel))
     assert np.all(mm[fuel_cells] >= PIN_OFFSET)
-    assert not np.any(mm[~fuel_cells] >= PIN_OFFSET)
+    assert np.all(p.material_slot[mm[fuel_cells]] == FUEL)
+    assert not np.any(p.material_slot[mm[~fuel_cells]] == FUEL)
     # every assembly carries the fuel-compact area of 63 compacts, to the
     # two-constituent representation (exact cells, third constituents folded)
     area = np.sqrt(3.0) / 4.0 * p.raster.side ** 2
@@ -97,6 +98,7 @@ def test_pin_resolved_core_puts_the_lattice_in_every_fuel_assembly():
         assert a * area == pytest.approx(63 * np.pi * R_FUEL ** 2, rel=0.03)
     # pin mix partners stay in their own assembly zone
     mixed = (mx >= PIN_OFFSET)
+    mixed &= fuel_cells                                  # else a drum's rim
     np.testing.assert_array_equal(z.mix_region_map.reshape(-1)[mixed], zone[mixed])
     hex_area = np.sqrt(3.0) / 2.0 * PITCH ** 2
     counts = np.bincount(zone, minlength=len(z.names))[z.fuel]
@@ -128,7 +130,7 @@ def test_exact_mixing_keeps_every_pin_layer_at_its_documented_volume():
             np.testing.assert_allclose(getattr(hm[zi], attr), getattr(want, attr),
                                        rtol=2e-3)
     # the drum arc stays a two-material blend
-    assert np.all(p.mix_material[p.mix_material >= 0] == 5)
+    assert np.all(p.material_slot[p.mix_material[p.mix_material >= 0]] == 5)
 
 
 def test_blend_materials_follows_the_two_material_rules():

@@ -33,6 +33,7 @@ import numpy as np
 from garnet import (TriDiffusionEigenSolver, TriSP3UEigenSolver, apply_sph_factors,
                     flux_weighted_homogenize, region_average, sph_correct)
 from garnet.benchmarks.hpmr import build_hpmr2d, hpmr_assembly_zones
+from garnet.drum_mesh import pure_absorber
 from garnet.power import fission_energy_xs
 
 ref_refine = int(sys.argv[1]) if len(sys.argv) > 1 else 4
@@ -44,7 +45,7 @@ ANGLES = (0.0, 90.0, 180.0)
 
 def reference(angle):
     """Fine TriSP3 reference, homogenized per zone."""
-    p = build_hpmr2d(refine=ref_refine, drum_angle_deg=angle, absorber="polar")
+    p = pure_absorber(build_hpmr2d(refine=ref_refine, drum_angle_deg=angle, absorber="polar"))
     z = hpmr_assembly_zones(p)
     r = TriSP3UEigenSolver(p.grid, p.materials, p.material_map, active=p.active,
                           mask_bc=p.mask_bc, mix_material=p.mix_material,
@@ -59,7 +60,7 @@ def reference(angle):
 
 def node_solver(angle):
     """solve(zone materials) -> (zone flux, k) on the node raster."""
-    p = build_hpmr2d(refine=node_refine, drum_angle_deg=angle, absorber="polar")
+    p = pure_absorber(build_hpmr2d(refine=node_refine, drum_angle_deg=angle, absorber="polar"))
     z = hpmr_assembly_zones(p)
     mix = dict(mix_material=z.mix_region_map, mix_weight=p.mix_weight)
 

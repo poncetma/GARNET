@@ -165,10 +165,11 @@ def test_hpmr_core_energy_balance_closes():
     from garnet.benchmarks.hpmr import build_hpmr2d
 
     p = build_hpmr2d(refine=4, drum_angle_deg=90.0, absorber="polar")
-    tm = [ThermalMaterial(conductivity=1e-6),                       # void
+    listed = [ThermalMaterial(conductivity=1e-6),                       # void
           ThermalMaterial(0.25, sink_coeff=H, sink_temperature=T_SINK),  # fuel
           ThermalMaterial(0.30), ThermalMaterial(0.90),
           ThermalMaterial(0.90), ThermalMaterial(0.20)]
+    tm = [listed[i] for i in p.material_slot]         # the drum rims have their own
     q = np.where(p.material_map == 1, Q, 0.0)
     solver = ConductionSolver(p.grid, tm, p.material_map, active=p.active,
                               mask_bc=1e-3, ambient_temperature=400.0,

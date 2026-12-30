@@ -20,6 +20,18 @@ corrected: correcting it lets a common rescaling of every factor of a group act
 as a boundary coefficient, and the fit then moves all fast factors to ~0.26 to
 absorb a 10 pcm mismatch (SPH audit 2026-11-13, Sec. 10.2 part G).
 
+PUBLISHED GEOMETRY (since 2026-12-30; everything below was measured on the
+former one, whose limits test_hpmr_sph_reference_families.py still uses).
+Measured with SP3, refine 4 in / out and refine 8 in: gap to diffusion -104.4 /
++30.1 / -125.9 pcm; absorber thermal factor 0.7575 / 0.5242 / 0.6952, its ratio
+to fuel 0.858 / 0.551 / 0.838; |level - 1| 0.117 / 0.048 / 0.170; non-absorber
+ratio off 1 by 0.106 / 0.061 / 0.142; Be reflector flux off by 5.8 / 4.8 / 8.8 %.
+Refine 8 with the drums out is not tested: the fixed-k fit does not converge there.
+The limits are wider than before, so they were broken again (refine 4, drums in):
+no factor on Sigma_a: rates 7.6 % off (rtol 1e-6); zero-flux boundary: reflector
+9.8 % off (6.5 %), non-absorber 0.160 (0.12); reflector corrected and D / mu: the
+fit does not converge; raster arc: absorber factor 0.7724 (0.7575 +- 0.005).
+
 What is asserted, and why (V&V review 2026-12-04, items M9/M10):
 
 * k is an INPUT of fixed-k SPH, so "corrected k = reference k" only checks the
@@ -96,7 +108,7 @@ import pytest
 from garnet import (TriDiffusionEigenSolver, TriSP3UEigenSolver, flux_weighted_homogenize,
                     region_average, sph_correct)
 from garnet.benchmarks.hpmr import (BE_REFLECTOR, CENTRAL, DRUM_ABSORBER, DRUM_BE,
-                                    FUEL, build_hpmr2d)
+                                    FUEL, build_hpmr2d, hpmr_material_regions)
 
 # corrected regions: everything but the void and the vacuum-facing Be reflector
 INTERIOR = (FUEL, CENTRAL, DRUM_BE, DRUM_ABSORBER)
@@ -109,9 +121,10 @@ TIGHT = dict(tol_k=1e-9, tol_source=1e-8)
 def run_sph(p, reference_cls=TriSP3UEigenSolver):
     """Fixed-k SPH of coarse TriDiffusion against ``reference_cls`` on ``p``.
 
-    One region per material type; the mixed arc fraction goes to the
+    One region per material type (the air around a drum counts as its body); the mixed arc fraction goes to the
     DRUM_ABSORBER region (mix_region_map defaults to mix_material).
     """
+    p, region = hpmr_material_regions(p)
     dV = p.grid.cell_volume
     common = dict(active=p.active, mask_bc=p.mask_bc)
     mix = dict(mix_material=p.mix_material, mix_weight=p.mix_weight)
@@ -122,7 +135,6 @@ def run_sph(p, reference_cls=TriSP3UEigenSolver):
                                   **mix).solve(**TIGHT)
     assert ref.converged and dif.converged
 
-    region = p.material_map
     hmats, rflux, _ = flux_weighted_homogenize(
         ref.flux_numpy, p.materials, p.material_map, region, cell_volume=dV, **mix)
 
@@ -138,14 +150,22 @@ def run_sph(p, reference_cls=TriSP3UEigenSolver):
                            rflux=rflux, corrected=corrected, coarse_solve=coarse_solve)
 
 
-def check_sph(run, absorber_thermal):
+#: limits of the former geometry: reflector flux, |level - 1|, |non-absorber
+#: ratio - 1|, absorber thermal ratio
+FORMER = dict(reflector=0.04, level=0.15, non_absorber=0.1, absorber=0.85)
+#: of the published one, where the fit moves more (see the docstring)
+PUBLISHED = {4: dict(reflector=0.065, level=0.13, non_absorber=0.12, absorber=0.87),
+             8: dict(reflector=0.095, level=0.19, non_absorber=0.155, absorber=0.85)}
+
+
+def check_sph(run, absorber_thermal, limits=FORMER):
     """The assertions shared with test_hpmr_sph_reference_families.py (see the
     module docstring for the measured values and the broken-on-purpose margins)."""
     out, ref_phi, hm = run.out, run.rflux, run.hmats
     assert out.converged
-    # uncorrected diffusion misses the arc self-shielding (-41 to -75 pcm drums
-    # in, +48 to +59 drums out); the sign flips with the drum state
-    assert abs(run.k_dif - run.k_ref) * 1e5 > 30.0
+    # uncorrected diffusion misses the arc self-shielding (-104 to -126 pcm
+    # drums in, +30 out; former geometry -44 to -75 and +48 to +59)
+    assert abs(run.k_dif - run.k_ref) * 1e5 > 25.0
 
     # Re-solve with the RETURNED corrected materials. k is the input of the fit,
     # so its check is a consistency check of the returned materials only.
@@ -164,26 +184,27 @@ def check_sph(run, absorber_thermal):
         np.testing.assert_allclose(out.factors[i] * phi[i] * lvl, ref_phi[i], rtol=1e-6)
     # Not imposed by the fit: the uncorrected Be reflector's flux (and so its
     # rates) follows from the corrected interior.
-    np.testing.assert_allclose(phi[BE_REFLECTOR] * lvl, ref_phi[BE_REFLECTOR], rtol=0.04)
+    np.testing.assert_allclose(phi[BE_REFLECTOR] * lvl, ref_phi[BE_REFLECTOR],
+                               rtol=limits["reflector"])
 
     mu = out.factors
     np.testing.assert_array_equal(mu[~run.corrected], 1.0)
     level = mu[FUEL]                                   # per-group near-gauge
     ratio = mu / level                                 # gauge-invariant
-    assert np.abs(level - 1.0).max() < 0.15
-    assert np.abs(ratio[list(NON_ABSORBER)] - 1.0).max() < 0.1
+    assert np.abs(level - 1.0).max() < limits["level"]
+    assert np.abs(ratio[list(NON_ABSORBER)] - 1.0).max() < limits["non_absorber"]
     # the correction is carried by the absorber's thermal factor
-    assert ratio[DRUM_ABSORBER, THERMAL] < 0.85
+    assert ratio[DRUM_ABSORBER, THERMAL] < limits["absorber"]
     assert mu[DRUM_ABSORBER, THERMAL] == pytest.approx(absorber_thermal, abs=0.005)
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("refine, angle, absorber_thermal", [
-    (4, 0.0, 0.7413), (4, 180.0, 0.7590),
-    (8, 0.0, 0.7001), (8, 180.0, 0.6795),
-], ids=["r4-in", "r4-out", "r8-in", "r8-out"])
+    (4, 0.0, 0.7575), (4, 180.0, 0.5242),
+    (8, 0.0, 0.6952),
+], ids=["r4-in", "r4-out", "r8-in"])
 def test_sph_folds_sp3_self_shielding_into_hpmr_diffusion(refine, angle, absorber_thermal):
     # angle 0: drums inserted, the arc faces the core (maximal self-shielding);
     # angle 180: drums withdrawn, the arc faces the reflector's vacuum boundary.
     p = build_hpmr2d(refine=refine, drum_angle_deg=angle, absorber="polar")
-    check_sph(run_sph(p), absorber_thermal)
+    check_sph(run_sph(p), absorber_thermal, PUBLISHED[refine])

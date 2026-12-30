@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import numpy as np
 
@@ -46,6 +47,9 @@ class TriMeshProblem:
                     cell came from.
     drums         : the drum specs the mesh was built for (centre, radii,
                     arc direction and half-angle, absorber material).
+    material_slot : for every material the one it stands for: itself, or the
+                    drum body or absorber of a rim blend (:class:`DrumRims`);
+                    None where there are no such blends.
     """
 
     mesh: object
@@ -58,6 +62,8 @@ class TriMeshProblem:
     levels: int
     parent: np.ndarray = None
     drums: list = field(default_factory=list)
+    material_slot: np.ndarray = None
+    drum_rims: object = None             # the DrumRims, if any
 
     def to_model(self):
         """This mesh as a :class:`~garnet.MeshModel`: the base materials, the
@@ -89,6 +95,122 @@ class TriMeshProblem:
         return per_cell_blended_materials(mats, cm, mm, self.mix_weight)
 
 
+def in_hexagon(points, centre, pitch):
+    """Mask of the points inside the pointy-top hexagon of flat-to-flat ``pitch``."""
+    d = np.asarray(points, dtype=float) - np.asarray(centre, dtype=float)
+    a = np.array([0.0, math.pi / 3, 2 * math.pi / 3])
+    return np.all(np.abs(d @ np.array([np.cos(a), np.sin(a)])) <= 0.5 * pitch, axis=-1)
+
+
+@lru_cache(maxsize=100_000)              # the drums and the angles repeat the same cells
+def _outside_share(corners, radius):
+    """Share of a triangle (corners about the centre, flat) outside the circle."""
+    from .model import annular_sector_fraction
+    return 1.0 - annular_sector_fraction(np.reshape(corners, (3, 2)), (0.0, 0.0), 0.0, radius,
+                                         0.0, math.pi)
+
+
+class DrumRims:
+    """What lies between a drum's rim and its hexagon, at its exact area.
+
+    materials : the core's list; ``outside_id`` fills the space around the
+    drums. A cell wholly outside a drum's outer circle becomes ``outside_id``.
+    A cell the circle cuts is a share y of the outside material and 1 - y of
+    drum: it gets two materials of its own, body and absorber each with the
+    share y of the outside material, and its absorber fraction w becomes
+    w / (1 - y). Every area is then exact, and only the weight depends on the
+    drum angle, so a transient can keep its materials and material map.
+
+    ``materials`` is the extended list, ``slot`` names for every entry the
+    material it stands for. Homogenize on :func:`pure_absorber` of the problem:
+    w / (1 - y) is not additive, so a coarse and a fine mesh would put different
+    volumes in the zones.
+    """
+
+    def __init__(self, materials, outside_id, slot=None):
+        self.materials, self.outside_id = list(materials), int(outside_id)
+        self._slot = list(range(len(self.materials))) if slot is None else list(slot)
+        self._pairs = {}
+        #: {rim body material: its share of the outside material}
+        self.outside_share = {}
+
+    @property
+    def slot(self):
+        return np.array(self._slot, dtype=np.int64)
+
+    def cell(self, V, centre, radius, body, absorber, weight):
+        """(base material, mixed material, weight) of a triangle of the drum's
+        hexagon that holds ``weight`` of absorber."""
+        from .blend import blend_materials
+        V = np.asarray(V, dtype=float) - np.asarray(centre)
+        mix = absorber if weight > 0.0 else -1
+        if np.hypot(V[:, 0], V[:, 1]).max() <= radius:
+            return body, mix, weight
+        y = _outside_share(tuple(np.round(V, 12).ravel()), radius)
+        if y < 1e-9:
+            return body, mix, weight
+        if y > 1.0 - 1e-9:
+            return self.outside_id, -1, 0.0
+        key = (round(y, 11), body, absorber)
+        pair = self._pairs.get(key)
+        if pair is None:
+            pair = self._pairs[key] = len(self.materials)
+            m = self.materials
+            for i in (body, absorber):
+                m.append(blend_materials([m[i], m[self.outside_id]], [1.0 - key[0], key[0]],
+                                         name=f"{m[i].name}-rim-{len(self._pairs)}"))
+                self._slot.append(self._slot[i])
+            self.outside_share[pair] = key[0]
+        return pair, (pair + 1 if weight > 0.0 else -1), min(weight / (1.0 - key[0]), 1.0)
+
+
+def pure_absorber(problem):
+    """``problem`` with the drums' absorber itself as the mixed component of the
+    cells on a drum's rim, at its own area fraction.
+
+    The same core cell by cell, for homogenization and zone averages: these
+    fractions add up between nested meshes, the weights of the rim blends
+    (:class:`DrumRims`) do not. The materials of the rim cells then depend on the
+    drum angle, which is why the builders do not do this. A problem without rim
+    blends is returned as it is.
+
+    problem : a problem or model with ``drum_rims`` (HP-MR problems,
+    :class:`TriMeshProblem`, ``HexLattice.build()``).
+    """
+    import copy
+
+    from .blend import blend_materials
+    rims = getattr(problem, "drum_rims", None)
+    if rims is None or not rims.outside_share:
+        return problem
+    name = "cell_material" if hasattr(problem, "cell_material") else "material_map"
+    mmap = np.array(getattr(problem, name))
+    mix, weight = np.array(problem.mix_material), np.array(problem.mix_weight, dtype=float)
+    materials, slot = list(problem.materials), list(rims.slot)
+    slot += [None] * (len(materials) - len(slot))
+    slots = None if problem.material_slot is None else list(problem.material_slot)
+    done = {}
+    cells = np.isin(mmap, list(rims.outside_share)) & (mix >= 0)
+    for cell in zip(*np.nonzero(cells)):
+        body, y, w = int(mmap[cell]), rims.outside_share[int(mmap[cell])], weight[cell]
+        w_abs = w * (1.0 - y)
+        key = (body, round(w, 12))
+        if key not in done and w_abs < 1.0:
+            done[key] = len(materials)
+            f = np.array([1.0 - w, w * y])
+            materials.append(blend_materials([materials[body], materials[rims.outside_id]],
+                                             f / f.sum(), name=f"{materials[body].name}-rest"))
+            if slots is not None:
+                slots.append(slots[body])
+        mmap[cell], mix[cell], weight[cell] = done[key], slot[mix[cell]], w_abs
+    out = copy.copy(problem)
+    for key, value in ((name, mmap), ("mix_material", mix), ("mix_weight", weight),
+                       ("materials", materials), ("drum_rims", None),
+                       ("material_slot", None if slots is None else np.array(slots))):
+        setattr(out, key, value)
+    return out
+
+
 def split_triangle(V, levels):
     """Midpoint subdivision, ``levels`` times: 4**levels sub-triangles."""
     tris = [tuple(np.asarray(v, dtype=float) for v in V)]
@@ -113,7 +235,9 @@ def refine_drum_band(raster, materials, drums, levels: int = 1, band_margin: flo
     drums     : list of dicts with ``centre`` (x, y) cm, ``inner`` and
                 ``outer`` absorber radii, ``arc_az`` (direction of the arc
                 centre, rad), ``arc_half`` (half-angle, rad) and
-                ``absorber_id`` (material index).
+                ``absorber_id`` (material index). With ``outside_id`` and
+                ``pitch`` the drum's hexagon holds that material outside the
+                circle of radius ``outer`` (:class:`DrumRims`).
     levels    : sub-triangles per band cell are ``4**levels``.
     band_margin : the band is [inner - margin, outer + margin] from the
                 nearest drum centre, by coarse-cell centroid.
@@ -160,6 +284,10 @@ def refine_drum_band(raster, materials, drums, levels: int = 1, band_margin: flo
             coords.append([float(p[0]), float(p[1])])
         return i
 
+    outside = {d["outside_id"] for d in drums if "outside_id" in d}
+    if len(outside) > 1:
+        raise ValueError("the drums must share one outside material")
+    rims = DrumRims(materials, outside.pop()) if outside else None
     cells, cmat, mix_w, mix_m, parent = [], [], [], [], []
     ni, nj, _ = mm.shape
     for a in range(ni):
@@ -178,17 +306,24 @@ def refine_drum_band(raster, materials, drums, levels: int = 1, band_margin: flo
                     cc = np.mean(tri, 0)
                     d, rr = nearest(cc)
                     eligible = rr <= reach and (drum_cell is None or drum_cell(base))
+                    in_hex = ("outside_id" in drums[d]
+                              and bool(in_hexagon(cc, xy[d], drums[d]["pitch"])))
                     if absorber == "centroid":
-                        cmat.append(drums[d]["absorber_id"] if eligible and in_arc(cc, d) else base)
+                        cmat.append(rims.outside_id if in_hex and rr > drums[d]["outer"] else
+                                    drums[d]["absorber_id"] if eligible and in_arc(cc, d) else base)
                         mix_w.append(0.0)
                         mix_m.append(-1)
                         continue
-                    cmat.append(base)
                     f = (annular_sector_fraction(np.asarray(tri), xy[d], drums[d]["inner"],
                                                  drums[d]["outer"], drums[d]["arc_az"],
                                                  drums[d]["arc_half"]) if eligible else 0.0)
+                    i, m = base, (drums[d]["absorber_id"] if f > 0.0 else -1)
+                    if in_hex:
+                        i, m, f = rims.cell(tri, xy[d], drums[d]["outer"], base,
+                                            drums[d]["absorber_id"], f)
+                    cmat.append(i)
                     mix_w.append(f)
-                    mix_m.append(drums[d]["absorber_id"] if f > 0.0 else -1)
+                    mix_m.append(m)
 
     mesh = assemble_mesh(np.array(coords), cells, cmat)
     mix_material = mix_weight = None
@@ -196,7 +331,9 @@ def refine_drum_band(raster, materials, drums, levels: int = 1, band_margin: flo
         mix_weight = np.array(mix_w)
         mix_material = np.array(mix_m, dtype=np.int64)
     return TriMeshProblem(mesh=mesh, cell_material=np.array(cmat, dtype=np.int64),
-                          materials=list(materials), alpha_boundary=_VACUUM_ALPHA,
+                          materials=list(materials) if rims is None else rims.materials,
+                          alpha_boundary=_VACUUM_ALPHA,
+                          material_slot=None if rims is None else rims.slot, drum_rims=rims,
                           mix_material=mix_material, mix_weight=mix_weight,
                           refine=int(refine) if refine is not None else -1,
                           levels=int(levels), parent=np.array(parent, dtype=np.int64),
@@ -224,7 +361,8 @@ def conform_drums(raster, materials, drums, pitch: float, sectors: int = 96,
 
     raster    : :class:`garnet.hexraster.TriRaster`, drum bodies painted, no
                 absorber. Its other cells are kept, materials included.
-    drums     : as for :func:`refine_drum_band`, each with its ``site``.
+    drums     : as for :func:`refine_drum_band`, each with its ``site``. With
+                ``outside_id`` the cells beyond the rim are that material.
     pitch     : flat-to-flat width of the hexagons, cm.
     sectors   : azimuthal cells of a drum, a multiple of 12. The ends of the arc
                 must lie on sector lines (else ``ValueError``).
@@ -301,7 +439,7 @@ def conform_drums(raster, materials, drums, pitch: float, sectors: int = 96,
             return [node((x0 + rho[j] * math.cos(phi[j]), y0 + rho[j] * math.sin(phi[j])))
                     for j in range(0, sectors, every)]
 
-        def layer(inner, outer, absorber):
+        def layer(inner, outer, absorber, base=base):
             """Cells between two rings; the inner one may have half the nodes."""
             n, m = len(outer), len(inner)
             for j in range(m):
@@ -315,7 +453,7 @@ def conform_drums(raster, materials, drums, pitch: float, sectors: int = 96,
         rim = scale * radii[-1]
         rings = [ring(rim + (side - rim) * i / gap_rings) for i in range(gap_rings + 1)]
         for i in range(gap_rings):
-            layer(rings[i], rings[i + 1], False)
+            layer(rings[i], rings[i + 1], False, d.get("outside_id", base))
         outer, every = rings[0], 1
         for i in range(len(radii) - 2, -1, -1):
             in_band = i >= len(radii) - 1 - n_abs
