@@ -60,7 +60,7 @@ from . import kernels
 from ._coarse_cmfd import CoarseGroupFactor, CoarseOuterMixer
 from ._arguments import renamed_argument
 from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnderson,
-                            StoppingTest, coarse_tolerance)
+                            StoppingTest, coarse_tolerance, inner_floor)
 from .backend import asnumpy, get_backend, resolve_device
 from .capabilities import Unsupported, refuse
 from .materials import Material
@@ -237,6 +237,18 @@ def _check_user_quadrature(q):
     return mu, eta, xi, w / w.sum()
 
 
+def _within_moments(S_ext, selfl, mom, fixed):
+    """P_L source moments of one within-group sweep: scattering within the
+    group, ``selfl`` its (moment, cross section) pairs, and with ``fixed`` the
+    in-scattering ``S_ext`` from the other groups. None without P_L."""
+    if S_ext is None:
+        return None
+    S = S_ext.copy() if fixed else 0.0 * S_ext
+    for j, c in selfl:
+        S[j] += c * mom[j]
+    return S
+
+
 class _TriSNEngine(EigenEngine):
     """:class:`TriSNTransportSolver` under the shared outer iteration, and the
     parts of it that 2D/1D shares. ``p`` holds the cell data and the corner
@@ -348,6 +360,7 @@ class _TriSNSolveEngine(_TriSNEngine):
         self.blocks = s.cmfd_steady_blocks > 1 or s.cmfd_coarsening_z > 1
         if self.has_coarse and self.corner:
             self.mixer = s._corner_mixer(self.nsf)
+            self.source_is_state = False        # the source has cell means only
         elif self.has_coarse and self.blocks:
             self.mixer = CoarseOuterMixer(self.nsf)
 
@@ -393,7 +406,7 @@ class _TriSNSolveEngine(_TriSNEngine):
 
     def coarse(self, k, error):
         s, t0 = self.solver, time.perf_counter()
-        wielandt = s.cmfd_eigen == "wielandt"
+        wielandt = s.cmfd_wielandt
         if self.corner:
             swept, operators = s._corner_currents(self.corner_fission, self.chi, self.scatter)
         else:
@@ -467,7 +480,10 @@ class TriSNTransportSolver:
                     (:mod:`garnet._fused_sweep`); same algebra, same buffers.
     cmfd_eigen    : CMFD eigensolve. "power" (default): Anderson-accelerated
                     power iteration (``_cmfd_power``) on host-assembled drift
-                    matrices, converged to 1e-9 every outer. "wielandt": the
+                    matrices, converged to 1e-9 every outer; meshes above
+                    :data:`garnet._coarse_cmfd.HOST_MAX_CELLS` cells for which
+                    ``cmfd_coarsening="auto"`` finds no block size take
+                    "wielandt" (:attr:`cmfd_wielandt`). "wielandt": the
                     device-assembled, Wielandt-shifted multigroup solve of
                     :mod:`garnet._cmfd_2d1d` (shift k_s = k (1 + cmfd_shift),
                     one AMG V-cycle per group when pyamg is present, a CMFD
@@ -1140,7 +1156,8 @@ class TriSNTransportSolver:
 
     def _solve_group_aniso(self, g, q_iso, S_ext, phi0, mom0, tol):
         """Within-group source iteration with anisotropic scattering, all
-        moments updated each sweep, DSA on the scalar flux. Host in/out."""
+        moments updated each sweep, DSA on the scalar flux
+        (:meth:`_iterate_group`). Host in/out."""
         levels = self.engine == "levels"
         xp = self.xp if levels else np
         ss0 = xp.asarray(self.ss_self[g].reshape(-1))
@@ -1150,37 +1167,16 @@ class TriSNTransportSolver:
         Sx = xp.asarray(S_ext)
         phi = xp.asarray(np.asarray(phi0, float))
         mom = xp.asarray(np.asarray(mom0, float))
-        tol = min(tol, 1e-4)
-        accelerate = self.acceleration == "dsa"
-        fac = self._dsa_factor(g) if accelerate else None
-        prev = None
-        bad = 0
-        for _ in range(self.max_inner):
-            S = Sx.copy()
-            for j, c in selfl:
-                S[j] += c * mom[j]
-            ang = self._expand(S)
-            src = q + ss0 * phi
-            if levels:
-                half, mom_new = self._sweep_aniso_dev(g, src, ang)
-                half = half.copy()
-            else:
-                half, mom_new = self._sweep_aniso_lu(g, src, ang)
-            new = half + fac(ss0 * (half - phi)) if accelerate else half
-            dd = float(xp.max(xp.abs(new - phi)))
-            dm = float(xp.max(xp.abs(mom_new - mom))) if mom.size else 0.0
-            scale = max(float(xp.max(xp.abs(new))), 1e-300)
-            phi, mom = new, mom_new
-            if max(dd, dm) <= tol * scale:
-                break
-            if accelerate:
-                if prev is not None and dd > prev:
-                    bad += 1
-                    if bad >= 3:
-                        accelerate = False
-                else:
-                    bad = 0
-                prev = dd
+
+        def sweep(phi, mom, fixed):
+            src = q + ss0 * phi if fixed else ss0 * phi
+            ang = self._expand(_within_moments(Sx, selfl, mom, fixed))
+            if not levels:
+                return self._sweep_aniso_lu(g, src, ang)
+            f, m = self._sweep_aniso_dev(g, src, ang)
+            return f.copy(), m
+        phi, mom = self._iterate_group(g, sweep, self._dsa_correction(g, ss0), phi, mom,
+                                       min(tol, 1e-4), xp)
         return asnumpy(phi), asnumpy(mom)
 
     def _build_nbr_maps(self):
@@ -1977,8 +1973,21 @@ class TriSNTransportSolver:
             xp.multiply(bufs["mk"], bufs["w3col"], out=bufs["mk_w"])
             xp.sum(bufs["mk_w"], axis=0, out=bufs["phk"])
 
+    @property
+    def cmfd_wielandt(self):
+        """Whether the steady per-cell CMFD takes the Wielandt solve: asked for
+        by ``cmfd_eigen``, or "auto" found no block size on a large mesh. The
+        power iteration factorizes one host matrix per group at every outer:
+        HP-MR, refine 4, 40 layers (211,200 prisms) did not finish its first
+        outer in 16 minutes on a GH200 (2026-12-30)."""
+        from ._coarse_cmfd import HOST_MAX_CELLS
+        return self.cmfd_eigen == "wielandt" or (
+            self._cmfd_auto and self.cmfd_steady_blocks == 1
+            and "periodic" not in (self.bc_radial, self.bc_axial)
+            and int(np.count_nonzero(self.active)) > HOST_MAX_CELLS)
+
     def _wielandt_cmfd(self):
-        """The device CMFD of ``cmfd_eigen="wielandt"`` (built on first use)."""
+        """The device CMFD of :attr:`cmfd_wielandt` (built on first use)."""
         if self._wl_cmfd is None:
             if self.adjoint:
                 raise ValueError("cmfd_eigen='wielandt' is forward-only")
@@ -2154,8 +2163,8 @@ class TriSNTransportSolver:
         inv_diag = 1.0 / Ad.diagonal()
         # DSA/CMFD is an ACCELERATOR, not part of the fixed point -- an inexact
         # solve only changes the outer rate, so cap the iterations and check
-        # convergence rarely (each check is a GPU sync). The source-iteration
-        # watchdog drops the acceleration if a too-weak solve stops contracting.
+        # convergence rarely (each check is a GPU sync). The source iteration
+        # goes over to GMRES if a too-weak solve is slow (_iterate_group).
         rtol, maxit = self.dsa_rtol, self.dsa_maxiter
         chk = max(1, min(maxit, 25))
 
@@ -2213,29 +2222,13 @@ class TriSNTransportSolver:
         loop in ``_solve_group``; on NumPy it simply runs on NumPy."""
         xp = self.xp
         ss = xp.asarray(self.ss_self[g].reshape(-1))
-        b = self._sweep_dev(g, xp.asarray(qext_flat))[0].copy()
-        tol = min(tol, 1e-4)
-        accelerate = self.acceleration == "dsa"
-        fac = self._dsa_factor(g) if accelerate else None
-        phi = xp.asarray(np.asarray(phi0, float))
-        prev = None
-        bad = 0
-        for _ in range(self.max_inner):
-            half = b + self._sweep_dev(g, ss * phi)[0]
-            new = half + fac(ss * (half - phi)) if accelerate else half
-            d = float(xp.max(xp.abs(new - phi)))
-            scale = max(float(xp.max(xp.abs(new))), 1e-300)
-            phi = new
-            if d <= tol * scale:
-                break
-            if accelerate:
-                if prev is not None and d > prev:
-                    bad += 1
-                    if bad >= 3:
-                        accelerate = False
-                else:
-                    bad = 0
-                prev = d
+        q = xp.asarray(qext_flat)
+
+        def sweep(phi, _, fixed):
+            return self._sweep_dev(g, q + ss * phi if fixed else ss * phi)[0].copy(), None
+        phi, _ = self._iterate_group(g, sweep, self._dsa_correction(g, ss),
+                                     xp.asarray(np.asarray(phi0, float)), None,
+                                     min(tol, 1e-4), xp)
         return asnumpy(phi)
 
     def _sweep_levels(self, g, src_flat, iface_in=None):
@@ -2704,8 +2697,8 @@ class TriSNTransportSolver:
 
     def t_setup(self, theta):
         """theta is already folded into Sigma_t (sigma_t_shift at construction),
-        so only the DSA factors -- which read the shifted Sigma_t -- are built.
-        The level-scheduled sweep also gets its per-ordinate time-source
+        and the DSA factors, which read the shifted Sigma_t, are built on first
+        use. The level-scheduled sweep also gets its per-ordinate time-source
         buffer: per (ordinate, corner) through the interface buffer ``IF`` for
         SCB, per (ordinate, cell) through ``rhs_ang`` for step."""
         path = self._t_check()
@@ -2721,10 +2714,6 @@ class TriSNTransportSolver:
                     self._bufs["rhs_ang"] = xp.zeros(self.M * self.N)
                 self._bufs["tsrc"] = xp.zeros((self.M, self.N))
                 self._ang_src = True             # latched before any graph capture
-            self._t_dsa = [None] * self.G        # levels: _dsa_factor, lazily
-            return
-        self._t_dsa = [self._dsa_factor(g) if self.acceleration == "dsa" else None
-                       for g in range(self.G)]
 
     def t_state0(self):
         """Per-group engine state. With anisotropic scattering every group's
@@ -2871,9 +2860,7 @@ class TriSNTransportSolver:
         else:
             xp.take(src_dev, ac, out=bufs["rhs"])
             bufs["rhs"] *= (meas / nco)
-        if not time_source:
-            bufs["IF"].fill(0.0)
-        self._levels_exec(g, True)
+        self._levels_exec(g, time_source)        # without: IF keeps the source
         pf = bufs["phiN"]
         pf.fill(0.0)
         pf[ac] = bufs["phk"].ravel()
@@ -2917,39 +2904,19 @@ class TriSNTransportSolver:
                      if sl[l - 1][g][g] is not None]
             mom = (xp.zeros((len(self._mom_l), self.N)) if reg["mom"][g] is None
                    else reg["mom"][g])
+        else:
+            S_ext, selfl, mom = None, (), None
 
-            def angular(mom):
-                S = S_ext.copy()
-                for j, c in selfl:
-                    S[j] += c * mom[j]
-                return self._expand(S)
-        accelerate = self.acceleration == "dsa"
-        fac = self._dsa_factor(g) if accelerate else None
-        prev, bad = None, 0
-        for _ in range(self.max_inner):
-            half, psi = self._t_sweep(g, qf + ss * phi, angular(mom) if aniso else None)
-            half = half.copy()
-            new = half + fac(ss * (half - phi)) if accelerate else half
-            d = float(xp.max(xp.abs(new - phi)))
-            if aniso:
-                mom_new = self._t_moments(psi)
-                d = max(d, float(xp.max(xp.abs(mom_new - mom))))
-                mom = mom_new
-            scale = max(float(xp.max(xp.abs(new))), 1e-300)
-            phi = new
-            if d <= tol * scale:
-                break
-            if accelerate:                       # same watchdog as the steady solve
-                if prev is not None and d > prev:
-                    bad += 1
-                    if bad >= 3:
-                        accelerate = False
-                else:
-                    bad = 0
-                prev = d
+        def sweep(phi, mom, fixed):
+            S = _within_moments(S_ext, selfl, mom, fixed)
+            half, psi = self._t_sweep(g, qf + ss * phi if fixed else ss * phi,
+                                      None if S is None else self._expand(S), time_source=fixed)
+            return half.copy(), self._t_moments(psi) if aniso else None
+        phi, mom = self._iterate_group(g, sweep, self._dsa_correction(g, ss), phi, mom, tol, xp)
         # DSA moves phi off the last sweep, so re-sweep at the converged flux to
         # return an angular flux consistent with it (psi_old of the next step).
-        _, psi = self._t_sweep(g, qf + ss * phi, angular(mom) if aniso else None)
+        S = _within_moments(S_ext, selfl, mom, True)
+        _, psi = self._t_sweep(g, qf + ss * phi, None if S is None else self._expand(S))
         psi = psi.copy()
         if aniso:
             reg["mom"][g] = self._t_moments(psi)
@@ -2994,27 +2961,13 @@ class TriSNTransportSolver:
         q_ang = theta * psi_old
         qf = np.asarray(qext).reshape(-1)
         ss = self.ss_self[g].reshape(-1)
-        fac = self._t_dsa[g]
         phi = (np.zeros(self.N) if phi0 is None
                else np.asarray(phi0).reshape(-1).copy())
-        accelerate = fac is not None
-        prev, bad = None, 0
-        for _ in range(self.max_inner):
-            half, _ = self._sweep_ang(g, ss * phi + qf, q_ang)
-            new = half + fac(ss * (half - phi)) if accelerate else half
-            d = float(np.max(np.abs(new - phi)))
-            scale = max(float(np.max(np.abs(new))), 1e-300)
-            phi = new
-            if d <= tol * scale:
-                break
-            if accelerate:                       # same watchdog as the steady solve
-                if prev is not None and d > prev:
-                    bad += 1
-                    if bad >= 3:
-                        accelerate = False
-                else:
-                    bad = 0
-                prev = d
+
+        def sweep(phi, _, fixed):
+            return (self._sweep_ang(g, ss * phi + qf, q_ang) if fixed
+                    else self._sweep_ang(g, ss * phi))[0], None
+        phi, _ = self._iterate_group(g, sweep, self._dsa_correction(g, ss), phi, None, tol, np)
         # DSA moves phi off the last sweep, so re-sweep at the converged flux to
         # return an angular flux consistent with it (this psi is psi_old next step).
         _, psi = self._sweep_ang(g, ss * phi + qf, q_ang)
@@ -3320,8 +3273,6 @@ class TriSNTransportSolver:
         if self._aniso:
             self._set_aniso_tables(mats, mmap, mix_material, mix_weight)
         self._dsa_fac = [None] * self.G
-        if hasattr(self, "_t_dsa"):
-            self._t_dsa = [None] * self.G
         self._t_ccmfd = None            # the coarse step CMFD reads the fields
         if self._corner:
             self._cfield_cache.clear()
@@ -3515,101 +3466,107 @@ class TriSNTransportSolver:
     #: (made per solver in __init__)
     _krylov_groups = None
     #: DSA source iteration goes over to GMRES when an iteration (from the
-    #: fourth on) keeps more than this share of the change before it
-    KRYLOV_RATE = 0.5
+    #: fourth on) keeps more than this share of the change before it: corner
+    #: form, and cell form and step. At 0.5 these took 25-42 % more sweeps on
+    #: ordinary P1 cores; at 0.7 the corner form takes up to 18 % more
+    KRYLOV_RATE, KRYLOV_RATE_CELL = 0.5, 0.7
 
-    def _slow_dsa(self, fac, change, previous, inner):
-        """DSA source iteration too slow to go on with. On thick prisms (20 cm
-        layers, 0.4 /cm) it does not contract at all: a group solve took 269
-        sweeps, the last ones without DSA, for 50 with GMRES (2026-12-30)."""
-        return (fac is not None and previous is not None and inner >= 3
-                and change > self.KRYLOV_RATE * previous)
+    def _dsa_correction(self, g, ss):
+        """DSA flux of the scattering source left by a flux residual of cells
+        or corners (``ss`` in the same layout); None without DSA."""
+        if self.acceleration != "dsa":
+            return None
+        fac = self._dsa_factor(g)
+        if self._corner:
+            return lambda r: self._corner_spread(self._cxp.asarray(fac(self._corner_mean(ss * r))))
+        return lambda r: fac(ss * r)
 
-    def _corner_krylov(self, g, q, ss, S_ext, selfl, q_time, phi, mom, fac, tol):
-        """The within-group problem of the corner form by GMRES, the DSA
+    def _iterate_group(self, g, sweep, correct, phi, mom, tol, xp):
+        """The within-group iteration of every form and scheme, steady and in a
+        time step: source iteration with DSA. When DSA is slow it goes over to
+        GMRES: on thick prisms (20 cm layers, 0.4 /cm) it does not contract at
+        all. ``sweep(phi, mom, fixed)``: flux and higher moments (None without
+        P_L), as new arrays, of one sweep with the scattering of (phi, mom)
+        within the group and, if ``fixed``, the group's fixed source;
+        ``correct``: :meth:`_dsa_correction`. Returns phi and mom."""
+        if correct is not None and g in self._krylov_groups:
+            return self._krylov_group(sweep, correct, phi, mom, tol, xp)
+        prev, rate = None, self.KRYLOV_RATE if self._corner else self.KRYLOV_RATE_CELL
+        for inner in range(self.max_inner):
+            half, mom_new = sweep(phi, mom, True)
+            new = half if correct is None else half + correct(half - phi)
+            d = float(xp.max(xp.abs(new - phi)))
+            if mom is not None and mom.size:
+                d = max(d, float(xp.max(xp.abs(mom_new - mom))))
+            scale = max(float(xp.max(xp.abs(new))), 1e-300)
+            phi, mom = new, mom_new
+            if d <= tol * scale:
+                break
+            if (correct is not None and prev is not None and inner >= 3
+                    and d > rate * prev):
+                self._krylov_groups.add(g)
+                return self._krylov_group(sweep, correct, phi, mom, tol, xp)
+            prev = d
+        return phi, mom
+
+    def _krylov_group(self, sweep, correct, phi, mom, tol, xp):
+        """The within-group problem of :meth:`_iterate_group` by GMRES, the DSA
         correction as preconditioner: (I - T) x = sweep of the fixed source,
-        x the corner fluxes and, with P_L, their higher moments."""
+        x the fluxes and, with P_L, their higher moments."""
         from .linalg import fgmres
-        xp, n = self._cxp, q.size
-        J = 0 if S_ext is None else S_ext.shape[0]
+        n = phi.size
 
-        def sweep(source, S, time_source=None):
-            f, m, _ = self._corner_sweep(g, source, S, time_source)
-            return f if not J else xp.concatenate([f, m.ravel()])
-
-        def apply(x):
-            S = None
-            if J:
-                S, m = xp.zeros((J, n)), x[n:].reshape(J, n)
-                for j, c in selfl:
-                    S[j] = c * m[j]
-            return x - sweep(ss * x[:n], S)
+        def swept(x, fixed):
+            f, m = sweep(x[:n], None if mom is None else x[n:].reshape(mom.shape), fixed)
+            return f if mom is None else xp.concatenate([f, m.ravel()])
 
         def precond(v):
             out = v.copy()
-            out[:n] += self._corner_spread(xp.asarray(fac(self._corner_mean(ss * v[:n]))))
+            out[:n] += correct(v[:n])
             return out
-        x0 = phi if not J else xp.concatenate([phi, mom.ravel()])
+        x0 = phi if mom is None else xp.concatenate([phi, mom.ravel()])
         # the moments are J more fields per basis vector: a shorter restart
-        x, _ = fgmres(apply, sweep(q, S_ext, q_time), x0, None, xp, rtol=tol,
-                      maxiter=self.max_inner, precond=precond, restart=10 if J else 30,
-                      raise_on_fail=False)
-        return x[:n].copy(), (x[n:].reshape(J, n).copy() if J else mom)
+        x, _ = fgmres(lambda x: x - swept(x, False), swept(xp.zeros_like(x0), True), x0, None, xp,
+                      rtol=tol, maxiter=self.max_inner, precond=precond,
+                      restart=30 if mom is None else 10, raise_on_fail=False)
+        return x[:n].copy(), None if mom is None else x[n:].reshape(mom.shape).copy()
+
+    def _corner_iterate(self, g, q, q_time, phi, mom, tol):
+        """:meth:`_iterate_group` on the corners, from the fixed sources ``q``
+        (K nc,) and ``q_time`` (:meth:`_corner_sweep`). Returns phi, mom and
+        the sweep."""
+        xp, ss = self._cxp, self._cfield(self.ss_self[g])
+        S_ext, selfl = None, ()
+        if self._aniso:
+            S_ext = self._corner_moment_source(g, exclude_self=True)
+            selfl = [(j, self._cfield(self._scat_l[l - 1][g][g]))
+                     for j, l in enumerate(self._mom_l) if self._scat_l[l - 1][g][g] is not None]
+            if mom is None:
+                mom = xp.zeros((len(self._mom_l), q.size))
+
+        def sweep(phi, mom, fixed, psi=False):
+            out = self._corner_sweep(g, q + ss * phi if fixed else ss * phi,
+                                     _within_moments(S_ext, selfl, mom, fixed),
+                                     q_time if fixed else None)
+            return out if psi else out[:2]
+        phi, mom = self._iterate_group(g, sweep, self._dsa_correction(g, ss), phi, mom, tol, xp)
+        return phi, mom, sweep
 
     def _t_solve_group_corner(self, g, qext, psi_old, tol, phi0, state):
         """:meth:`t_solve_group` in the corner form, both engines: DSA source
         iteration on the corners with the time source held fixed."""
         self._t_check()
         self._corner_bind(state)
-        xp, aniso = self._cxp, self._aniso
-        q, ss = self._corner_source(g, qext), self._cfield(self.ss_self[g])
-        q_time = self._corner_time_source(g, psi_old)
+        xp = self._cxp
+        q = self._corner_source(g, qext)
         phi = self._cphi[g]
         if phi is None:
             phi = (xp.zeros(q.size) if phi0 is None else
                    self._corner_spread(xp.asarray(phi0, dtype=float).reshape(-1)))
-        mom, S, S_ext, selfl = None, None, None, []
-        if aniso:
-            S_ext = self._corner_moment_source(g, exclude_self=True)
-            selfl = [(j, self._cfield(self._scat_l[l - 1][g][g]))
-                     for j, l in enumerate(self._mom_l) if self._scat_l[l - 1][g][g] is not None]
-            mom = self._cmom[g]
-            if mom is None:
-                mom = xp.zeros((len(self._mom_l), q.size))
-
-        def moments(mom):
-            if not aniso:
-                return None
-            S = S_ext.copy()
-            for j, c in selfl:
-                S[j] += c * mom[j]
-            return S
-        fac = self._dsa_factor(g) if self.acceleration == "dsa" else None
-        prev, start = None, 0
-        if fac is not None and g in self._krylov_groups:
-            phi, mom = self._corner_krylov(g, q, ss, S_ext, selfl, q_time, phi, mom, fac, tol)
-            start = self.max_inner
-        for inner in range(start, self.max_inner):
-            half, mom_new, _ = self._corner_sweep(g, q + ss * phi, moments(mom), q_time)
-            new = half
-            if fac is not None:
-                new = half + self._corner_spread(xp.asarray(
-                    fac(self._corner_mean(ss * (half - phi)))))
-            d = float(xp.max(xp.abs(new - phi)))
-            if aniso:
-                d = max(d, float(xp.max(xp.abs(mom_new - mom))))
-            scale = max(float(xp.max(xp.abs(new))), 1e-300)
-            phi, mom = new, mom_new
-            if d <= tol * scale:
-                break
-            slow = self._slow_dsa(fac, d, prev, inner)
-            prev = d
-            if slow:
-                self._krylov_groups.add(g)
-                phi, mom = self._corner_krylov(g, q, ss, S_ext, selfl, q_time, phi, mom, fac, tol)
-                break
+        phi, mom, sweep = self._corner_iterate(g, q, self._corner_time_source(g, psi_old),
+                                               phi, self._cmom[g], tol)
         # an angular flux consistent with the converged flux: psi_old of the next step
-        _, mom, psi = self._corner_sweep(g, q + ss * phi, moments(mom), q_time)
+        _, mom, psi = sweep(phi, mom, True, psi=True)
         self._cphi[g], self._cmom[g] = phi, mom
         return (self._corner_mean(phi).reshape(self.grid.shape),
                 psi.reshape(self.M, self._scb["K"], self._nco).copy(), state)
@@ -3631,13 +3588,12 @@ class TriSNTransportSolver:
             q = q + extra
         ss = self._cfield(self.ss_self[g])
         tol = min(tol, 1e-4)
-        dsa = self.acceleration in ("dsa", "dsa-gmres")
-        fac = self._dsa_factor(g) if dsa else None
-
-        def correct(r):
-            """DSA flux of the scattering source left by a corner residual."""
-            return self._corner_spread(xp.asarray(fac(self._corner_mean(ss * r))))
         if self.acceleration in ("gmres", "dsa-gmres"):
+            fac = self._dsa_factor(g) if self.acceleration == "dsa-gmres" else None
+
+            def correct(r):
+                """DSA flux of the scattering source left by a corner residual."""
+                return self._corner_spread(xp.asarray(fac(self._corner_mean(ss * r))))
             n = q.size
             b = asnumpy(self._corner_sweep(g, q)[0])
 
@@ -3649,36 +3605,8 @@ class TriSNTransportSolver:
                          x0=asnumpy(self._cphi[g]), M=P, rtol=tol, atol=0.0, maxiter=400)
             self._cphi[g] = xp.asarray(x)
             return asnumpy(self._corner_mean(self._cphi[g]))
-        S_ext, selfl, S = None, [], None
-        if aniso:
-            S_ext = self._corner_moment_source(g, exclude_self=True)
-            selfl = [(j, self._cfield(self._scat_l[l - 1][g][g]))
-                     for j, l in enumerate(self._mom_l) if self._scat_l[l - 1][g][g] is not None]
-        phi, mom = self._cphi[g], self._cmom[g] if aniso else None
-        prev, start = None, 0
-        if fac is not None and g in self._krylov_groups:
-            phi, mom = self._corner_krylov(g, q, ss, S_ext, selfl, None, phi, mom, fac, tol)
-            start = self.max_inner
-        for inner in range(start, self.max_inner):
-            if aniso:
-                S = S_ext.copy()
-                for j, c in selfl:
-                    S[j] += c * mom[j]
-            half, mom_new, _ = self._corner_sweep(g, q + ss * phi, S)
-            new = half + correct(half - phi) if fac is not None else half
-            d = float(xp.max(xp.abs(new - phi)))
-            if aniso:
-                d = max(d, float(xp.max(xp.abs(mom_new - mom))))
-            scale = max(float(xp.max(xp.abs(new))), 1e-300)
-            phi, mom = new, mom_new
-            if d <= tol * scale:
-                break
-            slow = self._slow_dsa(fac, d, prev, inner)
-            prev = d
-            if slow:
-                self._krylov_groups.add(g)
-                phi, mom = self._corner_krylov(g, q, ss, S_ext, selfl, None, phi, mom, fac, tol)
-                break
+        phi, mom, _ = self._corner_iterate(g, q, None, self._cphi[g],
+                                           self._cmom[g] if aniso else None, tol)
         self._cphi[g] = phi
         if aniso:
             self._cmom[g] = mom
@@ -4884,12 +4812,13 @@ class TriSNTransportSolver:
         """Within-group scattering solve with the configured acceleration; the
         boundary is vacuum/periodic (folded into L_Omega), so no boundary fixed
         point is needed. iface_in injects a hybrid incoming flux on interface
-        half-edges (a fixed source, so only b carries it)."""
+        half-edges (a fixed source)."""
         ss = self.ss_self[g].reshape(-1)
-        b = self._sweep(g, qext_flat, iface_in)              # source-only response
         tol = min(tol, 1e-4)
 
         if self.acceleration in ("gmres", "dsa-gmres"):
+            b = self._sweep(g, qext_flat, iface_in)          # source-only response
+
             def op(x):                                       # (I - T) x, T = scatter sweep
                 return x - self._sweep(g, ss * x)
 
@@ -4908,31 +4837,12 @@ class TriSNTransportSolver:
         if self.engine == "levels" and iface_in is None:
             return self._solve_group_dev(g, qext_flat, phi0, tol)
 
-        # (DSA-accelerated) source iteration, mirroring the Cartesian solver:
-        # each sweep is followed by the diffusion error correction; if the
-        # update norm stops contracting the acceleration is dropped.
-        accelerate = self.acceleration == "dsa"
-        fac = self._dsa_factor(g) if accelerate else None
-        phi = np.asarray(phi0, float).copy()
-        prev = None
-        bad = 0
-        for _ in range(self.max_inner):
-            half = b + self._sweep(g, ss * phi)
-            new = half + fac(ss * (half - phi)) if accelerate else half
-            d = np.max(np.abs(new - phi))
-            scale = max(np.max(np.abs(new)), 1e-300)
-            phi = new
-            if d <= tol * scale:
-                break
-            if accelerate:
-                if prev is not None and d > prev:
-                    bad += 1
-                    if bad >= 3:
-                        accelerate = False
-                else:
-                    bad = 0
-                prev = d
-        return phi
+        def sweep(phi, _, fixed):
+            if fixed:
+                return self._sweep(g, qext_flat + ss * phi, iface_in), None
+            return self._sweep(g, ss * phi), None
+        return self._iterate_group(g, sweep, self._dsa_correction(g, ss),
+                                   np.asarray(phi0, float).copy(), None, tol, np)[0]
 
     def _sync(self):
         """Block until queued device work is done -- makes wall-clock timers
@@ -4965,13 +4875,15 @@ class TriSNTransportSolver:
                             np.asarray(asnumpy(initial_flux[g]), dtype=float).reshape(-1), 0.0)
                    for g in range(G)]
         engine = _TriSNSolveEngine(self, phi, drift)
+        floor, resolvable = inner_floor(None, tol_k, 1e-10)
         out = EigenDriver(
             engine, np,
             tolerance=InnerTolerance(
                 share=self.CORNER_SHARE if engine.corner and engine.has_coarse else 0.05,
-                floor=1e-10, with_k=True),
+                floor=floor, with_k=True),
             stopping=StoppingTest(tol_k, tol_source,
-                                  inner_limit=np.nextafter(max(1e-8, tol_k), 0.0)),
+                                  inner_limit=np.nextafter(max(1e-8, tol_k), 0.0),
+                                  resolvable=resolvable),
             # Anderson on the outers without an accepted CMFD
             mixing=SourceAnderson(6, np),
             max_outer=max_outer, verbose=verbose).solve(engine.source(), 1.0)

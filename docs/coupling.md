@@ -544,7 +544,8 @@ Record: 6/6 passed on merlin7 CPU node cn014, 2026-12-04 (job 11858160,
 preCICE 3.5.0). The JUnit file and the participant traces are in
 `vv/verification/coupling/precice-coupling/data/hpmr-20261204/`. Both
 constant-relaxation runs (2-D and 3-D) take 33 coupling iterations and IQN-ILS
-takes 6, all converged to a relative residual of 1e-10. The internal driver is
+takes 6, all converged to a relative residual of 1e-10 (since 2026-12-30 the power
+to 1e-8: the eigenvalue solve does not repeat it to 1e-10). The internal driver is
 run with `max_iter` equal to the preCICE count, so the equal iteration count in
 the lockstep is a condition of the test, not a result. That record predates
 the stored internal history: since 2026-12-04 the lockstep tests write

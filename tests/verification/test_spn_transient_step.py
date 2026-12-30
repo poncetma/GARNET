@@ -153,3 +153,90 @@ def test_at_may_return_two_arrays(core, method):
     assert runs[0].power[-1] > 2.0
     for other in runs[1:]:
         np.testing.assert_array_equal(runs[0].power, other.power)
+
+
+def test_a_step_out_of_sweeps_names_the_monolithic_solver():
+    """Broken on purpose (_SDPNStepAdapter.remedy empty): no match."""
+    core = _hex()
+    with pytest.raises(RuntimeError, match='did not converge.*step_solver="monolithic"'):
+        _run(core, "sdp3", max_sweeps=3)
+    _run(core, "sdp3", max_sweeps=None, step_solver="monolithic")     # and it does solve it
+
+
+# ---- the 11-group HP-MR with its drums turning (added 2026-12-30) -------------------
+
+def _hpmr(angle):
+    from garnet.benchmarks import hpmr as H
+    from garnet.benchmarks.hpmr_thermal import hpmr_endfb8_builtin, hpmr_kinetics_11g
+    mats = hpmr_endfb8_builtin(geometry="former")
+    lat = HexLattice(pitch=H.PITCH, refine=1).set_boundary("vacuum")
+    lat.set_site((0, 0), mats[H.CENTRAL])
+    for site in H.HPMR_FUEL_SITES:
+        lat.set_site(site, mats[H.FUEL])
+    for site in H.HPMR_BE_SITES:
+        lat.set_site(site, mats[H.BE_REFLECTOR])
+    for site in H.HPMR_DRUM_SITES:
+        lat.set_drum(site, body=mats[H.DRUM_BE], absorber=mats[H.DRUM_ABSORBER],
+                     inner_radius=H.DRUM_ABSORBER_INNER, outer_radius=H.DRUM_RADIUS,
+                     arc_deg=2 * H.DRUM_ARC_HALF_DEG, angle_deg=angle)
+    return lat.build().set_kinetics(hpmr_kinetics_11g())
+
+
+@pytest.fixture(scope="module")
+def drum_step():
+    """SDP3 steps of 10 ms, 12 drums 150 -> 160 degrees at t = 0+."""
+    core, turned = _hpmr(150.0), _hpmr(160.0)
+    start = (core.materials, core.material_map, core.mix_material, core.mix_weight)
+    end = (core.materials, core.material_map, turned.mix_material, turned.mix_weight)
+    steady = core.steady("sdp3", device="cpu", tol_k=1e-9, tol_source=1e-8, keep_solver=True)
+
+    def run(steps, **kw):
+        return core.transient(0.01 * steps, 0.01, method="sdp3", device="cpu",
+                              at=lambda t: start if t <= 0 else end,
+                              initial_steady=steady, **kw)
+    return run
+
+
+@pytest.mark.slow
+def test_the_fixed_point_reaches_its_target_with_bicgstab(drum_step):
+    """102 and 61 sweeps at tol_step 1e-6, power 1.8e-7 from the monolithic
+    step at 1e-10. Broken on purpose (BICGSTAB_LOOSE_SWEEPS out of reach, the
+    step until 2026-12-30): StepNotConverged at step 2 after 300 sweeps, the
+    amplitude error 4.3e-7 to 1.3e-6 against a 4.1e-7 target for the last 150."""
+    tight = drum_step(2, step_solver="monolithic", tol_step=1e-10)
+    fixed = drum_step(2, step_solver="fixed-point", tol_step=1e-6, max_sweeps=300)
+    assert tight.power[-1] < 0.9                              # the drums matter
+    np.testing.assert_allclose(fixed.power, tight.power, rtol=1e-6)
+
+
+@pytest.mark.slow
+def test_a_late_bicgstab_sweep_at_the_floor_is_below_the_amplitude_target(drum_step, monkeypatch):
+    """The inner floor is there to hold the noise of the amplitude estimate
+    near 0.1 of its target: one late sweep from the end of a tight step, solved
+    at the floor and at 1e-13, 0.03 of the target apart. Broken on purpose
+    (BICGSTAB_LOOSE_SWEEPS out of reach): 0.75 and 0.81."""
+    import garnet._moment_step as moment
+    from garnet.linalg import gmres
+    solve, noise = moment.solve_moment_step, []
+
+    def probed(t, adapter, source, options, **kw):
+        S, n, workspace = solve(t, adapter, source, options, **kw)
+        stepper = adapter.stepper
+        state, linsolve = [u.copy() for u in stepper._U], stepper.solver._linsolve
+        assert linsolve.__name__ == "bicgstab"                # the default here
+        # the floor and target of the same step at tol_step 1e-6
+        target = 1e-6 * kw["amplitude_tol"] / kw["tol_step"]
+        floor = 0.1 * kw["fixed_total"] / adapter.emission(S) * target
+        adapter.sweeps, swept = 1000, {}                       # a long step's sweep
+        for name, solver, rtol in (("floor", linsolve, floor), ("exact", gmres, 1e-13)):
+            stepper.solver._linsolve = solver
+            stepper._U[:] = [u.copy() for u in state]
+            swept[name] = adapter.sweep(S * (1.0 + 1e-7), source.dsrc, rtol)
+        stepper.solver._linsolve, stepper._U[:] = linsolve, state
+        noise.append(abs(adapter.emission(swept["floor"] - swept["exact"]))
+                     / kw["fixed_total"] / target)
+        return S, n, workspace
+    monkeypatch.setattr(moment, "solve_moment_step", probed)
+    drum_step(2, step_solver="monolithic", tol_step=1e-8)
+    assert len(noise) == 2
+    assert max(noise) < 0.2, noise

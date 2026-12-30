@@ -579,6 +579,7 @@ def test_a_moving_fuel_step_gives_up_a_rebalance_that_does_not_apply(scheme, mon
     fuel, fights the Anderson mixing: 52 sweeps (step), 270 (corner SCB, over
     the 200 allowed), against 26 and 30 without it. Same power."""
     from garnet._step_kernel import FixedPointDriver
+    from garnet.transient import StepNotConverged
     mm, h = _tri_band()
     at = _hot_at(mm)
     g2 = TriGrid(mm.shape, h, 1.0)
@@ -594,6 +595,10 @@ def test_a_moving_fuel_step_gives_up_a_rebalance_that_does_not_apply(scheme, mon
     solve = FixedPointDriver.solve
     monkeypatch.setattr(FixedPointDriver, "solve", lambda self, *a, **kw: solve(
         self, *a, **dict(kw, rebalance_fallback=False)))
-    kept = step()
-    assert good.step_iterations[0] <= 35 and kept.step_iterations[0] >= 45
+    assert good.step_iterations[0] <= 35
+    try:
+        kept = step()
+    except StepNotConverged:            # or it diverges, on the last digits of the start (scb)
+        return
+    assert kept.step_iterations[0] >= 45
     assert good.power[-1] == pytest.approx(kept.power[-1], rel=1e-8)

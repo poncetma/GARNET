@@ -416,8 +416,10 @@ class FixedPointDriver:
                 S = tr._anderson_mix(hist, S, xp)
                 anderson_used = True
         else:
-            raise tr._step_not_converged(t, self.max_sweeps, change, amplitude, amplitude_tol,
-                                         tol_step, fixed_total, emission_total, S.dtype)
+            error = tr._step_not_converged(t, self.max_sweeps, change, amplitude, amplitude_tol,
+                                           tol_step, fixed_total, emission_total, S.dtype)
+            error.args = (error.args[0] + getattr(adapter, "remedy", ""),)
+            raise error
         total = float(xp.sum(S))
         if not (np.isfinite(total) and total > 0.0):
             # The fixed point converged, but to a non-physical source: the

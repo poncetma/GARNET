@@ -1335,7 +1335,11 @@ def mix_source_history(history, raw, xp, *, copy_raw=False, weights=None):
 
     Residual differences are measured against the latest pair. The small
     normal equations stay on the host; source arrays stay on their backend.
-    A singular system or excessive coefficients falls back to the raw iterate.
+    A singular system or excessive coefficients falls back to the oldest and
+    the latest pair, then to the raw iterate. (Straight to the raw one, until
+    2026-12-30, was a trap: two slow modes ask for coefficients of about
+    1 / ((1 - rho1) (1 - rho2)), and so do the unmixed iterates that follow:
+    tau = 20 triangles at 0.9988 per outer for 1000 outers.)
     This source mixer has different safeguards from :func:`anderson_step`.
     ``weights`` (optional, source-shaped) weights the inner products, e.g. by
     cell volume on an unstructured mesh; None is the plain sum.
@@ -1362,9 +1366,11 @@ def mix_source_history(history, raw, xp, *, copy_raw=False, weights=None):
     try:
         coefficients = np.linalg.solve(gram, rhs)
     except np.linalg.LinAlgError:
-        return raw
+        coefficients = np.array([np.inf])
     if not np.all(np.abs(coefficients) < 1e4):
-        return raw
+        coefficients = rhs[:1] / gram[0, 0]
+        if not abs(coefficients[0]) < 1e4:
+            return raw
     mixed = raw.copy() if copy_raw else raw
     for index, coefficient in enumerate(coefficients):
         correction = float(coefficient) * (history[index][1] - history[-1][1])

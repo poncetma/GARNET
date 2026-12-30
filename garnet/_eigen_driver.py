@@ -51,27 +51,50 @@ class InnerTolerance:
         return max(self.scale * min(cap, self.share * error), self.floor)
 
 
+def inner_floor(requested, tol_k, usual):
+    """The tightest inner tolerance of a solve and the ``resolvable`` of its
+    :class:`StoppingTest`: from ``requested``, or by default from ``usual`` and
+    ``tol_k``, k not converging below the error of the inner solves. The floor
+    is ``tol_k`` / 1000 where that is below ``usual``, but at least 1e-12: at
+    1e-13 GMRES met its rounding error (SDP2 and SDP3 slabs, 5000 iterations).
+    The allowance for slow modes may go to ``tol_k`` / 100."""
+    if requested is not None:
+        return requested, 10.0 * requested
+    return (min(usual, max(1e-3 * tol_k, 1e-12)),
+            min(10.0 * usual, max(1e-2 * tol_k, 1e-12)))
+
+
 class SourceAnderson:
     """Anderson mixing of the fission source, with a safeguard.
 
     The history restarts when the error grows by more than ``GROWTH``: the
     last mix overshot. Restarts that make no progress (the error at a restart
     not at least halved since the previous one) mean that the map is too noisy
-    to extrapolate. The first time ``STALLED`` of them pile up, ``tighten`` is
-    called (tighter inner solves) and the count starts again; the second time
-    the mixing is switched off (``depth`` 1), and plain power iteration
-    converges. Going straight to plain power cost IAEA-3D SDP3 (albedo faces,
-    inner GMRES errors of about 1.2x every third outer) 877 outers, against 51
-    with the tighter inner solves."""
+    to extrapolate. When ``STALLED`` of them pile up, ``tighten`` is called
+    (tighter inner solves). Going straight to plain power cost IAEA-3D SDP3
+    (albedo faces, inner GMRES errors of about 1.2x every third outer) 877
+    outers, against 51 with the tighter inner solves.
+
+    From then on an overshoot keeps the history up to ``TIGHT_GROWTH``: with
+    many modes close to 1 the mix amplifies the fast ones (10x), and they die
+    out in a few outers, while a restart loses the slow ones. ``PATIENCE``
+    outers without a new smallest error pause the mixing (``depth`` 1) until
+    plain outers have halved the error. Ending it for good, as before
+    2026-12-30, left 6 x 6 cells of tau = 20 at 0.9988 per outer."""
 
     GROWTH = 1.1
     STALLED = 3
+    TIGHT_GROWTH = 30.0
+    PATIENCE = 20
 
     def __init__(self, depth, xp, weights=None, tighten=None):
         self.depth, self.xp, self.weights, self.tighten = int(depth), xp, weights, tighten
         self.history = []
         self._last_error = 1.0
         self._restart_error, self._stalled = None, 0
+        self._stall = StallGuard(self.PATIENCE)
+        self._paused = None             # (depth, error to resume at)
+        self._rho = 0.0
 
     @property
     def active(self):
@@ -79,26 +102,32 @@ class SourceAnderson:
 
     def reset(self):
         """Forget the history: the map has changed."""
-        self.history = []
+        self.history, self._rho = [], 0.0
 
     def _guard(self, error):
+        if self.tighten is None:                    # on tight inner solves
+            if error > self.TIGHT_GROWTH * self._last_error:
+                self.history = []
+            if self._stall(error):      # plain outers until the error has halved
+                self.history = []
+                self._paused = self.depth, 0.5 * error
+                self.depth = 1
+            return
         if error <= self.GROWTH * self._last_error:
             return
         self.history = []
         no_progress = self._restart_error is not None and error > 0.5 * self._restart_error
         self._stalled = self._stalled + 1 if no_progress else 0
         self._restart_error = error
-        if self._stalled < self.STALLED:
-            return
-        if self.tighten is not None:
+        if self._stalled >= self.STALLED:
             self.tighten()
             self.tighten = None
-            self._restart_error, self._stalled = None, 0
-        else:
-            self.depth = 1
 
     def __call__(self, source, raw, error):
         """The next source, from this outer's input and output (not scaled)."""
+        if self._paused is not None and error < self._paused[1]:
+            self.depth, self._paused = self._paused[0], None
+            self._stall, self._last_error = StallGuard(self.PATIENCE), error
         if self.active:
             self._guard(error)
         if self.active:
@@ -114,7 +143,9 @@ class SourceAnderson:
         the largest eigenvalue of the outer map projected on it (Rayleigh-Ritz
         on the differences to the last pair). None with fewer than two pairs.
         The mixing removes this mode, but only as far as it knows it: what is
-        left behind falls by this factor per sweep, not by the mixed rate."""
+        left behind falls by this factor per sweep, not by the mixed rate.
+        Two pairs see one direction only (0.1 to 0.45 after restarts, for
+        0.990): the last estimate from more pairs stands if it is larger."""
         if len(self.history) < 2:
             return None
         xp, w = self.xp, self.weights
@@ -135,7 +166,11 @@ class SourceAnderson:
         basis = vectors[:, keep] / np.sqrt(values[keep])
         if not basis.shape[1]:                  # the iterates repeat exactly
             return None
-        return float(np.linalg.eigvals(basis.T @ cross @ basis).real.max())
+        rho = float(np.linalg.eigvals(basis.T @ cross @ basis).real.max())
+        if len(self.history) == 2:
+            return max(rho, self._rho)
+        self._rho = rho
+        return rho
 
 
 class WielandtShift:
@@ -272,6 +307,9 @@ class EigenEngine:
     #: the outers reach the same answer without the coarse correction, so one
     #: that stalls may be switched off
     converges_alone = True
+    #: the fission source is what the outers must mix; False: once the coarse
+    #: correction is switched off, ``mix_coarse`` goes on mixing the fluxes
+    source_is_state = True
     #: integral of 1: the driver scales the sources to mean one
     measure = None
     #: a condition of the method for stopping, besides the StoppingTest
@@ -311,7 +349,7 @@ class EigenEngine:
 
     def mix_coarse(self, source, error):
         """The next source after an accepted coarse correction, on the scale
-        of ``source``."""
+        of ``source`` (see also ``source_is_state``)."""
         return source
 
     def coarse_rejected(self):
@@ -423,6 +461,10 @@ class EigenDriver:
                 if outer < self.max_outer:          # never return a mixed flux
                     raw = engine.mix_coarse(raw, error)
                 source, total = raw, engine.integral(raw)
+                continue
+            if engine.has_coarse and not has_coarse and not engine.source_is_state:
+                source = engine.mix_coarse(raw, error) if outer < self.max_outer else raw
+                total = engine.integral(source)
                 continue
             engine.coarse_rejected()
             source = mixed

@@ -1,0 +1,143 @@
+\documentclass[a4paper,10pt]{article}
+\usepackage{../../common/garnetvv}
+\vvheader{GARNET benchmark record}{3-D HP-MR: GH200 against one CPU core}
+\input{tables/numbers}
+
+\title{\textbf{Steady 3-D HP-MR on GPU and CPU}\\
+\large Diffusion, SP$_3$, SP$_5$, SDP$_1$, SDP$_2$, \SN{} and 2D/1D on the published geometry}
+\author{\garnet{} benchmark record}
+\date{\runDates}
+
+\begin{document}
+\sloppy
+\maketitle
+\thispagestyle{garnetvv}
+
+\section*{Summary}
+
+\begin{itemize}
+\item One GH200 solves the steady core between \gainLow{} (\gainLowMethod) and
+  \gainHigh{} (\gainHighMethod) times faster than one CPU core, at equal mesh,
+  tolerances and iteration scheme.
+\item CPU and GPU agree in $k$ to \largestKDifference{} in double precision.
+\item The longest CPU run took \longestCpuHours{} hours.
+\end{itemize}
+
+The CPU side is a single core because \garnet{}'s CPU path is single-threaded.
+The speed-up is therefore that of the device over one core, not over a full
+CPU node.
+
+\section{Problem}
+
+The heat-pipe micro-reactor of ANL/NEAMS-24/3 in its published geometry, as a
+full core without symmetry: 160~cm of fuel between two 20~cm axial reflectors,
+vacuum on every outer face, 11 energy groups (ENDF/B-VIII), and the drums at
+$0^\circ$, absorber towards the core. Assemblies are homogenized. The drum
+absorber is blended into the cells it crosses at its exact area.
+
+A mesh is given by \emph{refine}, the number of cells along a hexagon side, and
+the number of equal axial layers. Refine 4 has 5,280 triangles per layer.
+
+Every method takes the same cross sections, with isotropic scattering corrected
+for out-scatter, so that the methods differ only in their angular approximation.
+
+\section{Methods and settings}
+
+\begin{center}\small
+\begin{tabular}{|p{0.2\textwidth}|p{0.72\textwidth}|}
+\hline
+Method & Settings \\
+\hline
+Diffusion, SP$_3$, SP$_5$, SDP$_1$, SDP$_2$ & finite volumes on prisms; Wielandt shift 0.05 on both devices \\
+\SN{} & corner balance on prisms, $2\times12$ directions per hemisphere, CMFD \\
+2D/1D & the same \SN{} scheme and directions in the planes, nodal SP$_3$ along the axis, CMFD \\
+\hline
+\end{tabular}
+\end{center}
+
+Every solve stops at a change of $10^{-7}$ in $k$ and $10^{-6}$ in the fission
+source. The shift is needed: with the plain power iteration the moment methods
+converge slowly on the thermal upscatter.
+
+Times are those of the solve, without the setup, best of three. A dagger
+($^\dagger$) marks a single solve. The finest mesh of each method is the largest
+whose CPU run stays below one day.
+
+\section{Speed-up}
+
+\tablefile{speedup.tex}
+
+\fig{solve_time.pdf}{0.95}{Solve time against the number of prisms, double precision.}{fig:time}
+
+\fig{speedup.pdf}{0.62}{CPU time over GPU time at equal mesh.}{fig:gain}
+
+\section{Accuracy}
+
+The references are pin-resolved: Griffin 0.940171 and Serpent 0.935949
+(ANL/NEAMS-24/3, drums in). The differences below therefore include the
+homogenization of the assemblies and the cross sections, not only the mesh and
+the angular approximation.
+
+\tablefile{accuracy.tex}
+
+The eigenvalues of the moment methods are not converged in the mesh. Two
+features of the published core are hard for a diffusion operator. The 1~cm
+B$_4$C arc is nearly black, with diffusion lengths below a millimetre in the
+thermal groups, so that its absorption keeps growing until the cells are that
+thin. The air around the drums has diffusion coefficients of 30 to 160~cm, and
+leakage through these gaps grows as the mesh opens them. In 2-D diffusion, $k$
+falls by 276~pcm from refine 4 to 8 without the absorber, against 618~pcm with
+it, and changes by only 40~pcm when the air is replaced by beryllium as well.
+The speed-ups are not affected: both devices solve the same discrete problem.
+
+The next table refines the axial layers alone.
+
+\tablefile{layers.tex}
+
+\subsection*{\SN{} against 2D/1D}
+
+The two transport methods differ by about 2,400~pcm on thin layers, although
+their planes share the mesh, the directions and the scheme. The cause is the
+air. 2D/1D takes the axial leakage from a diffusion-type equation, in which a
+column of air with a diffusion coefficient of up to 160~cm carries neutrons out
+of the core far too easily. Full \SN{} follows the actual directions. On a
+coarse mesh (refine 1, 20 layers, $2\times4$ directions per hemisphere):
+
+\begin{center}
+\begin{tabular}{|l|r|r|r|}
+\hline
+ & \SN{} & 2D/1D & difference (pcm) \\
+\hline
+published core & 0.96422 & 0.93829 & \ensuremath{-}2593 \\
+air replaced by beryllium & 1.01844 & 1.01701 & \ensuremath{-}143 \\
+\hline
+\end{tabular}
+\end{center}
+
+The closeness of 2D/1D to the pin-resolved references is therefore no evidence
+of its accuracy here. The moment methods treat the air as diffusion too, in all
+directions. Streaming in air also depends on the number of directions:
+
+\tablefile{polar.tex}
+
+\section{Single precision}
+
+The moment methods also run in single precision. \SN{} and 2D/1D do not support
+it.
+
+Part of the gain is in the arithmetic and part in the iteration: a
+single-precision solve stops its inner iterations at the round-off of the
+residual, which is reached earlier than the double-precision tolerance. The
+column of inner iterations shows how much earlier, and the difference in $k$
+what it costs.
+
+\tablefile{float32.tex}
+
+\section*{Reproducibility}
+
+\code{run\_cases.py METHOD REFINE LAYERS DEVICE} computes one case and stores it
+in \code{data/runs/}. \code{make} rebuilds the tables, figures and this PDF from
+the stored cases. It stops if a case did not converge, or if CPU and GPU differ
+in $k$ by more than $2\times10^{-8}$ in double precision.
+
+\end{document}

@@ -60,8 +60,8 @@ def test_each_half_of_the_correction_matters(core, broken, engine, monkeypatch):
     reactor, _, b = core
     if broken == "flat source":
         sweep = TriSNTransportSolver._corner_sweep
-        monkeypatch.setattr(TriSNTransportSolver, "_corner_sweep", lambda self, g, q, S=None: sweep(
-            self, g, self._corner_spread(self._corner_mean(q)), S))
+        monkeypatch.setattr(TriSNTransportSolver, "_corner_sweep", lambda self, g, q, S=None, q_time=None: sweep(
+            self, g, self._corner_spread(self._corner_mean(q)), S, q_time))
     elif engine == "lu":
         pytest.skip("the LU assembly has the mean built in")
     else:
@@ -224,15 +224,17 @@ def test_gpu(core, order, graphs):
     assert k[1] == pytest.approx(k[0], rel=1e-8)
 
 
-def _thick_block(ratio=0.999):
+def _thick_block(ratio=0.999, **kw):
     """Graphite-like prisms, 8 cm side and 20 cm high, one group with a fixed source."""
-    from garnet import Material, TriGrid
+    s0 = np.array([[0.4 * ratio]])
     m = Material(diffusion=[1 / 1.2], sigma_a=[0.4 * (1 - ratio)],
-                 nu_sigma_f=[0.4 * (1 - ratio)], sigma_s=[[0.0]], total=[0.4])
+                 nu_sigma_f=[0.4 * (1 - ratio)], sigma_s=[[0.0]], total=[0.4],
+                 sigma_s_moments=np.stack([s0, 0.3 * s0]))
+    kw = dict(dict(scheme="scb", engine="levels", device="cpu"), **kw)
     s = TriSNTransportSolver(TriGrid((4, 4, 2, 4), 8.0, height=80.0), [m],
-                             np.zeros((4, 4, 2, 4), int), n_polar=2, n_azi=4, scheme="scb",
-                             engine="levels", device="cpu")
-    return s, s._corner_spread(np.random.default_rng(0).uniform(0.5, 1.0, s.N))
+                             np.zeros((4, 4, 2, 4), int), n_polar=2, n_azi=4, **kw)
+    q = s.xp.asarray(np.random.default_rng(0).uniform(0.5, 1.0, s.N))
+    return s, s._corner_spread(q) if s._corner else q
 
 
 def _group_solve(s, q, tol):
@@ -267,3 +269,107 @@ def test_a_fast_group_solve_stays_with_the_dsa_iteration():
     s, q = _thick_block(ratio=0.3)
     _group_solve(s, q, 1e-8)
     assert not s._krylov_groups
+
+
+FORMS = [dict(scheme="scb", scb_form="cell"), dict(scheme="step")]
+FORM_IDS = ["cell", "step"]
+
+
+def _cell_solve(s, q, tol):
+    """Flux, higher moments (None for P0) and sweeps of a cell-form or step group solve."""
+    n, zero, mom = s._sweep_count, np.zeros(s.N), None
+    if s._aniso:
+        none = np.zeros((len(s._mom_l), s.N))
+        x, mom = s._solve_group_aniso(0, q, none, zero, none, tol)
+    else:
+        x = s._solve_group(0, q, zero, tol)
+    return x, mom, s._sweep_count - n
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("order", [0, 1])
+@pytest.mark.parametrize("kw", FORMS, ids=FORM_IDS)
+def test_thick_prisms_go_over_to_gmres_in_the_cell_form_and_step(kw, order, engine, monkeypatch):
+    """14 sweeps to 5e-7 .. 9e-7 (139-143 for P0 until 2026-12-30, when a slow
+    DSA was dropped). The tight solution is checked on its own equation (left:
+    below 6e-13).
+    Broken: without the hand-over the iteration diverges (off by 18 or more);
+    with the P1 moments left out of the GMRES operator the equation is missed
+    by 6e-3."""
+    s, q = _thick_block(engine=engine, scattering_order=order, **kw)
+    x, _, sweeps = _cell_solve(s, q, 1e-6)
+    assert s._krylov_groups == {0} and sweeps < 40
+    tight, mom, _ = _cell_solve(s, q, 1e-11)
+    source = q + s.ss_self[0].reshape(-1) * tight
+    if order:                                    # one sweep of the solution's own source
+        own = np.stack([s._scat_l[l - 1][0][0] * m for l, m in zip(s._mom_l, mom)])
+        sweep = s._sweep_aniso_dev if engine == "levels" else s._sweep_aniso_lu
+        again = sweep(0, source, s._expand(own))[0]
+    else:
+        again = s._sweep(0, source)
+    assert np.max(np.abs(again - tight)) < 1e-10 * np.max(tight)
+    np.testing.assert_allclose(x, tight, rtol=5e-6)
+    monkeypatch.setattr(TriSNTransportSolver, "KRYLOV_RATE_CELL", 1e300)
+    s, q = _thick_block(engine=engine, scattering_order=order, **kw)
+    s.max_inner = 100
+    bad = _cell_solve(s, q, 1e-6)[0]
+    assert not np.max(np.abs(bad / tight - 1)) < 1e-2
+
+
+@pytest.mark.parametrize("order", [0, 1])
+@pytest.mark.parametrize("kw", [dict(scb_form="corner"), *FORMS], ids=["corner", *FORM_IDS])
+def test_groups_solved_by_gmres_agree_on_a_gpu(kw, order):
+    cp = pytest.importorskip("cupy")
+    if not cp.cuda.is_available():
+        pytest.skip("no GPU")
+    k = []
+    for device in ("cpu", "gpu"):
+        s, _ = _thick_block(scattering_order=order, device=device, **kw)
+        k.append(s.solve(tol_k=1e-9, tol_source=1e-8).k_eff)
+        assert s._krylov_groups == {0}              # else nothing is tested
+    assert k[1] == pytest.approx(k[0], rel=1e-8)
+
+
+@pytest.mark.parametrize("engine, order", [("lu", 0), ("levels", 0), ("levels", 1)])
+@pytest.mark.parametrize("kw", FORMS, ids=FORM_IDS)
+def test_a_thick_time_step_goes_over_to_gmres(kw, engine, order):
+    """The same in a time step, against source iteration without DSA or GMRES.
+    18-23 sweeps instead of 245-266, off by 1e-10 at most (allowed: 1e-8).
+    Broken: without the hand-over it diverges (levels P1: 79 and 118 sweeps);
+    a time source left in the GMRES operator misses by 0.2, one erased by it
+    (levels, SCB) by 0.08 in the angular flux, P1 moments left out of it by
+    0.06."""
+    theta, out = [0.004], []
+    for acceleration, tol in (("si", 1e-13), ("dsa", 1e-10)):
+        s, q = _thick_block(0.98, engine=engine, scattering_order=order, sigma_t_shift=theta,
+                            acceleration=acceleration, max_inner=3000, **kw)
+        s.t_setup(theta)
+        shape = ((s.M, s.N) if s.scheme == "step" else (s.M, s._scb["K"], s._scb.get("nc", 3)))
+        old = np.random.default_rng(1).uniform(20.0, 60.0, shape)
+        n = s._sweep_count
+        phi, psi, _ = s.t_solve_group(0, q, old, tol, None, s.t_state0()[0])
+        out.append((phi, psi, s._sweep_count - n))
+    assert s._krylov_groups == {0} and out[1][2] < 40
+    for a, b in zip(out[1][:2], out[0][:2]):
+        np.testing.assert_allclose(a, b, rtol=1e-8)
+
+
+@pytest.mark.parametrize("kw", FORMS, ids=FORM_IDS)
+def test_an_ordinary_p1_core_stays_with_the_dsa_iteration(kw):
+    """Where DSA keeps 50-70 % of the change GMRES costs more than it saves: 67
+    (cell) and 72 sweeps (step). Broken: with the corner form's KRYLOV_RATE of
+    0.5 both go over and take 95 and 90."""
+    def mat(st, s0, nsf, chi):
+        st, s0 = np.array(st), np.array(s0)
+        return Material(diffusion=1 / (3 * st), sigma_a=st - s0.sum(1), nu_sigma_f=nsf, chi=chi,
+                        sigma_s=s0, total=st,
+                        sigma_s_moments=np.stack([s0, 0.3 * np.diag(np.diag(s0))]))
+    cells = np.ones((6, 6, 2, 6), int)
+    cells[1:-1, 1:-1, :, 1:-1] = 0
+    s = TriSNTransportSolver(
+        TriGrid(cells.shape, 2.0, height=30.0),
+        [mat([0.35, 0.45], [[0.335, 0.012], [0.0, 0.435]], [0.003, 0.016], [1.0, 0.0]),
+         mat([0.4, 0.42], [[0.392, 0.0078], [0.0, 0.4197]], [0.0, 0.0], [0.0, 0.0])],
+        cells, n_polar=2, n_azi=4, engine="levels", device="cpu", scattering_order=1, **kw)
+    result = s.solve()
+    assert result.converged and not s._krylov_groups and result.n_sweeps < 80

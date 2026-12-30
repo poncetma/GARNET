@@ -271,6 +271,31 @@ def test_serialized_checkpoint_restarts_a_fresh_stepper(case):
     assert _distance(fresh, first) == 0.0
 
 
+@pytest.mark.parametrize("kept", [True, False], ids=["", "broken"])
+@pytest.mark.parametrize("engine, order", [("levels", 2), ("lu", 0)])
+def test_a_checkpoint_keeps_which_groups_are_solved_by_gmres(engine, order, kept, monkeypatch):
+    """A group goes over to GMRES once its DSA iteration is slow and stays there
+    (step scheme; the rate is lowered so that some do). Broken: a checkpoint
+    without them leaves the restored march 1e-13 to 6e-13 off, not bit-identical."""
+    monkeypatch.setattr(TriSNTransportSolver, "KRYLOV_RATE_CELL", 0.1)
+    if not kept:
+        monkeypatch.setattr(SNTransientStepper, "_STATE_KEYS", tuple(
+            k for k in SNTransientStepper._STATE_KEYS if k != "_krylov_groups"))
+
+    def make():
+        return _tri_stepper(engine=engine, scheme="step", order=order)
+    first = _march(make, 0.01, 2)
+    assert first._krylov_groups
+    data = first.state_to_bytes()
+    first.advance(0.01)
+    fresh = make()
+    fresh.initialize(0.01)
+    fresh.restore_state(fresh.state_from_bytes(data))
+    fresh.advance(0.01)
+    print("distance", _distance(fresh, first), first._krylov_groups)
+    assert (_distance(fresh, first) == 0.0) == kept
+
+
 def test_broken_serialization_without_precursors_misses():
     make, dt, _ = CASES["cart-bdf2"]
     first = _march(make, dt, 2)

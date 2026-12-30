@@ -362,6 +362,14 @@ The work plan and its rationale are in
 
 ### Changed
 
+- **A tight `tol_k` is enough for a tight k** in diffusion, SP_N, SDP_N and mesh
+  diffusion: `inner_rtol_floor` now follows `tol_k` (`tol_k / 1000`, at most the
+  former value). At `tol_k=1e-10` and plain outers k was 66 times the tolerance
+  off, now 1.1 times, for 30 % more outers. Solves at the default tolerances do
+  not change.
+  S_N too, but not 2D/1D: 8.8 times off before without a CMFD, now 1.0.
+- **2D/1D `inner="sweep"` that diverges says so** and names `inner="krylov"`;
+  before, the solve ended in NaN and "field must be finite".
 - **The HP-MR benchmark is now the published core.** Its central cell is air
   with 1 % steel over the full height, not graphite; the same air lies between
   the drums and their hexagons, not beryllium; in 3-D the heat pipes go on
@@ -388,10 +396,24 @@ The work plan and its rationale are in
   cases and less memory on most. The fused sweep now has the corner form of
   SCB. `sweep="levels"` keeps the former one; the CPU is unchanged
   ([docs](docs/fused_sweep.md)).
+- **Fixed-k SPH fits with few unknowns converge reliably** (`sph_correct`,
+  `normalization="none"`, up to 64 unknowns; new default `method="newton"`):
+  Newton along a path from the starting factors' rates to the reference. On the
+  2-D HP-MR 16-18 coarse solves; the former search ("hybr") took 48 to 700 and
+  stalled up to 92 pcm off in cases that differed from machine to machine. It
+  remains as the fallback.
 - **Slow group solves of the corner form go over to GMRES** (triangular S_N,
   steady and transient, isotropic and P_L): when the DSA iteration keeps more
   than half of the change, as on thick prisms, where it did not contract. A
   group solve on 20 cm layers takes 41-45 sweeps instead of 207-269.
+  Checkpoints hold which groups have gone over (format 3), so a restored march
+  is still bit-identical.
+- **So do those of the cell form and the step scheme**, when DSA keeps more than
+  70 %; until now a slow DSA was dropped and plain iteration finished. On 8 cm
+  triangles with 20 cm layers a k solve takes 64-93 sweeps instead of 285-743,
+  a transient 291-381 instead of 1055-2487. Isotropic group solves
+  also save one sweep each (two with `engine="levels"`). k, flux and power agree
+  to the tolerance of the solve.
 
 - **One outer iteration for every steady k solve** (`garnet._eigen_driver`):
   diffusion, SP_N, SDP_N, S_N on every grid and 2D/1D. The former loop of each
@@ -936,6 +958,37 @@ The work plan and its rationale are in
   each legacy module had a same-named module in the main suite.
 
 ### Fixed
+
+- **Wielandt-shifted solves in float32** stop at the rounding level of their
+  residual, as the unshifted group solves do. Before, every late outer ran to
+  the 200-iteration limit: SP3 on the 3-D HP-MR (845,000 cells, GH200) took
+  647 s against 26 s in float64.
+
+- **preCICE examples of the HP-MR:** the power limit is 1e-8 (was 1e-10, below
+  what the eigenvalue solve repeats): on the published geometry the coupling ran
+  on to its 200 iterations and the test hung on an unread pipe. The
+  temperature limit (1e-10) still decides when to stop.
+
+- **S_N on optically very thick cells:** where the CMFD stalls and is switched
+  off, or without a CMFD on triangles and meshes, the mixing of the outers no
+  longer ends for good after a few overshoots. 6 x 6 cells of tau = 20,
+  c = 0.3: 213 outers (259 with `cmfd_coarsening=4`) instead of more than
+  4000; tau = 100, c = 0.5: 501. Where the mixing of several outers asks for
+  excessive coefficients (two slow modes) it uses the oldest and the latest
+  one instead of none.
+- Triangular S_N on large prism meshes with few cells per layer: when
+  `cmfd_coarsening="auto"` finds no block size, the CMFD per cell is solved with
+  the Wielandt shift (`cmfd_wielandt`) instead of one host factorization per
+  group and outer. HP-MR at refine 4 with 40 layers had not finished its first
+  outer after 16 minutes on a GH200. Solves that did not need it take the same outers; HP-MR 2-D without
+  the CMFD 39 instead of 74 (tests/verification/test_eigen_driver.py).
+
+- **Long SP_N/SDP_N fixed-point steps with BiCGStab** (SDP_N with a vacuum
+  boundary) no longer stall just above the step tolerance: after 50 sweeps
+  the group solves are a decade tighter. SDP3 on the coarse HP-MR, drums
+  turning: 102 and 61 sweeps, where the second step did not converge. Shorter
+  steps are unchanged. An SP_N/SDP_N step that runs out of sweeps now names
+  `step_solver="monolithic"` in its error.
 
 - **2D/1D `axial_coupling="lagged"` on triangles:** with the corner form of SCB
   (the default) it diverged on thin layers (2.5 cm on a small leaky core); with

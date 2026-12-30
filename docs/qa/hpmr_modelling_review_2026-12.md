@@ -176,6 +176,9 @@ What the geometry differences are worth, refine 8, k with drums in / out and wor
 - In 2-D the published geometry gives 9,331, 9,525 and 9,582 pcm at refine 8, 16 and 24: a 2-D worth must not be compared with the published one.
 - `geometry="published"`, the default of every builder, has the central cell, the corners and the heat pipes in the upper reflector. Left out:
   the plane cut of the B4C (+37 pcm of worth in 2-D) and the air around the core (+4 pcm).
+- **SPH-DF tables in drum angle, published 2-D core** (references at refine 16, node model `local:4:1:polar`, 4 sectors, form functions), worst
+  over the angles between the table points: 5 degree tables 65 pcm in k, 0.44 % on an assembly, 0.56 % pin RMS and 6.5 % on the worst pin
+  (36 angles); 10 degrees 113 pcm, 0.82, 0.73 and 7.0 %; 15 degrees 136 pcm, 0.94, 0.97 and 8.7 %. 5 degrees stays the recommendation.
 - **Why this was missed:** no document, test or tool compared GARNET's k (or worth) with the published 0.936-0.940 / 1.041-1.045. Every reference
   was GARNET's own S_N on the same geometry, which cannot show a wrong geometry.
 

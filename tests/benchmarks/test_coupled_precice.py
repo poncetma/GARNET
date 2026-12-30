@@ -26,6 +26,7 @@ import csv
 import os
 import subprocess
 import sys
+import time
 
 import numpy as np
 import pytest
@@ -51,20 +52,26 @@ def run_participants(tmp_path, config="precice-config.xml", extra=(), timeout=90
     common = ["--refine", str(refine), "--drum-deg", str(DRUM_DEG),
               "--groups", "2", "--config", os.path.join(EXAMPLES, config),
               *extra]
-    procs = {}
-    for name in ("neutronics", "thermal"):
-        procs[name] = subprocess.Popen(
-            [sys.executable, os.path.join(EXAMPLES, f"{name}.py"),
-             "--csv", f"{name}.csv", *common],
-            cwd=tmp_path, env=env, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True)
-    out = {}
-    for name, proc in procs.items():
-        try:
-            out[name] = proc.communicate(timeout=timeout)[0]
-        except subprocess.TimeoutExpired:                  # pragma: no cover
+    # to files: a pipe nobody reads blocks the participant after 64 kB, and the
+    # other one then waits for it
+    procs, logs = {}, {name: tmp_path / f"{name}.log" for name in ("neutronics", "thermal")}
+    for name, path in logs.items():
+        with open(path, "w") as log:
+            procs[name] = subprocess.Popen(
+                [sys.executable, os.path.join(EXAMPLES, f"{name}.py"),
+                 "--csv", f"{name}.csv", *common],
+                cwd=tmp_path, env=env, stdout=log, stderr=subprocess.STDOUT)
+    end = time.monotonic() + timeout
+    try:
+        for proc in procs.values():
+            proc.wait(timeout=max(0.0, end - time.monotonic()))
+    except subprocess.TimeoutExpired:                      # pragma: no cover
+        for proc in procs.values():
             proc.kill()
-            pytest.fail(f"{name} participant timed out\n{proc.communicate()[0]}")
+            proc.wait()
+        pytest.fail(f"not finished after {timeout} s\n" + "\n".join(
+            f"{name}:\n{path.read_text()[-3000:]}" for name, path in logs.items()))
+    out = {name: path.read_text() for name, path in logs.items()}
     for name, proc in procs.items():
         assert proc.returncode == 0, f"{name} failed:\n{out[name]}"
 
@@ -73,6 +80,8 @@ def run_participants(tmp_path, config="precice-config.xml", extra=(), timeout=90
         with open(os.path.join(tmp_path, f"{name}.csv")) as fh:
             traces[name] = list(csv.DictReader(fh))
     assert traces["neutronics"], "no iterations recorded"
+    # 200 is max-iterations: the convergence limits are below what the solves hold
+    assert len(traces["neutronics"]) < 60
     return traces
 
 

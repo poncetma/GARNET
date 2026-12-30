@@ -138,6 +138,27 @@ def _march(p, **kw):
     return s.solve(0.02, 0.01, tol_step=TOL_STEP, steady_kwargs=TIGHT)
 
 
+def test_wielandt_when_no_block_fits(monkeypatch):
+    """A large mesh for which no block size fits (here at least 400 blocks per
+    layer) takes the Wielandt CMFD per cell, not one host factorization per
+    group and outer (HP-MR with 40 layers: no outer in 16 minutes on a GPU).
+    Same k as the power iteration, which a stated cmfd_coarsening=1 keeps.
+    Broken on purpose (power iteration kept): cmfd_wielandt is False."""
+    p = _core(True)
+    power = _solver(p, cmfd_coarsening=1)
+    k = power.solve(**TIGHT)
+    assert not power.cmfd_wielandt and not _solver(p).cmfd_wielandt     # small mesh
+    monkeypatch.setattr(_coarse_cmfd, "HOST_MAX_CELLS", 500)
+    monkeypatch.setattr(_coarse_cmfd, "AUTO_MIN_BLOCKS", 400)
+    s = _solver(p)
+    assert s.cmfd_steady_blocks == 1 and s.cmfd_wielandt
+    r = s.solve(**TIGHT)
+    print("dk", r.k_eff - k.k_eff, r.outer_iterations, k.outer_iterations)
+    assert r.converged and k.converged and s._wl_cmfd is not None
+    assert not _solver(p, cmfd_coarsening=1).cmfd_wielandt              # a stated choice
+    assert abs(r.k_eff - k.k_eff) < 1e-9
+
+
 def test_prism_power_is_the_cell_wise_one(limit):
     """Both "auto" options at once against the cell-wise CMFD with its LU."""
     limit(200)

@@ -168,3 +168,19 @@ def test_options_are_validated(iaea):
         s.solve(wielandt_shift=0.1, multigroup_kwargs={"tolerance": 1e-3})
     with pytest.raises(ValueError, match="inner_rtol"):
         s.solve(wielandt_shift=0.1, multigroup_kwargs={"inner_rtol": 1.5})
+
+
+@pytest.mark.parametrize("cls", [DiffusionEigenSolver, SP3UEigenSolver])
+def test_float32_shifted_solves_stop_at_their_rounding_level(cls):
+    """22 and 24 multigroup iterations, k 1.3e-7 off float64 at most. Broken on
+    purpose (_ROUNDING_RTOL 0, the solve until 2026-12-30): the late outers
+    ask for a residual below the rounding of A x and run to 200 iterations
+    each, 417 and 499 in all; on the 3-D HP-MR 25 times the float64 time."""
+    grid, mats, mmap = _upscatter_core()
+    r = [cls(grid, mats, mmap, bc="vacuum", device="cpu", dtype=dtype).solve(
+        tol_k=1e-7, tol_source=1e-6, wielandt_shift=0.05, max_outer=40)
+         for dtype in (np.float32, np.float64)]
+    assert r[0].converged and r[1].converged
+    assert r[0].flux.dtype == np.float32
+    assert r[0].multigroup_iterations < 2 * r[1].multigroup_iterations
+    assert abs(r[0].k_eff - r[1].k_eff) < 1e-6

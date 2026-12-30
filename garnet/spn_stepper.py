@@ -59,9 +59,14 @@ from ._kinetics import DelayedEmission
 from .backend import asnumpy, synchronize
 from .capabilities import Unsupported
 from .kinetics_stepper import KineticsStepper
+from .linalg import bicgstab
 from ._step_kernel import FixedPointDriver
 from .problem_state import normalize_problem
 from .timescheme import TimeScheme
+
+# A fixed-point step still open after this many sweeps solves its groups one
+# decade tighter if they use BiCGStab (_SDPNStepAdapter.sweep)
+BICGSTAB_LOOSE_SWEEPS = 50
 
 
 def problem_arrays(spec):
@@ -790,10 +795,14 @@ class _SDPNStepAdapter:
     combination of the moment rows (``rs``); no coarse step. Built per step;
     holds the step's operators and sources."""
 
+    #: added to the error of a step out of sweeps
+    remedy = '; step_solver="monolithic" solves the step without this iteration'
+
     def __init__(self, stepper, fields, ops, preconds, w_fis, w_tot, rs, tsrc, n_sub):
         self.stepper, self.xp = stepper, stepper.xp
         self.fields, self.ops, self.preconds = fields, ops, preconds
         self.w_fis, self.w_tot, self.rs, self.tsrc, self.n_sub = w_fis, w_tot, rs, tsrc, n_sub
+        self.sweeps = 0
 
     def sweep(self, S, dsrc, rtol):
         """Every group with the fission source S; the moment state U is
@@ -802,6 +811,15 @@ class _SDPNStepAdapter:
         fields, ops, preconds, tsrc = self.fields, self.ops, self.preconds, self.tsrc
         w_fis, src_w, w_src = self.w_fis, st._src_w, st._w_src
         state, phi0_of = st._U, st._phi0_of
+        self.sweeps += 1
+        if self.sweeps > BICGSTAB_LOOSE_SWEEPS and st.solver._linsolve is bicgstab:
+            # BiCGStab's error at a given rtol is irregular (the steady solver
+            # always solves a decade tighter). On the 11-group HP-MR (SDP3,
+            # drums turning, W / Fx = 54) a sweep at the floor left an
+            # amplitude error of 3.7e-7 against a 4.1e-7 target, and the step
+            # stalled there. From the first sweep on it costs 1.8x the inner
+            # iterations where the step converges anyway (2026-12-30).
+            rtol = max(0.1 * rtol, 1e-12)
         phi0 = [phi0_of(state[g]) for g in range(G)]
         for _ in range(self.n_sub):
             for g in range(G):

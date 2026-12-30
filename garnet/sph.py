@@ -797,8 +797,12 @@ def sph_correct(homogenized_materials, region_map, reference_region_flux, solve,
         "anderson" is an Anderson-accelerated fixed point of the classic SPH
         update plus a common shift that drives k to k_ref, one coarse solve
         per iteration, falling back to "jfnk" if it does not converge. The
-        default for "none" is "hybr" up to 64 unknowns and "anderson" above
-        (e.g. 30 assembly zones x 11 groups). For "none", "hybr" falls back to a
+        default for "none" is "newton" up to 64 unknowns and "anderson" above
+        (e.g. 30 assembly zones x 11 groups). "newton" ("none" only) moves the
+        target from the rates of the starting factors, which they solve
+        exactly, to the reference and follows it with Newton steps
+        (:func:`_newton_continuation`); if that ends early it goes on as "hybr".
+        For "none", "hybr" falls back to a
         Levenberg-Marquardt least-squares solve followed by a second "hybr"
         from its endpoint when the first attempt does not reach ``tol``.
 
@@ -910,9 +914,9 @@ def sph_correct(homogenized_materials, region_map, reference_region_flux, solve,
     # Dense Jacobians cost one coarse solve per unknown: fine for a few dozen
     # (one zone per material), prohibitive for 30 assemblies x 11 groups.
     if method is None:
-        method = "hybr" if int(live.sum()) + 1 <= _DENSE_MAX_UNKNOWNS else "anderson"
-    if method not in ("anderson", "hybr", "lm", "jfnk"):
-        raise ValueError("method for normalization='none' must be 'anderson', "
+        method = "newton" if int(live.sum()) + 1 <= _DENSE_MAX_UNKNOWNS else "anderson"
+    if method not in ("newton", "anderson", "hybr", "lm", "jfnk"):
+        raise ValueError("method for normalization='none' must be 'newton', 'anderson', "
                          f"'hybr', 'lm' or 'jfnk', got {method!r}")
     start = prob.evaluate(x0)
     if start is None:
@@ -943,6 +947,12 @@ def sph_correct(homogenized_materials, region_map, reference_region_flux, solve,
 
     from scipy.optimize import least_squares, root
     xtol = max(tol * 1e-4, 1e-14)
+    if method == "newton":
+        _newton_continuation(residual_k, z0, tol, max_iter)
+        method, z0 = "hybr", best_z()       # only if it did not reach tol
+        if prob.best["res"] <= tol:
+            b = prob.best
+            return finish(b["x"], b["k"], b["res"], s=b["s"])
     if method == "anderson":
         _fixed_k_anderson(prob, x0, phi0, k0, ln_ref, k_ref, tol, max_iter, depth,
                           relax)
@@ -970,6 +980,57 @@ def sph_correct(homogenized_materials, region_map, reference_region_flux, solve,
                 root(residual_k, best_z(), method="hybr", options=dict(xtol=xtol))
     b = prob.best
     return finish(b["x"], b["k"], b["res"], s=b["s"])
+
+
+def _newton_continuation(residual, z0, tol, max_solves):
+    """Solve residual(z) = 0 from z0 by following H(z, t) = residual(z) -
+    (1 - t) residual(z0) from t = 0, where z0 solves it, to t = 1.
+
+    Newton with a finite-difference Jacobian (one coarse solve per unknown),
+    updated by Broyden's formula and rebuilt when a step fails with an old one;
+    a step that fails with a fresh one is halved. ``residual`` records its
+    evaluations, so nothing is returned. A trust-region search straight from z0
+    ("hybr") left the 2-D HP-MR fits at the mercy of round-off: of ten, six
+    stalled 15 to 92 pcm off after 300 to 700 coarse solves, and not the same
+    ones on every machine; this takes 16 to 18 (2026-12-30).
+    """
+    h, largest_step, smallest_dt = 1e-4, 0.5, 1e-3
+    z, r0 = np.array(z0, dtype=float), residual(z0)
+    r, n, solves = r0.copy(), z.size, 1
+    near = max(tol, 1e-2 * np.abs(r0).max())        # on the way: close enough
+    J, fresh, t, dt = None, False, 0.0, 1.0
+    while solves <= max_solves and dt >= smallest_dt:
+        if J is None:
+            J = np.column_stack([(residual(z + h * e) - r) / h for e in np.eye(n)])
+            solves, fresh = solves + n, True
+        goal_t = min(1.0, t + dt)
+        x, f, B, before, reached = z.copy(), r.copy(), J.copy(), np.inf, False
+        for _ in range(8):
+            H = f - (1.0 - goal_t) * r0
+            size = np.abs(H).max()
+            reached = size <= (tol if goal_t == 1.0 else near)
+            if reached or size > 0.7 * before:
+                break
+            before = size
+            try:
+                dx = -np.linalg.solve(B, H)
+            except np.linalg.LinAlgError:
+                break
+            if not np.abs(dx).max() <= largest_step:
+                break
+            new = residual(x + dx)
+            solves += 1
+            B += np.outer(new - f - B @ dx, dx) / (dx @ dx)
+            x, f = x + dx, new
+        if reached:
+            if goal_t == 1.0:
+                return
+            z, r, J, t, fresh = x, f, B, goal_t, False
+            dt *= 2.0
+        elif fresh:
+            dt *= 0.5
+        else:
+            J = None
 
 
 def _guarded_krylov(residual, z0, tol, max_iter, verbose):

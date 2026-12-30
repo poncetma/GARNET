@@ -68,8 +68,10 @@
 
     <relative-convergence-measure data="Temperature" mesh="Neutronics-Mesh"
                                   limit="1e-10" />
+    <!-- Looser: the eigenvalue solve (tol_source 1e-9) repeats the power only
+         to 1e-10 to 7e-10, so 1e-10 may never be met. Temperature decides. -->
     <relative-convergence-measure data="Power" mesh="Neutronics-Mesh"
-                                  limit="1e-10" />
+                                  limit="1e-8" />
 
     <exchange data="Power" mesh="Neutronics-Mesh" from="Neutronics"
               to="Thermal" substeps="false" />

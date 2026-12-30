@@ -46,7 +46,7 @@ from scipy.sparse.linalg import LinearOperator, gmres, splu
 from ._coarse_cmfd import HOST_MAX_CELLS, CoarseOuterMixer
 from ._arguments import renamed_argument
 from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnderson,
-                            StoppingTest)
+                            StoppingTest, inner_floor)
 from ._mesh_layers import LayeredMesh
 from ._mesh_sweep import LevelSweep
 from .backend import asnumpy, get_backend, resolve_device
@@ -866,12 +866,14 @@ class MeshSNTransportSolver:
         # whose error the mixing would take for a part of the outer map
         mixed = self._block is not None or self.home.size > self.N
         engine = _MeshSNEngine(self, phi, mixed)
+        floor, resolvable = inner_floor(None, tol_k, 1e-10)
         out = EigenDriver(
             engine, np,
             tolerance=InnerTolerance(share=0.005 if mixed else 0.05,
-                                     floor=1e-10, with_k=True),
+                                     floor=floor, with_k=True),
             stopping=StoppingTest(tol_k, tol_source,
-                                  inner_limit=np.nextafter(max(1e-8, tol_k), 0.0)),
+                                  inner_limit=np.nextafter(max(1e-8, tol_k), 0.0),
+                                  resolvable=resolvable),
             mixing=SourceAnderson(6, np, weights=self.point_volume),
             max_outer=max_outer, verbose=verbose).solve(engine.source(), k)
         self.point_flux = np.stack(engine.phi)

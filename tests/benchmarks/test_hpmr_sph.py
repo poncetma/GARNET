@@ -22,11 +22,14 @@ absorb a 10 pcm mismatch (SPH audit 2026-11-13, Sec. 10.2 part G).
 
 PUBLISHED GEOMETRY (since 2026-12-30; everything below was measured on the
 former one, whose limits test_hpmr_sph_reference_families.py still uses).
-Measured with SP3, refine 4 in / out and refine 8 in: gap to diffusion -104.4 /
-+30.1 / -125.9 pcm; absorber thermal factor 0.7575 / 0.5242 / 0.6952, its ratio
-to fuel 0.858 / 0.551 / 0.838; |level - 1| 0.117 / 0.048 / 0.170; non-absorber
-ratio off 1 by 0.106 / 0.061 / 0.142; Be reflector flux off by 5.8 / 4.8 / 8.8 %.
-Refine 8 with the drums out is not tested: the fixed-k fit does not converge there.
+Measured with SP3, refine 4 in / out and refine 8 in / out: gap to diffusion
+-104.4 / +30.1 / -125.9 / +27.0 pcm; absorber thermal factor 0.7575 / 0.5242 /
+0.6952 / 0.5567, its ratio to fuel 0.858 / 0.551 / 0.838 / 0.626; |level - 1|
+0.117 / 0.048 / 0.170 / 0.111; non-absorber ratio off 1 by 0.106 / 0.061 / 0.142 /
+0.053; Be reflector flux off by 5.8 / 4.8 / 8.8 / 7.7 %.
+The fit takes 16 (in) and 18 (out) coarse solves by continuation, at most 30 here.
+The former search (method="hybr") took 48 at best, or stalled 15 to 92 pcm off
+after 300 to 700, in other cases on another machine.
 The limits are wider than before, so they were broken again (refine 4, drums in):
 no factor on Sigma_a: rates 7.6 % off (rtol 1e-6); zero-flux boundary: reflector
 9.8 % off (6.5 %), non-absorber 0.160 (0.12); reflector corrected and D / mu: the
@@ -201,10 +204,12 @@ def check_sph(run, absorber_thermal, limits=FORMER):
 @pytest.mark.slow
 @pytest.mark.parametrize("refine, angle, absorber_thermal", [
     (4, 0.0, 0.7575), (4, 180.0, 0.5242),
-    (8, 0.0, 0.6952),
-], ids=["r4-in", "r4-out", "r8-in"])
+    (8, 0.0, 0.6952), (8, 180.0, 0.5567),
+], ids=["r4-in", "r4-out", "r8-in", "r8-out"])
 def test_sph_folds_sp3_self_shielding_into_hpmr_diffusion(refine, angle, absorber_thermal):
     # angle 0: drums inserted, the arc faces the core (maximal self-shielding);
     # angle 180: drums withdrawn, the arc faces the reflector's vacuum boundary.
     p = build_hpmr2d(refine=refine, drum_angle_deg=angle, absorber="polar")
-    check_sph(run_sph(p), absorber_thermal, PUBLISHED[refine])
+    run = run_sph(p)
+    check_sph(run, absorber_thermal, PUBLISHED[refine])
+    assert run.out.iterations <= 30

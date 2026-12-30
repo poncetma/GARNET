@@ -87,7 +87,8 @@ class SNTransientStepper(KineticsStepper):
     # checkpointed, so a restore onto a stepper initialized from other inputs
     # continues the saved march (plan, round item 6)
     _MARCH_KEYS = ("_phi", "_psi", "_S", "_S_prev", "_C_hist", "_state", "_sch_psi",
-                   "_sch_phi", "_restart_pending", "_rate_end", "_rate_end_psi", "k0")
+                   "_sch_phi", "_restart_pending", "_rate_end", "_rate_end_psi", "k0",
+                   "_krylov_groups")
     #: keep (1/v) dpsi/dt per ordinate at every step end (``_rate_end_psi``);
     #: without it only the theta method does (its re-seed at events needs it)
     keep_rate_psi = False
@@ -532,6 +533,9 @@ class SNTransientStepper(KineticsStepper):
         self._rate_end = [0.0] * self.G
         self._rate_end_psi = None                      # 0: the steady state
         self._times, self._power, self._step_its = [0.0], [1.0], []
+        # groups the triangular engine solves by GMRES from the start; the march
+        # keeps them, not the engine, so that a restored one takes the same path
+        self._krylov_groups = set()
         return scale
 
     # ---- engine bookkeeping -----------------------------------------------------
@@ -624,6 +628,7 @@ class SNTransientStepper(KineticsStepper):
         prob = self._problem_spec(t)
         self._sync_engine(prob, theta)
         eng = self._eng
+        eng._krylov_groups = self._krylov_groups
         if reseed:
             self._reseed_theta(eng, before, dt)
         ss, nsf, scatter = self._ss, self._nsf, self._scatter

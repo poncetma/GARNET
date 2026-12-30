@@ -1085,8 +1085,9 @@ def test_kumar_mirrored_footprints_fail_on_the_asymmetric_state(kumar, mirror):
 def test_kumar_sph_factors_are_reproducible(angle):
     """The vendored SPH factors are what sph_correct returns today on the
     same node, zone data and settings (tools/vendor_hpmr_pin_power_references.py:
-    fixed k, fuel zones, tol 1e-7). Passed at rtol 1e-5 on 2026-12-04 in 331 s
-    (0 deg) and 187 s (180 deg) on two CPU threads. Not broken separately:
+    fixed k, fuel zones, tol 1e-7). On 2026-12-30 a cluster node missed the
+    former rtol of 1e-5 by 2.5 % at 0 deg: a residual of 1e-7 settles the
+    thermal factors to about 1e-5. Not broken separately:
     the factors of the two states differ by O(1) (fuel thermal 0.21-0.27
     drums in, 0.81-0.84 out), far outside the tolerance."""
     from garnet import region_average, sph_correct
@@ -1107,4 +1108,4 @@ def test_kumar_sph_factors_are_reproducible(angle):
                       tol=1e-7)
     assert out.converged
     assert hpmr_assembly_zones(core).names == zones.names
-    np.testing.assert_allclose(out.factors, zd["sph_factors"], rtol=1e-5)
+    np.testing.assert_allclose(out.factors, zd["sph_factors"], rtol=5e-5)

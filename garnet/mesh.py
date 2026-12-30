@@ -41,7 +41,7 @@ import numpy as np
 
 from ._arguments import renamed_argument
 from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnderson,
-                            StoppingTest)
+                            StoppingTest, inner_floor)
 from .backend import asnumpy, device_name, get_backend, synchronize
 from .capabilities import Unsupported
 from .linalg import get_linear_solver, neumann_preconditioner, pcg
@@ -1835,7 +1835,7 @@ class UnstructuredDiffusionSolver:
 
     @renamed_argument("flux0", "initial_flux")
     def solve(self, tol_k=1e-7, tol_source=1e-8, max_outer=1000,
-              inner_rtol_floor=1e-11, anderson_depth=8, initial_flux=None,
+              inner_rtol_floor=None, anderson_depth=8, initial_flux=None,
               k_guess=1.0) -> MeshResult:
         """Power iteration on the fission source, Anderson-accelerated.
 
@@ -1851,8 +1851,12 @@ class UnstructuredDiffusionSolver:
         previous solve, e.g. inside an SPH factor solve where each evaluation
         perturbs the cross sections only slightly; the converged eigenpair is
         unchanged.
+
+        ``inner_rtol_floor``: the tightest within-group tolerance, by default
+        1e-11, or tol_k / 1000 where that is tighter (at least 1e-12).
         """
         xp, G = self.xp, self.G
+        inner_rtol_floor, resolvable = inner_floor(inner_rtol_floor, tol_k, 1e-11)
         synchronize(xp)
         t0 = time.perf_counter()
         n = self.mesh.n_cells
@@ -1862,7 +1866,7 @@ class UnstructuredDiffusionSolver:
         engine = _UnstructuredEngine(self, phi)
         out = EigenDriver(
             engine, xp, tolerance=InnerTolerance(floor=inner_rtol_floor),
-            stopping=StoppingTest(tol_k, tol_source, resolvable=10.0 * inner_rtol_floor,
+            stopping=StoppingTest(tol_k, tol_source, resolvable=resolvable,
                                   inner_limit=max(tol_source, inner_rtol_floor)),
             mixing=SourceAnderson(anderson_depth, xp), max_outer=max_outer,
         ).solve(engine.source(), k_guess)

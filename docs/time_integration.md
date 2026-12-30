@@ -167,7 +167,7 @@ same k (CPU):
 The 2D/1D solvers have their
 own outer iteration and are not mixed. Very thick cells stay slow at any b:
 on 6 x 6 cells of tau 20, c 0.3 (the first two modes 0.12 % apart in k) the
-CMFD stalls, is switched off, and the outers need 1709 (b = 1) to 2854
+CMFD stalls, is switched off, and the mixed outers need 213 (b = 1) or 259
 (b = 4) to reach the same k.
 
 The default `cmfd_coarsening="auto"` (triangles, prisms and both 2D/1D

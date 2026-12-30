@@ -90,6 +90,23 @@ def test_plain_power_iteration_stops_on_error_not_step():
     assert np.linalg.norm(phi - ref) < 5e-6
 
 
+@pytest.mark.parametrize("cls", [DiffusionEigenSolver, SP3UEigenSolver])
+def test_a_tight_tol_k_alone_gives_a_tight_k(cls):
+    """k within 3 tol_k of a tighter solve, from ``tol_k`` alone, with plain
+    outers (the slowest case). Measured: 1.1 tol_k. With the former fixed
+    inner_rtol_floor of 1e-10 it is 66 (diffusion) and 61 tol_k (SP3), with
+    tol_k / 10 as the floor the same: the allowance for slow modes needs room
+    below tol_k. The default tolerances keep their floor and their outers."""
+    s = cls(Grid((60, 60, 1), (400.0, 400.0, 1.0)), PWR_TWO_GROUP,
+            bc=("vacuum", "vacuum", "reflective"), device="cpu")
+    ref = s.solve(tol_k=1e-13, tol_source=1e-12, inner_rtol_floor=1e-14).k_eff
+    tight = dict(tol_k=1e-10, anderson_depth=1, k_guess=ref)
+    assert abs(s.solve(**tight).k_eff - ref) < 3e-10
+    assert abs(s.solve(**tight, inner_rtol_floor=1e-10).k_eff - ref) > 2e-9
+    assert (s.solve().outer_iterations
+            == s.solve(inner_rtol_floor=1e-10).outer_iterations)
+
+
 def _masked_box():
     grid = Grid((20, 20, 1), (100.0, 100.0, 1.0))
     x = (np.arange(20) + 0.5) * 5.0

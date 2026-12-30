@@ -289,8 +289,9 @@ class StateCheckpointMixin:
 #: their march uses, so they restore onto a fresh stepper of the same problem
 #: initialized from other inputs; format 2, 2026-12-11: the 2D/1D stepper's
 #: checkpoint carries the nodal axial closure's state, the diffusion march's
-#: the steps marked for a history restart).
-CHECKPOINT_FORMAT = 2
+#: the steps marked for a history restart; format 3, 2026-12-30: the S_N
+#: steppers' the groups solved by GMRES).
+CHECKPOINT_FORMAT = 3
 
 
 def backend_name(xp) -> str:

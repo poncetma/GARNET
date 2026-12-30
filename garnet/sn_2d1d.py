@@ -220,7 +220,14 @@ class _LayeredEngine(_TriSNEngine):
                 self._current_sweeps(g, low) for g in self.groups)))
         self.negative = int((low & p._act_flat).sum())
         self.timed("current_sweeps", t0)
-        return self.source()
+        source = self.source()
+        if self.single and not 0.0 < float(source.sum()) < np.inf:
+            raise RuntimeError(
+                "the 2D/1D outers diverged: inner='sweep' keeps the axial leakage "
+                "explicit, which is unstable on thin leaking layers (seen at 1.25 cm "
+                "with scb_form='corner', 0.6 cm with 'cell'); use inner='krylov', the "
+                "default, or thicker layers")
+        return source
 
     def _solve_group(self, g, tol):
         s, p, krylov = self.solver, self.p, self.solver.inner == "krylov"
@@ -444,8 +451,8 @@ class TriSN2D1DSolver:
                       flux, groups Gauss-Seidel; the last sweep is the
                       CMFD's current sweep. Same fixed point. With
                       the corner form it can diverge on very thin layers
-                      (1.25 cm on a leaky core, not 2.5 cm; the cell form and
-                      "krylov" converge there).
+                      (1.25 cm on a leaky core, not 2.5 cm; the cell form at
+                      0.6 cm), with an error that says so; "krylov" converges.
     inner_sweeps    : sweeps per group and outer with ``inner="sweep"`` (1; more only with cell-wise sources).
     cmfd_coarsening : "auto" (default) or b: the CMFD on blocks of b x b rhombi
                       (:class:`garnet._coarse_cmfd.AggregatedCMFD`), the layers

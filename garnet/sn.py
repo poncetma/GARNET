@@ -102,7 +102,7 @@ from scipy.sparse.linalg import factorized
 from ._coarse_cmfd import CoarseGroupFactor, CoarseOuterMixer
 from ._arguments import renamed_argument
 from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnderson,
-                            StoppingTest)
+                            StoppingTest, inner_floor)
 from .backend import asnumpy, get_backend, resolve_device
 from .capabilities import Unsupported
 from .linalg import gmres as gmres_dev
@@ -2096,12 +2096,14 @@ class SNTransportSolver:
         if self.cmfd_blocks != self.cmfd_coarsening:      # a former solve fell back
             self.cmfd_blocks, self._ccmfd = self.cmfd_coarsening, None
         engine = _CartesianSNEngine(self, drift, initial_flux)
+        floor, resolvable = inner_floor(None, tol_k, 1e-10)
         out = EigenDriver(
             engine, self.xp,
-            tolerance=InnerTolerance(share=0.05, floor=1e-11, with_k=True),
+            tolerance=InnerTolerance(share=0.05, floor=min(floor, 1e-11), with_k=True),
             # a loose boundary fixed point can pass for a converged k
             stopping=StoppingTest(tol_k, tol_source,
-                                  inner_limit=np.nextafter(max(1e-8, tol_k), 0.0)),
+                                  inner_limit=np.nextafter(max(1e-8, tol_k), 0.0),
+                                  resolvable=resolvable),
             # Anderson on the outers whose CMFD is rejected or switched off;
             # "power" is the plain iteration
             mixing=SourceAnderson(6 if engine.has_coarse else 1, self.xp),

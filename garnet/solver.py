@@ -43,7 +43,7 @@ from .blend import MaterialBlend
 from .grid import Grid
 from . import kernels
 from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnderson,
-                            StoppingTest, WielandtShift, coarse_tolerance)
+                            StoppingTest, WielandtShift, coarse_tolerance, inner_floor)
 from .linalg import (FGMRESWorkspace, bicgstab, fgmres, get_linear_solver,
                      gmres, neumann_preconditioner, pcg)
 from .materials import Material
@@ -438,6 +438,11 @@ class _ShiftedMultigroupSystem:
         # source (looser by lambda / (lambda - lambda_s)) was tried: the
         # noisier solves cost Anderson more outers than they saved (HP-MR
         # r2/nz20, shift 0.1: 3670 -> 11777 inner iterations).
+        eps = float(np.finfo(X0.dtype).eps)
+        if eps > np.finfo(np.float64).eps:      # as in the group solves: _ROUNDING_RTOL
+            product = np.sqrt(sum(float(xp.linalg.norm(x / op.inv_diag)) ** 2
+                                  for x, op in zip(X0, self.solver.ops)))
+            rtol = max(rtol, _ROUNDING_RTOL * eps * product / float(xp.linalg.norm(b)))
         X, n_mg = fgmres(self.apply, b, X0, None, xp, precond=self.precondition,
                          rtol=rtol, restart=self.restart, maxiter=self.maxiter,
                          raise_on_fail=False, workspace=self.workspace)
@@ -773,7 +778,7 @@ class _PowerIterationSolver:
         return src
 
     def solve(self, tol_k: float = 1e-7, tol_source: float = 1e-6,
-              max_outer: int = 2000, inner_rtol_floor: float = 1e-10,
+              max_outer: int = 2000, inner_rtol_floor: float | None = None,
               k_guess: float = 1.0, verbose: bool = False,
               adjoint: bool = False, anderson_depth: int = 8,
               initial_flux=None, state0=None, wielandt_shift: float | None = None,
@@ -807,7 +812,9 @@ class _PowerIterationSolver:
         solver's ``state``: SP_N and SDP_N keep their higher moments). Only a
         starting point: the eigenpair is the same.
 
-        inner_rtol_floor : the tightest within-group tolerance requested. Below
+        inner_rtol_floor : the tightest within-group tolerance requested; by
+        default 1e-10, or tol_k / 1000 where that is tighter
+        (at least 1e-12). Below
         double precision, GMRES/FGMRES within-group solves also stop at the
         rounding level of their true residual, eps ||diag(A) x|| / ||b||
         (float32, two-group PWR data: ~1e-6 on 3 cm cells, ~4e-5 on 0.5 cm
@@ -929,6 +936,7 @@ class _PowerIterationSolver:
         engine = _DiffusionEigenEngine(
             self, state, adjoint, cmfd=cm,
             shifted_options=None if wielandt_shift is None else dict(multigroup_kwargs or {}))
+        inner_rtol_floor, resolvable = inner_floor(inner_rtol_floor, tol_k, 1e-10)
         tolerance = InnerTolerance(floor=inner_rtol_floor, scale=self._inner_rtol_scale)
 
         # No Anderson on the adjoint (chi-weighted) source, where it can lock
@@ -937,7 +945,7 @@ class _PowerIterationSolver:
                                 weights=self.integration_weights)
         stopping = StoppingTest(
             tol_k, tol_source, inner_limit=max(tol_source, inner_rtol_floor),
-            resolvable=10.0 * max(float(np.finfo(self.dtype).eps), inner_rtol_floor))
+            resolvable=max(10.0 * float(np.finfo(self.dtype).eps), resolvable))
         shift = None if wielandt_shift is None else WielandtShift(
             wielandt_shift, wielandt_mode, cap=engine.shifted.rtol_cap)
         out = EigenDriver(engine, xp, tolerance=tolerance, stopping=stopping, mixing=mixing,

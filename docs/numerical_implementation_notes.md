@@ -177,10 +177,12 @@ switches CMFD off after 5 accelerated outers in a row bring no
 new smallest flux change (`cmfd_switched_off` records the outer). The outers
 whose CMFD is rejected or switched off mix the fission source by Anderson, as
 the triangular engine's rejected outers do; `outer_acceleration="power"` is
-unchanged. Measured outers: 3 × 3 cells of τ = 20, c = 0.3, 39 (not converged
-without the switch); 10 × 10 cells of τ = 10, c = 0.9, 70 (not converged in
-300); 4 × 4 cells of τ = 50, c = 0.9, 131. 6 × 6 cells of τ = 100, c = 0.5
-still do not converge in 300 outers: the stronger remedy, a thick-cell
+unchanged. Measured outers: 3 × 3 cells of τ = 20, c = 0.3, 32 (not converged
+without the switch); 10 × 10 cells of τ = 10, c = 0.9, 66 (not converged in
+300); 4 × 4 cells of τ = 50, c = 0.9, 107; 6 × 6 cells of τ = 20, c = 0.3, 213
+(dominance ratio 0.9988) and of τ = 100, c = 0.5, 501 (0.99993). Counts above
+100 change by up to a factor 2 with round-off. Another odCMFD θ does not help (0 to 16 tried on
+τ = 5 to 20: none is fast on all three): the stronger remedy, a thick-cell
 damping fitted to diamond difference or a partial-current CMFD, belongs with
 one CMFD shared by every S_N engine. Solves whose CMFD steps were all accepted
 are unchanged bit for bit.

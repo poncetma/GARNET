@@ -98,6 +98,17 @@ def test_the_lagged_leakage_on_thin_layers(axial, dz, form):
             _steady(reactor, axial, scb_form=form, axial_coupling="lagged", inner="si")
 
 
+def test_a_diverging_plain_sweep_says_so():
+    """inner="sweep" on 0.6 cm layers with vacuum ends; before, NaN fluxes and
+    "field must be finite" from the result. The default inner converges there."""
+    lattice = _lattice(2, 4)
+    lattice.extrude(2.4, 4, boundary="vacuum")
+    reactor = lattice.build()
+    assert _steady(reactor, scb_form="corner").converged
+    with pytest.raises(RuntimeError, match="inner='krylov'"):
+        _steady(reactor, scb_form="corner", inner="sweep")
+
+
 def test_broken_the_leakage_of_the_cell_and_the_cell_form(prisms, monkeypatch):
     reactor, _, b = prisms
     assert abs(_steady(reactor, scb_form="cell").k_eff / b.k_eff - 1.0) > 1e-3

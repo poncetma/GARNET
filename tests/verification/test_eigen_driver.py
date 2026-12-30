@@ -160,16 +160,32 @@ def test_axial_drift_is_relaxed_from_the_second_alternation():
     assert steer([0.9, 1.0, 1.1, 1.08, 1.085, 1.084]) == [1.0] * 6        # it settles
 
 
-def test_safeguard_tightens_once_and_then_stops_mixing():
-    """Errors that never halve: four restarts tighten, four more switch off."""
+def test_safeguard_tightens_once_and_then_pauses_the_mixing():
+    """Errors that never halve: four restarts tighten, 20 outers without
+    progress pause the mixing, and a halved error resumes it."""
     tightened = []
     mixing = driver.SourceAnderson(5, np, tighten=lambda: tightened.append(1))
     x, error, depth = np.ones(3), 1.0, []
-    for _ in range(9):
-        error *= 1.2                               # every call is a restart
+    for _ in range(26):
+        error *= 1.2                               # at first every call is a restart
         mixing(x, x, error)
         depth.append((len(tightened), mixing.depth))
-    assert depth == [(0, 5)] * 3 + [(1, 5)] * 4 + [(1, 1)] * 2
+    assert depth == [(0, 5)] * 3 + [(1, 5)] * 21 + [(1, 1)] * 2
+    paused_at = error / 1.2                        # the mixing stopped one call earlier
+    mixing(x, x, 0.51 * paused_at)
+    assert mixing.depth == 1 and not mixing.history
+    mixing(x, x, 0.49 * paused_at)
+    assert mixing.depth == 5 and len(mixing.history) == 1
+
+
+def test_an_overshoot_on_tight_solves_keeps_the_history():
+    """Up to 30x, against 1.1x before the inner solves were tightened."""
+    x = np.ones(3)
+    for tighten, factor, kept in ((None, 20.0, 3), (None, 40.0, 1), (lambda: None, 1.2, 1)):
+        mixing = driver.SourceAnderson(5, np, tighten=tighten)
+        for error in (1.0, 0.9, 0.9 * factor):
+            mixing(x, x, error)
+        assert len(mixing.history) == kept
 
 
 def test_safeguard_leaves_a_converging_map_alone():
@@ -219,6 +235,13 @@ def test_the_slowest_mode_of_the_history():
         mixing.history.append((x, out))
         x = out
     assert mixing.slowest() == pytest.approx(0.97, abs=1e-6)
+    # two pairs left after a restart, on a fast mode: the estimate stands
+    fast = basis[:, 1]
+    mixing.history = [(solution + fast, solution + 0.5 * fast), (solution, solution)]
+    assert mixing.slowest() == pytest.approx(0.97, abs=1e-6)
+    mixing.reset()                                  # another map: it does not
+    mixing.history = [(solution + fast, solution + 0.5 * fast), (solution, solution)]
+    assert mixing.slowest() == pytest.approx(0.5, abs=1e-6)
     # a solve restarted from its own answer repeats it exactly: no estimate
     still = driver.SourceAnderson(6, np)
     still.history += [(solution, solution)] * 3
@@ -290,3 +313,103 @@ def test_a_stalled_cmfd_is_switched_off_in_every_engine():
                              mixing=driver.SourceAnderson(4, np)).solve(np.array([1.0, 0.5]), 1.0)
     assert engine.off == 7 and out.converged
     assert out.k == pytest.approx(1.2, abs=1e-7)
+
+
+def _thick_material(st, c):
+    from garnet import Material
+    return Material(name="thick", diffusion=[1 / (3 * st)], sigma_a=[(1 - c) * st],
+                    nu_sigma_f=[1.2 * (1 - c) * st], sigma_s=[[c * st]], chi=[1.0], total=[st])
+
+
+@pytest.mark.parametrize("blocks,tau,limit", [(1, 20.0, 400), (4, 20.0, 400), (1, 10.0, 200)])
+def test_thick_cells_converge_after_the_cmfd_stalls(blocks, tau, limit):
+    """6 x 6 cells, c = 0.3, dominance ratio 0.9988 (tau 20) and 0.9954, against
+    the leading eigenvector of the outer map, formed column by column. 213, 259
+    and 92 outers; before 2026-12-30 more than 4000, 4000 and 1500. k 5e-11 and
+    flux 7e-7 off at most, against the 2e-9 and 2e-6 asked here (the stopping
+    test resolves changes of 1e-9 per outer, 8e-7 at this dominance ratio)."""
+    from garnet.sn import SNTransportSolver
+
+    def make(**kw):
+        return SNTransportSolver(Grid(shape=(6, 6, 1), size=(6.0, 6.0, 1.0)), _thick_material(tau, 0.3),
+                                 n_polar=2, n_azi=8, bc="vacuum", **kw)
+    s = make(outer_acceleration="power")
+    columns = []
+    for q in np.eye(36) * 1.2 * 0.7 * tau:
+        phi, _ = s._solve_group(q.reshape(6, 6), s.ss_self[0], s.st[0], np.zeros((6, 6)),
+                                s._zero_inc(), 1e-13, 0)
+        columns.append(np.asarray(phi).ravel())
+    values, vectors = np.linalg.eig(np.array(columns).T)
+    first = np.argmax(values.real)
+    exact = vectors[:, first].real / vectors[:, first].real.sum()
+    s = make(cmfd_coarsening=blocks)
+    r = s.solve(tol_k=1e-8, tol_source=1e-7, max_outer=limit)
+    assert s.cmfd_switched_off is not None              # else nothing is tested
+    assert r.converged
+    assert r.k_eff == pytest.approx(values[first].real, abs=2e-9)
+    flux = r.flux.ravel() / r.flux.sum()
+    assert np.linalg.norm(flux - exact) < 2e-6 * np.linalg.norm(exact)
+
+
+def _nearly_flat(shape, seed):
+    """Starts 1e-10 apart: the outers of thick cells take another path from each."""
+    noise = np.random.default_rng(seed).standard_normal(shape)
+    return np.ones(shape) * (1.0 + 1e-10 * seed * noise)
+
+
+@pytest.mark.parametrize("kw,k,limit", [
+    (dict(scheme="step", outer_acceleration="power"), 1.192245870, 150),
+    (dict(scheme="scb"), 1.199081019, 600)])
+def test_thick_triangles_converge(kw, k, limit):
+    """tau = 20: 57 outers with the mixing alone (step), 139 to 214 from twelve
+    starts with corner fluxes whose CMFD stalls; before 2026-12-30 neither in
+    600. k of the step CMFD (9 outers) and of 5277 outers without a CMFD; 1e-9
+    off at most. Broken on purpose (no two-pair mixing in mix_source_history):
+    corner fluxes not converged in 600 outers from one of these starts, in
+    2000 from half of twelve."""
+    from garnet import TriGrid
+    from garnet.tri_sn import TriSNTransportSolver
+    shape = (6, 6, 2)
+    for seed in (0, 2, 4):
+        r = TriSNTransportSolver(TriGrid(shape=shape, side=1.0), _thick_material(20.0, 0.3),
+                                 n_polar=1, n_azi=4, bc="vacuum", **kw).solve(
+            tol_k=1e-8, tol_source=1e-7, max_outer=limit,
+            initial_flux=_nearly_flat((1, *shape), seed))
+        assert r.converged and r.k_eff == pytest.approx(k, abs=5e-9)
+
+
+def test_mixing_with_two_slow_modes():
+    """Rates 0.9988 and 0.9954: three pairs of plain iterates ask for
+    coefficients of 2e5, above the cap; the oldest and the latest pair leave
+    0.39 of the error. Broken on purpose (straight to the raw iterate): 1."""
+    from garnet.linalg import mix_source_history
+    n = 50
+    modes = np.ones(n), np.cos(np.pi * np.arange(n) / n)
+    history = []
+    for i in range(3):
+        a, b = (1.0 + 1e-6 * (0.9988 ** m * modes[0] + 0.1 * 0.9954 ** m * modes[1])
+                for m in (i, i + 1))
+        history.append((a, b))
+    raw = history[-1][1]
+    left = mix_source_history(history, raw, np, copy_raw=True) - 1.0
+    print("left", np.linalg.norm(left) / np.linalg.norm(raw - 1.0))
+    assert np.linalg.norm(left) < 0.5 * np.linalg.norm(raw - 1.0)
+
+
+def test_thick_mesh_cells_converge():
+    """The same 6 x 6 cells of tau = 20 as a mesh, SCB: 146 outers with the
+    CMFD, 184 without; before 2026-12-30 neither in 600, with k 6e-6 and 7e-5
+    off. The two agree to 1e-9."""
+    from garnet import Model
+    from garnet.mesh_sn import MeshSNTransportSolver
+    model = Model.from_grid(Grid(shape=(6, 6, 1), size=(6.0, 6.0, 1.0)), [_thick_material(20.0, 0.3)],
+                            np.zeros((6, 6, 1), int),
+                            bc=(("vacuum",) * 2, ("vacuum",) * 2, ("reflective",) * 2)
+                            ).refine(lambda x: x[0] > 0, levels=0)
+    a, b = (MeshSNTransportSolver(model._mesh_grid()[0], model.materials, model.material_map,
+                                  n_polar=1, n_azi=8, bc="vacuum", scheme="scb",
+                                  outer_acceleration=o).solve(tol_k=1e-8, tol_source=1e-7,
+                                                              max_outer=300)
+            for o in ("cmfd", "power"))
+    assert a.converged and b.converged
+    assert a.k_eff == pytest.approx(b.k_eff, abs=5e-9)
