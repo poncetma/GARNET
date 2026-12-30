@@ -23,8 +23,14 @@ Schemes: step (2-D triangles, 3-D prisms) and SCB (2-D, three corners; prisms
 with ``axial_corners`` 2 -- six corners, internal mid-height face -- or 1 --
 three corners, two axial caps). Sources: the shared cell source ``rhs`` or the
 per-(direction, cell) ``rhs_ang`` (anisotropic scattering, transients), as the
-levels engine reads them. The hybrid interface source (``iface``) is not
-supported; the levels engine handles it.
+levels engine reads them; for SCB also the per-(direction, cell, corner) source
+``IF`` (a time step's old angular flux, the hybrid interface).
+
+SCB has two forms (``scb_form``). The cell form averages the two corners at an
+internal face and takes a source per cell. The corner form takes the mean of the
+triangle's three corners there (of the axial half, on prisms) and a source per
+corner; its adjoint takes the transposed block (``_mean_faces``). Which one is
+compiled into the kernel.
 
 On NumPy the same algorithm runs in Python, one direction and level at a time
 (slow; for tests of the tables on machines without a GPU).
@@ -40,6 +46,9 @@ _SCB_KERNEL = r"""
 #define NCO __NCO__
 #define NAX __NAX__
 #define AXI __AXI__
+#define CORNER __CORNER__      /* the corner form */
+#define ADJ __ADJ__            /* its adjoint block */
+#define IFACE __IFACE__        /* a source per (direction, cell, corner) besides */
 extern "C" __global__ void scb_sweep(
     const int* __restrict__ order, const int* __restrict__ ptr,
     const int* __restrict__ nlev, const int lstride, const int K,
@@ -49,7 +58,7 @@ extern "C" __global__ void scb_sweep(
     const double* __restrict__ axs, const double* __restrict__ st,
     const double* __restrict__ src, const long src_mstride, double* psi,
     const double h2, const double hi, const double Acap, const double Vc,
-    const int nparts)
+    const double* __restrict__ srci, const int nparts)
 {
     const int bid = blockIdx.x;                  /* (direction, independent region) */
     const int m = bid / nparts;
@@ -72,11 +81,20 @@ extern "C" __global__ void scb_sweep(
             const int t = ctype[c];
             double B[NCO][NCO];
             double r[NCO];
+#if !CORNER
             const double s = src[(long)m * src_mstride + c];
+#endif
             const double sc = st[c] * Vc;
 #pragma unroll
             for (int x = 0; x < NCO; ++x) {
+#if CORNER
+                r[x] = src[(long)m * src_mstride + (long)c * NCO + x];
+#else
                 r[x] = s;
+#endif
+#if IFACE
+                r[x] += srci[base + (long)c * NCO + x];
+#endif
 #pragma unroll
                 for (int y = 0; y < NCO; ++y) B[x][y] = 0.0;
                 B[x][x] = sc;
@@ -93,10 +111,30 @@ extern "C" __global__ void scb_sweep(
                         const int nb = ext_nbr[((long)c * NCO + cc) * 2 + f];
                         if (nb >= 0) r[cc] -= o * h2 * psi[base + nb];
                     }
+#if !CORNER
                     const double oi = oi_s[q];
                     B[cc][cc] += oi;
                     B[cc][3 * (cc / 3) + (cc % 3 + 1 + f) % 3] += oi;
+#endif
                 }
+#if CORNER
+                {   /* net flow out through the two internal faces, times the
+                       mean of the three corners */
+                    const int q0 = (t * NCO + cc) * 2;
+#if ADJ
+                    B[cc][cc] += 2.0 * (oi_s[q0] + oi_s[q0 + 1]);
+#pragma unroll
+                    for (int y = 0; y < 3; ++y) {
+                        const int qy = (t * NCO + 3 * (cc / 3) + y) * 2;
+                        B[cc][3 * (cc / 3) + y] -= (oi_s[qy] + oi_s[qy + 1]) * (2.0 / 3.0);
+                    }
+#else
+                    const double net = (oi_s[q0] + oi_s[q0 + 1]) * (2.0 / 3.0);
+#pragma unroll
+                    for (int y = 0; y < 3; ++y) B[cc][3 * (cc / 3) + y] += net;
+#endif
+                }
+#endif
 #if NAX > 0
 #pragma unroll
                 for (int ax = 0; ax < NAX; ++ax) {
@@ -237,6 +275,7 @@ class FusedSweep:
         self.s, self.xp = s, s.xp
         self.M = s.M
         self.scb = s.scheme == "scb"
+        self.corner = bool(getattr(s, "_corner", False))
         lbd = s._level_by_direction                      # (M, N), -1 = inactive
         act = s._act_flat
         if self.scb:
@@ -286,7 +325,7 @@ class FusedSweep:
                                            xp.asarray(nlev))
         self.dirs = xp.asarray(self.h_dirs)
         self._st = {}
-        self._kernel = None
+        self._kernels = {}                           # by IFACE
         import os
         # threads per block (one block per direction and region); tunable for
         # measurements, 256 by default
@@ -438,15 +477,21 @@ class FusedSweep:
         """Forget the cached Sigma_t (after a material update)."""
         self._st = {}
 
-    def run(self, g, psi, src, per_direction):
+    def run(self, g, psi, src, per_direction, iface=None):
         """Sweep group g into ``psi`` (the levels engine's buffer) for the
-        source ``src``: (n,) shared, or (M n,) per direction."""
+        source ``src``: (n,) shared, or (M n,) per direction, n the cells, in
+        the corner form the corners. ``iface`` (SCB): a source (M K, nc) besides."""
         n = self.s._scb["K"] if self.scb else self.s.N
+        if self.corner:
+            n *= self.nco
         stride = n if per_direction else 0
+        if iface is not None and not self.scb:
+            raise ValueError("a source per corner needs the SCB scheme")
         if self.xp is np:
-            return self._run_numpy(g, psi, src, stride)
-        if self._kernel is None:
-            self._kernel = self._compile()
+            return self._run_numpy(g, psi, src, stride, iface)
+        kernel = self._kernels.get(iface is not None)
+        if kernel is None:
+            kernel = self._kernels[iface is not None] = self._compile(iface is not None)
         xp = self.xp
         if self.scb:
             gm = self.geo
@@ -454,7 +499,8 @@ class FusedSweep:
                     np.int32(self.s._scb["K"]), self.dirs, self.ctype, self.ext_nbr,
                     self.ax_nbr, self.nrm, self.wloc, self.axs, self._sigma_t(g),
                     src, np.int64(stride), psi, np.float64(gm["h2"]),
-                    np.float64(gm["hi"]), np.float64(gm["Acap"]), np.float64(gm["Vc"]))
+                    np.float64(gm["hi"]), np.float64(gm["Acap"]), np.float64(gm["Vc"]),
+                    src if iface is None else iface)
         else:
             gm = self.geo
             args = (self.order, self.ptr, self.nlev, np.int32(self.lstride),
@@ -465,24 +511,27 @@ class FusedSweep:
         args = args + (np.int32(self.nparts),)
         # the register-resident SCB blocks limit the threads per block (6
         # corners: 512 does not launch); never ask for more than the kernel allows
-        limit = int(getattr(self._kernel, "max_threads_per_block", self.block))
+        limit = int(getattr(kernel, "max_threads_per_block", self.block))
         block = max(32, min(self.block, limit) // 32 * 32)
-        self._kernel((self.M * self.nparts,), (block,), args)
+        kernel((self.M * self.nparts,), (block,), args)
 
-    def _compile(self):
+    def _compile(self, iface=False):
         import cupy as cp
         if self.scb:
             code = (_SCB_KERNEL.replace("__NCO__", str(self.nco))
                     .replace("__NAX__", str(self.geo["nax"]))
-                    .replace("__AXI__", "1" if self.geo["axi"] else "0"))
+                    .replace("__AXI__", "1" if self.geo["axi"] else "0")
+                    .replace("__CORNER__", "1" if self.corner else "0")
+                    .replace("__ADJ__", "1" if self.s.adjoint else "0")
+                    .replace("__IFACE__", "1" if iface else "0"))
             return cp.RawModule(code=code).get_function("scb_sweep")
         code = _STEP_KERNEL.replace("__NF__", str(self.F))
         return cp.RawModule(code=code).get_function("step_sweep")
 
-    def _run_numpy(self, g, psi, src, stride):
+    def _run_numpy(self, g, psi, src, stride, iface=None):
         """The kernel's algorithm on NumPy, a direction and a level at a time."""
         st = asnumpy(self._sigma_t(g))
-        src = np.asarray(src)
+        src = np.asarray(src).reshape(-1)
         mu_eta_xi = self.h_dirs
         if self.scb:
             K, nco = self.s._scb["K"], self.nco
@@ -504,8 +553,13 @@ class FusedSweep:
                     t = self.h_ctype[c]
                     n = c.size
                     B = np.zeros((n, nco, nco))
-                    r = np.repeat(src[m * stride + c][:, None], nco, 1).astype(float)
                     idx = np.arange(nco)
+                    if self.corner:
+                        r = src[m * stride + c[:, None] * nco + idx].astype(float)
+                    else:
+                        r = np.repeat(src[m * stride + c][:, None], nco, 1).astype(float)
+                    if iface is not None:
+                        r += np.asarray(iface).reshape(self.M, K, nco)[m, c]
                     B[:, idx, idx] = (st[c] * gm["Vc"])[:, None]
                     rows = np.arange(n)
                     for cc in range(nco):
@@ -516,8 +570,16 @@ class FusedSweep:
                             inflow = (o <= 0) & (nb >= 0)
                             r[:, cc] -= np.where(inflow, o * gm["h2"]
                                                  * P[m, np.maximum(nb, 0)], 0.0)
-                            B[:, cc, cc] += oi[t, cc, f]
-                            B[rows, cc, wl[t, cc, f]] += oi[t, cc, f]
+                            if not self.corner:
+                                B[:, cc, cc] += oi[t, cc, f]
+                                B[rows, cc, wl[t, cc, f]] += oi[t, cc, f]
+                        if self.corner:
+                            low = 3 * (cc // 3)
+                            if self.s.adjoint:
+                                B[:, cc, cc] += 2.0 * oi[t, cc].sum(-1)
+                                B[:, cc, low:low + 3] -= oi[t, low:low + 3].sum(-1) * (2 / 3)
+                            else:
+                                B[:, cc, low:low + 3] += oi[t, cc].sum(-1)[:, None] * (2 / 3)
                         for ax in range(nax):
                             oz = axs[cc * nax + ax] * xi
                             if oz > 0:

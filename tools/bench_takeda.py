@@ -96,7 +96,7 @@ def run(method, o):
     common = dict(scheme=o["scheme"], device=o["device"], n_azi=naz,
                   engine="levels" if o["device"] != "cpu" else None,
                   cmfd_solver="mg" if o["device"] != "cpu" else "lu")
-    # the fused sweep has the cell form of SCB only (the corner form is the default)
+    # the form of SCB of the stored records; extra=scb_form=corner for the default form
     extra_kw = dict({"scb_form": "cell"}, **_kv(o["extra"]))
     t1 = time.perf_counter()
     if method == "2d1d":

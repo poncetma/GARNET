@@ -63,6 +63,86 @@ def test_fused_sweep_reproduces_the_levels_engine(shape, scheme, corners, order)
     np.testing.assert_allclose(fused.flux, ref.flux, rtol=1e-11, atol=1e-15)
 
 
+CORNER_CASES = [((3, 4, 2), 2), ((3, 4, 2, 3), 1), ((3, 4, 2, 3), 2)]
+
+
+def _corner_pair(shape, corners, order, adjoint=False, device="cpu"):
+    grid, mats, mm, act = _problem(shape, order)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return [TriSNTransportSolver(
+            grid, mats, mm, active=act, engine="levels", device=device, n_polar=2, n_azi=8,
+            scheme="scb", scattering_order=order, quadrature_check="warn", adjoint=adjoint,
+            axial_corners=corners, sweep=sweep) for sweep in ("levels", "fused")]
+
+
+def _corner_sweep_gap(pair, g, time_source):
+    """Largest difference of the two engines' angular flux over its maximum,
+    for one sweep of random corner sources."""
+    a = pair[0]
+    xp, rng, n = a.xp, np.random.default_rng(g), a._scb["K"] * a._nco
+    q = xp.asarray(rng.uniform(0.1, 1.0, n))
+    S = xp.asarray(rng.normal(scale=0.05, size=(len(a._mom_l), n))) if a._aniso else None
+    extra = xp.asarray(rng.uniform(0.0, 1.0, (a.M * a._scb["K"], a._nco)))
+    psi = []
+    for s in pair:
+        s._bufs["IF"][...] = extra
+        psi.append(s._corner_sweep(g, q, S, True if time_source else None)[2].copy())
+    return float(xp.abs(psi[1] - psi[0]).max() / xp.abs(psi[0]).max())
+
+
+def _corner_check(device, tol):
+    for shape, corners in CORNER_CASES:
+        for order in (0, 2):
+            for adjoint in (False, True):
+                pair = _corner_pair(shape, corners, order, adjoint, device)
+                for time_source in (False, True):
+                    gap = max(_corner_sweep_gap(pair, g, time_source) for g in range(pair[0].G))
+                    assert gap < tol, (shape, corners, order, adjoint, time_source, gap)
+
+
+def test_the_corner_form_sweeps_as_the_levels_engine():
+    """The corner form (the default SCB): one sweep of random corner sources,
+    P0 and P2, forward and adjoint, with and without a time step's source per
+    direction and corner. Agreement 1e-15."""
+    _corner_check("cpu", 1e-12)
+
+
+@pytest.mark.parametrize("defect", ["two-corner faces", "forward block", "no time source"])
+def test_the_corner_comparison_sees_a_broken_sweep(defect):
+    """The cell form's internal faces, the forward block in the adjoint, or the
+    time source left out: 3e-2 to 0.8 off."""
+    pair = _corner_pair((3, 4, 2, 3), 2, 0, adjoint=defect == "forward block")
+    fused = pair[1]
+    from garnet._fused_sweep import FusedSweep
+    fused._fused = sweep = FusedSweep(fused)
+    run = sweep._run_numpy
+
+    def broken(g, psi, src, stride, iface=None):
+        if defect == "no time source":
+            return run(g, psi, src, stride, None)
+        if defect == "forward block":
+            fused.adjoint = False
+            try:
+                return run(g, psi, src, stride, iface)
+            finally:
+                fused.adjoint = True
+        sweep.corner = False                     # a uniform source: the block alone
+        try:
+            return run(g, psi, src[..., 0].reshape(-1), stride, iface)
+        finally:
+            sweep.corner = True
+    sweep._run_numpy = broken
+    if defect == "two-corner faces":
+        n = fused._scb["K"] * fused._nco
+        psi = [s._corner_sweep(0, np.ones(n))[2].copy() for s in pair]
+        gap = np.abs(psi[1] - psi[0]).max() / psi[0].max()
+    else:
+        gap = _corner_sweep_gap(pair, 0, True)
+    print(defect, gap)
+    assert gap > 1e-3
+
+
 @pytest.mark.parametrize("sweep", ["levels", "fused"])
 def test_chunked_corner_sum_reproduces_the_single_reduction(sweep, monkeypatch):
     """The SCB corner sum psi (M, K, 3) -> (M, K) runs in direction chunks
@@ -161,6 +241,20 @@ def test_gpu_fused_kernel_reproduces_the_levels_engine(shape, scheme, corners, o
                                           else fused.flux),
                                np.asarray(ref.flux.get() if hasattr(ref.flux, "get")
                                           else ref.flux), rtol=1e-10, atol=1e-15)
+
+
+def test_gpu_the_corner_form_sweeps_as_the_levels_engine():
+    _cuda()
+    _corner_check("gpu", 1e-11)
+
+
+@pytest.mark.parametrize("shape,corners", CORNER_CASES)
+def test_gpu_the_corner_form_solves_as_the_levels_engine(shape, corners):
+    _cuda()
+    a, b = (s.solve(**TIGHT) for s in _corner_pair(shape, corners, 2, device="gpu"))
+    assert a.converged and b.converged
+    assert b.k_eff == pytest.approx(a.k_eff, abs=1e-12)
+    np.testing.assert_allclose(b.flux, a.flux, rtol=1e-9, atol=1e-15)
 
 
 def test_gpu_fused_single_sweep_equals_levels_sweep():

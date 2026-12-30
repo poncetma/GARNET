@@ -79,7 +79,7 @@ _PLANAR_DEFAULTS = dict(n_polar=3, n_azi=12, scheme="scb", acceleration="dsa",
                         max_inner=800, engine=None, device="auto", lu_cache="all",
                         cmfd_solver="lu", graphs=True, scattering_order=0,
                         quadrature_check="raise", dsa_rtol=1e-4, dsa_maxiter=100,
-                        sweep="levels", scb_form=None)
+                        sweep="auto", scb_form=None)
 
 
 class _SteadyResult:

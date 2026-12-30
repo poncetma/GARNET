@@ -1,11 +1,12 @@
 """Verify the triangular S_N solver against the LA-13511 analytic criticality set.
 
-    python tools/verify_sn_sood.py [PROBLEMS] [DEVICE] [SCHEME]
+    python tools/verify_sn_sood.py [PROBLEMS] [DEVICE] [SCHEME] [SCB_FORM]
 
     PROBLEMS : comma list of problem numbers (default: all of
                garnet.benchmarks.sood.PROBLEMS)
     DEVICE   : auto (default), gpu or cpu
     SCHEME   : scb (default) or step
+    SCB_FORM : corner (default) or cell; ignored for step
 
 Each problem is exactly critical at its tabulated dimension, so k - 1 is the
 solver's error. For each problem: a mesh series at quadrature (4, 16), then a
@@ -33,6 +34,7 @@ numbers = ([int(n) for n in sys.argv[1].split(",")] if len(sys.argv) > 1 and sys
            else sorted(PROBLEMS))
 device = sys.argv[2] if len(sys.argv) > 2 else "auto"
 scheme = sys.argv[3] if len(sys.argv) > 3 else "scb"
+form = (sys.argv[4] if len(sys.argv) > 4 else "corner") if scheme == "scb" else None
 MESH = {"slab": (80, 160, 320, 640, 1280), "cylinder": (16, 32, 64, 128, 256)}
 QUAD = ((4, 16), (8, 32), (12, 48))
 TOL = dict(tol_k=1e-10, tol_source=1e-9)
@@ -43,7 +45,7 @@ def solve(num, cells, quad):
     t0 = time.perf_counter()
     r = TriSNTransportSolver(c.grid, c.materials, c.material_map, active=c.active,
                              mix_material=c.mix_material, mix_weight=c.mix_weight,
-                             n_polar=quad[0], n_azi=quad[1], bc=c.bc, scheme=scheme,
+                             n_polar=quad[0], n_azi=quad[1], bc=c.bc, scheme=scheme, scb_form=form,
                              engine=c.engine, scattering_order=c.scattering_order,
                              device=device if c.engine == "levels" else "cpu").solve(**TOL)
     flux = ""
@@ -56,7 +58,7 @@ def solve(num, cells, quad):
     return r, n, time.perf_counter() - t0, flux
 
 
-print(f"LA-13511 analytic criticality set, triangular S_N ({scheme}), device {device}\n",
+print(f"LA-13511 analytic criticality set, triangular S_N ({scheme if form is None else form + " " + scheme}), device {device}\n",
       flush=True)
 summary = []
 for num in numbers:

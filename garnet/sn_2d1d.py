@@ -156,16 +156,19 @@ class _LayeredEngine(_TriSNEngine):
 
     # ---- the transport half of an outer
     def _axial_source(self):
-        """Per group the lagged axial leakage as a source (cells, or corners
-        with the corner form), None with the implicit coupling."""
+        """Per group the lagged axial leakage as a source, None with the
+        implicit coupling. Corner form: the leakage of the cell flux on every
+        corner; the group solves hold that of the corners' deviation from it,
+        which the CMFD does not see and which diverges on thin layers if lagged
+        (:meth:`TriSN2D1DSolver._group_coupling`)."""
         if self.implicit:
             return [None] * self.solver.G
-        now = self.corners_before if self.corner else self.before
+        now = self.before
         self.lagged = ([x.copy() for x in now] if self.lagged is None else
                        [a + self.relaxation * (b - a) for a, b in zip(self.lagged, now)])
-        if self.corner:
-            return [self.solver._corner_couple(g)(self.lagged[g]) for g in self.groups]
-        return list(-self.solver.axial_leakage(self.lagged))
+        leak = -self.solver.axial_leakage(self.lagged)
+        return [self.p._corner_spread(self.p._cxp.asarray(x)) for x in leak] if self.corner \
+            else list(leak)
 
     def _steer_drift(self, k):
         """Relax the axial drift from the third alternation of k on. Takeda
@@ -428,15 +431,21 @@ class TriSN2D1DSolver:
     axial_drift_positive : one-sided drift where |Dhat| > D~ (keeps the axial
                       CMFD operator an M-matrix; same fixed point).
     inner           : within-group solve per outer. "auto" (default): "krylov"
-                      for implicit axial coupling, "si" for lagged. "krylov":
-                      FGMRES on all layers with the axial operator implicit,
+                      for implicit axial coupling and for the corner form
+                      of SCB, "si" for lagged with cell sources. "krylov":
+                      FGMRES on all layers with the axial operator implicit
+                      (lagged: only the leakage of the corners' deviation
+                      from the cell flux, which the CMFD cannot correct),
                       to a tolerance tied to the outer residual. "sweep": no
                       within-group solve (MPACT's choice): ``inner_sweeps``
                       transport sweeps per group and outer with the
                       within-group scattering and the axial in-flow
                       (implicit coupling) or leakage (lagged) of the current
                       flux, groups Gauss-Seidel; the last sweep is the
-                      CMFD's current sweep. Same fixed point.
+                      CMFD's current sweep. Same fixed point. With
+                      the corner form it can diverge on very thin layers
+                      (1.25 cm on a leaky core, not 2.5 cm; the cell form and
+                      "krylov" converge there).
     inner_sweeps    : sweeps per group and outer with ``inner="sweep"`` (1; more only with cell-wise sources).
     cmfd_coarsening : "auto" (default) or b: the CMFD on blocks of b x b rhombi
                       (:class:`garnet._coarse_cmfd.AggregatedCMFD`), the layers
@@ -453,7 +462,8 @@ class TriSN2D1DSolver:
                       ended with).
     cmfd_solver     : "lu" (default) or "mg", passed to the planar solver's
                       CMFD solver factory (the CMFD is 3D here).
-    sweep           : "levels" (default) or "fused", the planar solver's
+    sweep           : "auto" (default: "fused" on the GPU, "levels" on the
+                      CPU), "levels" or "fused", the planar solver's
                       level-sweep implementation (levels engine only;
                       :mod:`garnet._fused_sweep`).
 
@@ -483,7 +493,7 @@ class TriSN2D1DSolver:
                  inner: str = "auto", inner_sweeps: int = 1, cmfd_solver: str = "lu",
                  cmfd_eigen: str = "wielandt", cmfd_shift: float = 0.03,
                  cmfd_precond: str = "auto", cmfd_options: dict | None = None,
-                 sweep: str = "levels", axial_solver: str = "diffusion",
+                 sweep: str = "auto", axial_solver: str = "diffusion",
                  axial_drift_relaxation: float | str = "auto",
                  axial_discretization: str = "fd", nodal_sweeps: int = 3,
                  nodal_updates: int = 1, nodal_transverse: str = "quadratic",
@@ -633,8 +643,15 @@ class TriSN2D1DSolver:
                  graphs=graphs, scattering_order=scattering_order,
                  quadrature_check=quadrature_check, dsa_rtol=dsa_rtol,
                  dsa_maxiter=dsa_maxiter, sweep=sweep))
-        if (self.inner == "sweep" and self.inner_sweeps > 1
-                and self.planar.scheme == "scb" and self.planar.scb_form == "corner"):
+        corner = (getattr(self.planar, "scheme", None) == "scb"       # not Cartesian planes
+                  and self.planar.scb_form == "corner")
+        if corner and self.inner == "si":           # lagged coupling
+            if inner == "si":
+                raise ValueError("scb_form='corner' keeps the leakage of the corners' "
+                                 "deviation from the cell flux inside the within-group "
+                                 "solve, which needs inner='krylov' (or 'sweep')")
+            self.inner = "krylov"
+        if self.inner == "sweep" and self.inner_sweeps > 1 and corner:
             # the axial leakage is explicit in a plain sweep: on thin leaky layers
             # (C5G7 minicore, 7 groups) one amplifies an error 3.3 times, the CMFD
             # corrects cell means only, and the corner shape diverged
@@ -869,7 +886,7 @@ class TriSN2D1DSolver:
         fac = (self._dsa3d_factor(g) if p.acceleration in ("dsa", "dsa-gmres")
                else None)
         tol = min(tol, 1e-4)
-        couple = self._neighbour_coupling(g, xp)       # N x, the axial in-flow
+        couple = self._group_coupling(g, xp)           # N x, the axial in-flow
         if not p._aniso:
             def sweep(src):
                 if levels:
@@ -923,6 +940,26 @@ class TriSN2D1DSolver:
         x = asnumpy(x)
         return x[:N].copy(), x[N:].reshape(J, N).copy()
 
+    def _group_coupling(self, g, xp):
+        """The part of x -> -L_z x that the within-group solve of cell fluxes
+        holds: all of it with the implicit coupling, nothing with the lagged
+        one, whose leakage is a source of the outer. (Until 2026-12-30 the
+        Krylov solve held it in both cases: with ``axial_coupling="lagged",
+        inner="krylov"`` it counted twice, and a wrong k came out as converged.)"""
+        if self.axial_coupling == "implicit":
+            return self._neighbour_coupling(g, xp)
+        return xp.zeros_like
+
+    def _corner_group_coupling(self, g):
+        """:meth:`_group_coupling` on the corners. With the lagged coupling the
+        leakage of the corners' deviation from the cell flux stays in the group
+        solve; its cell mean is zero."""
+        couple = self._corner_couple(g)
+        if self.axial_coupling == "implicit":
+            return couple
+        p = self.planar
+        return lambda x: couple(x - p._corner_spread(p._corner_mean(x)))
+
     def _corner_couple(self, g):
         """:meth:`_neighbour_coupling` on the corner fluxes (K nc,): every
         corner of a triangle is a column of its own under the axial operator
@@ -950,7 +987,7 @@ class TriSN2D1DSolver:
         from .linalg import fgmres
         p = self.planar
         xp, n = p._cxp, q.size
-        c0, couple = p._cfield(p.ss_self[g]), self._corner_couple(g)
+        c0, couple = p._cfield(p.ss_self[g]), self._corner_group_coupling(g)
         fac = (self._dsa3d_factor(g) if p.acceleration in ("dsa", "dsa-gmres") else None)
         J = len(p._mom_l) if p._aniso else 0
         selfl = [(j, p._cfield(p._scat_l[l - 1][g][g])) for j, l in enumerate(p._mom_l)
@@ -995,7 +1032,9 @@ class TriSN2D1DSolver:
         capped PCG on the device (symmetric for uniform layers)."""
         if self._dsa3d[g] is None:
             p = self.planar
-            F = p._dsa_matrix(g) + self._axial_matrix(g)
+            F = p._dsa_matrix(g)
+            if self.axial_coupling == "implicit":
+                F = F + self._axial_matrix(g)
             self._dsa3d[g] = p._make_diff_solver(F.tocsr(), symmetric=True)
         return self._dsa3d[g]
 
@@ -1277,7 +1316,11 @@ class TriSN2D1DSolver:
 
         ``relaxation`` (0 < w <= 1) under-relaxes the flux from which the
         planes' axial leakage is evaluated: phi_L <- phi_L + w (phi - phi_L).
-        It changes the path, not the fixed point."""
+        It changes the path, not the fixed point, and rarely helps: w = 0.5
+        takes 50 outers for 6 (5 cm layers, cell form) and diverges on 2.5 cm
+        layers with the corner form, where w = 1 converges. Lagged SP3
+        leakage diverges on layers of 2.5 cm (cell form) and 1.25 cm (both);
+        the implicit coupling (the default) has no such limit."""
         if not 0.0 < relaxation <= 1.0:
             raise ValueError("relaxation must be in (0, 1]")
         drift = getattr(self, "delayed_drift", None)
@@ -1383,9 +1426,8 @@ class TriSN2D1DSolver:
             for _ in range(self.inner_sweeps if single else 1):
                 q = (p._corner_external(g, fission, chi, scat)
                      + p._cfield(p.ss_self[g]) * p._cphi[g])
-                if leak[g] is None:
-                    q = q + self._corner_couple(g)(p._cphi[g])
-                else:
+                q = q + self._corner_group_coupling(g)(p._cphi[g])
+                if leak[g] is not None:
                     q = q + leak[g]
                 S = p._corner_moment_source(g, exclude_self=False) if p._aniso else None
                 phi, mom, psi = p._corner_sweep(g, q, S)

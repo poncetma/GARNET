@@ -120,3 +120,26 @@ def test_no_engine_signature_says_cpu():
                 HybridSNDiffusionSolver, HybridTriSNDiffusionSolver, TransientSNSolver):
         default = inspect.signature(cls.__init__).parameters.get("device")
         assert default is None or default.default == "auto", cls.__name__
+
+
+def test_the_default_sweep_follows_the_device(monkeypatch):
+    """sweep="auto" is "fused" for the levels engine on a GPU, "levels" on the
+    CPU (2026-12-30: 1.4 to 5.5 times faster on whole corner-form cases). The
+    GPU is imitated by an array module that is not NumPy's own object.
+    (Break: the former default "levels" fails the second half.)"""
+    import types
+    from garnet import tri_sn
+    from garnet.sn2d1d_stepper import _PLANAR_DEFAULTS
+    assert _PLANAR_DEFAULTS["sweep"] == "auto"           # the 2D/1D transient's planes
+    build = {"tri-sn": lambda s: s, "tri-2d1d": lambda s: s.planar}
+    for name, inner in build.items():
+        for engine in ("lu", "levels"):
+            assert inner(BUILD[name](engine=engine, device="cpu")).sweep == "levels", name
+    other = types.ModuleType("not_numpy")
+    other.__dict__.update({k: v for k, v in np.__dict__.items() if not k.startswith("__")})
+    monkeypatch.setattr(tri_sn, "get_backend", lambda device: other)
+    for name, inner in build.items():
+        assert inner(BUILD[name](engine="levels", device="cpu")).sweep == "fused", name
+        assert inner(BUILD[name](engine="levels", device="cpu", sweep="levels")).sweep == "levels"
+    with pytest.raises(ValueError, match="'auto', 'levels' or 'fused'"):
+        BUILD["tri-sn"](sweep="wavefront")

@@ -116,13 +116,17 @@ class _CornerWork(NamedTuple):
 
 
 class _LazyBufs(dict):
-    """Sweep buffers; the levels engine's ("IF", "work") are created by the
-    solver's lazy table builder on first access (see ``_setup_levels``)."""
+    """Sweep buffers; the levels engine's "work" is created by the solver's
+    lazy table builder on first access (see ``_setup_levels``), "IF" alone by
+    ``new_if`` (the fused sweep reads it without the level tables)."""
 
-    ensure = None
+    ensure = new_if = None
 
     def __missing__(self, key):
-        if key in ("IF", "work") and self.ensure is not None:
+        if key == "IF" and self.new_if is not None:
+            self["IF"] = self.new_if()
+            return dict.__getitem__(self, key)
+        if key == "work" and self.ensure is not None:
             self.ensure()
             if dict.__contains__(self, key):
                 return dict.__getitem__(self, key)
@@ -455,8 +459,8 @@ class TriSNTransportSolver:
                     outers converge, so the stale LU becomes nearly exact: at
                     1e5 cells a 3-D LU costs ~30 s per group, a GMRES iteration
                     one LU solve (~0.1 s).
-    sweep         : levels engine only: "levels" (default) runs each
-                    dependency level as a chain of batched kernels from per-
+    sweep         : levels engine only. "auto" (default): "fused" on the GPU,
+                    "levels" on the CPU. "levels" runs each dependency level as a chain of batched kernels from per-
                     (direction, cell) tables; "fused" runs one CUDA thread
                     block per direction over its levels, building and solving
                     each cell's step or SCB block in registers
@@ -553,7 +557,7 @@ class TriSNTransportSolver:
                     three corners on those faces: second order, and an order
                     of magnitude closer on coarse meshes. Steady solves, forward
                     and adjoint, and transients, on triangles and prisms,
-                    both engines, P_L included; sweep="fused" refuses it.
+                    both engines and both sweeps, P_L included.
                     In a transient the precursors stay one value per cell and
                     are emitted with the shape of the present production.
     scattering_order : 0 (default) for isotropic scattering, whose total
@@ -610,7 +614,7 @@ class TriSNTransportSolver:
                  cmfd_split_material: bool = False, cmfd_two_level: int | str = "auto",
                  quadrature=None, quadrature_check: str = "raise",
                  axial_corners: int = 2, level_cache: str = "all",
-                 cmfd_reuse: int = 0, sweep: str = "levels",
+                 cmfd_reuse: int = 0, sweep: str = "auto",
                  cmfd_eigen: str = "power", cmfd_shift: float = 0.03,
                  cmfd_precond: str = "auto", cmfd_options: dict | None = None,
                  cmfd_coarsening: int | str = "auto", cmfd_coarsening_z: int = 1,
@@ -656,13 +660,12 @@ class TriSNTransportSolver:
             raise ValueError("scb_form must be 'cell' or 'corner'")
         if scb_form == "corner" and scheme != "scb":
             raise ValueError("scb_form='corner' needs scheme='scb'")
-        if scb_form == "corner" and sweep == "fused":
-            raise ValueError("sweep='fused' has no corner form: pass scb_form='cell' or "
-                             "scheme='step', or use sweep='levels'")
         self.scb_form = scb_form
         self._corner = scb_form == "corner"
+        if sweep == "auto":
+            sweep = "fused" if engine == "levels" and self.xp is not np else "levels"
         if sweep not in ("levels", "fused"):
-            raise ValueError("sweep must be 'levels' or 'fused'")
+            raise ValueError("sweep must be 'auto', 'levels' or 'fused'")
         if sweep == "fused" and engine != "levels":
             raise ValueError("sweep='fused' runs on engine='levels'")
         self.sweep = sweep
@@ -728,6 +731,7 @@ class TriSNTransportSolver:
         self.acceleration = acceleration
         self.outer_acceleration = outer_acceleration
         self.max_inner = max_inner
+        self._krylov_groups = set()
         # CUDA graph capture of the level sweep. On by default: replay is never
         # slower than launching the same kernels individually, and it is a large
         # win on small grids. Exposed so the claim is measurable rather than
@@ -1713,7 +1717,6 @@ class TriSNTransportSolver:
                                            xp.asarray(nbr_f[p].astype(i32)),
                                            xp.asarray(coef[p])))
                 self._levels = lv
-                self._bufs["IF"] = xp.zeros((M * K, 3))
                 self._bufs["work"] = [
                     _CornerWork(xp.zeros((n, 3, 2)), xp.zeros((n, 3)), xp.zeros(n),
                                 xp.zeros((n, 3)), self._reduce_buf((n, 3, 3)),
@@ -1747,6 +1750,7 @@ class TriSNTransportSolver:
                 w3col=xp.asarray(self.w[:, None] / 3.0),
                 w3vec=xp.asarray(self.w / 3.0))
             self._ac_dev = xp.asarray(ac)
+            self._bufs.new_if = lambda: xp.zeros((M * K, 3))
             self._bufs["phiN"] = xp.zeros(N)          # full-N device phi scatter
             if self._aniso:                            # per-(ordinate, cell) source
                 self._bufs["rhs_ang"] = xp.zeros(M * K)
@@ -2030,7 +2034,7 @@ class TriSNTransportSolver:
             coarse = coarse * -(-shape[3] // bz) + idx[3] // bz
         return np.where(np.asarray(self._act_flat).reshape(shape), coarse, -1).ravel()
 
-    def _run_fused(self, g):
+    def _run_fused(self, g, iface=False):
         """The fused sweep (garnet._fused_sweep): one block per direction walks
         its levels, cell blocks built and solved in registers; then the same
         flux reductions as ``_run_levels`` on the same buffers."""
@@ -2053,7 +2057,9 @@ class TriSNTransportSolver:
             return
         per_dir = bool(self._aniso)
         src = bufs["rhs_ang"] if per_dir else bufs["rhs"]
-        self._fused.run(g, psi, src, per_dir)
+        self._fused.run(g, psi, src, per_dir, bufs["IF"] if iface else None)
+        if self._corner:                         # _corner_sweep reduces psi
+            return
         K = self._scb["K"]
         _corner_sum(xp, psi, self.M, K, self._scb.get("nc", 3), bufs["mk"])
         if self._fused_reduce:
@@ -2078,8 +2084,8 @@ class TriSNTransportSolver:
         sweep; only the input buffers' contents change). Any capture failure
         falls back permanently to the plain loop."""
         xp = self.xp
-        if self.sweep == "fused" and not iface:
-            self._run_fused(g)
+        if self.sweep == "fused":
+            self._run_fused(g, iface)
             return
         if xp is np or not self.graphs:
             self._run_levels(g, iface)
@@ -3505,6 +3511,51 @@ class TriSNTransportSolver:
             self._corner_time_source(g, psi_old))
         return self._corner_mean(phi), psi.reshape(self.M, self._scb["K"], self._nco)
 
+    #: groups whose DSA iteration was slow once: GMRES from the start since
+    #: (made per solver in __init__)
+    _krylov_groups = None
+    #: DSA source iteration goes over to GMRES when an iteration (from the
+    #: fourth on) keeps more than this share of the change before it
+    KRYLOV_RATE = 0.5
+
+    def _slow_dsa(self, fac, change, previous, inner):
+        """DSA source iteration too slow to go on with. On thick prisms (20 cm
+        layers, 0.4 /cm) it does not contract at all: a group solve took 269
+        sweeps, the last ones without DSA, for 50 with GMRES (2026-12-30)."""
+        return (fac is not None and previous is not None and inner >= 3
+                and change > self.KRYLOV_RATE * previous)
+
+    def _corner_krylov(self, g, q, ss, S_ext, selfl, q_time, phi, mom, fac, tol):
+        """The within-group problem of the corner form by GMRES, the DSA
+        correction as preconditioner: (I - T) x = sweep of the fixed source,
+        x the corner fluxes and, with P_L, their higher moments."""
+        from .linalg import fgmres
+        xp, n = self._cxp, q.size
+        J = 0 if S_ext is None else S_ext.shape[0]
+
+        def sweep(source, S, time_source=None):
+            f, m, _ = self._corner_sweep(g, source, S, time_source)
+            return f if not J else xp.concatenate([f, m.ravel()])
+
+        def apply(x):
+            S = None
+            if J:
+                S, m = xp.zeros((J, n)), x[n:].reshape(J, n)
+                for j, c in selfl:
+                    S[j] = c * m[j]
+            return x - sweep(ss * x[:n], S)
+
+        def precond(v):
+            out = v.copy()
+            out[:n] += self._corner_spread(xp.asarray(fac(self._corner_mean(ss * v[:n]))))
+            return out
+        x0 = phi if not J else xp.concatenate([phi, mom.ravel()])
+        # the moments are J more fields per basis vector: a shorter restart
+        x, _ = fgmres(apply, sweep(q, S_ext, q_time), x0, None, xp, rtol=tol,
+                      maxiter=self.max_inner, precond=precond, restart=10 if J else 30,
+                      raise_on_fail=False)
+        return x[:n].copy(), (x[n:].reshape(J, n).copy() if J else mom)
+
     def _t_solve_group_corner(self, g, qext, psi_old, tol, phi0, state):
         """:meth:`t_solve_group` in the corner form, both engines: DSA source
         iteration on the corners with the time source held fixed."""
@@ -3534,8 +3585,11 @@ class TriSNTransportSolver:
                 S[j] += c * mom[j]
             return S
         fac = self._dsa_factor(g) if self.acceleration == "dsa" else None
-        prev, bad = None, 0
-        for _ in range(self.max_inner):
+        prev, start = None, 0
+        if fac is not None and g in self._krylov_groups:
+            phi, mom = self._corner_krylov(g, q, ss, S_ext, selfl, q_time, phi, mom, fac, tol)
+            start = self.max_inner
+        for inner in range(start, self.max_inner):
             half, mom_new, _ = self._corner_sweep(g, q + ss * phi, moments(mom), q_time)
             new = half
             if fac is not None:
@@ -3548,11 +3602,12 @@ class TriSNTransportSolver:
             phi, mom = new, mom_new
             if d <= tol * scale:
                 break
-            if fac is not None:                  # the same watchdog as the cell form
-                bad = bad + 1 if prev is not None and d > prev else 0
-                if bad >= 3:
-                    fac = None
-                prev = d
+            slow = self._slow_dsa(fac, d, prev, inner)
+            prev = d
+            if slow:
+                self._krylov_groups.add(g)
+                phi, mom = self._corner_krylov(g, q, ss, S_ext, selfl, q_time, phi, mom, fac, tol)
+                break
         # an angular flux consistent with the converged flux: psi_old of the next step
         _, mom, psi = self._corner_sweep(g, q + ss * phi, moments(mom), q_time)
         self._cphi[g], self._cmom[g] = phi, mom
@@ -3600,8 +3655,11 @@ class TriSNTransportSolver:
             selfl = [(j, self._cfield(self._scat_l[l - 1][g][g]))
                      for j, l in enumerate(self._mom_l) if self._scat_l[l - 1][g][g] is not None]
         phi, mom = self._cphi[g], self._cmom[g] if aniso else None
-        prev, bad = None, 0
-        for _ in range(self.max_inner):
+        prev, start = None, 0
+        if fac is not None and g in self._krylov_groups:
+            phi, mom = self._corner_krylov(g, q, ss, S_ext, selfl, None, phi, mom, fac, tol)
+            start = self.max_inner
+        for inner in range(start, self.max_inner):
             if aniso:
                 S = S_ext.copy()
                 for j, c in selfl:
@@ -3615,11 +3673,12 @@ class TriSNTransportSolver:
             phi, mom = new, mom_new
             if d <= tol * scale:
                 break
-            if fac is not None:                  # the same watchdog as the cell form
-                bad = bad + 1 if prev is not None and d > prev else 0
-                if bad >= 3:
-                    fac = None
-                prev = d
+            slow = self._slow_dsa(fac, d, prev, inner)
+            prev = d
+            if slow:
+                self._krylov_groups.add(g)
+                phi, mom = self._corner_krylov(g, q, ss, S_ext, selfl, None, phi, mom, fac, tol)
+                break
         self._cphi[g] = phi
         if aniso:
             self._cmom[g] = mom

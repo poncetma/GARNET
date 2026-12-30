@@ -202,8 +202,6 @@ def test_refusals(core):
         _solver(reactor, scb_form="linear")
     with pytest.raises(ValueError, match="scheme='scb'"):
         _solver(reactor, scheme="step")
-    with pytest.raises(ValueError, match="corner form"):
-        _solver(reactor, engine="levels", sweep="fused")
     result = _solver(reactor, engine="levels").solve()
     k = reactor.steady("sn", device="cpu", transport=SN(scheme="scb"),
                        solver_kwargs={"scb_form": "corner"}).k_eff
@@ -224,3 +222,48 @@ def test_gpu(core, order, graphs):
                               device=device).solve(tol_k=1e-9, tol_source=1e-8).k_eff
          for device in ("cpu", "gpu")]
     assert k[1] == pytest.approx(k[0], rel=1e-8)
+
+
+def _thick_block(ratio=0.999):
+    """Graphite-like prisms, 8 cm side and 20 cm high, one group with a fixed source."""
+    from garnet import Material, TriGrid
+    m = Material(diffusion=[1 / 1.2], sigma_a=[0.4 * (1 - ratio)],
+                 nu_sigma_f=[0.4 * (1 - ratio)], sigma_s=[[0.0]], total=[0.4])
+    s = TriSNTransportSolver(TriGrid((4, 4, 2, 4), 8.0, height=80.0), [m],
+                             np.zeros((4, 4, 2, 4), int), n_polar=2, n_azi=4, scheme="scb",
+                             engine="levels", device="cpu")
+    return s, s._corner_spread(np.random.default_rng(0).uniform(0.5, 1.0, s.N))
+
+
+def _group_solve(s, q, tol):
+    s._corner_start([np.zeros(s.N)])
+    n = s._sweep_count
+    x = s._solve_group_corner(0, np.zeros_like(q), s.chi, s.scatter, tol, extra=q)
+    return x, s._sweep_count - n
+
+
+def test_thick_prisms_go_over_to_gmres(monkeypatch):
+    """DSA source iteration does not contract on 20 cm layers. With GMRES the
+    group solve takes 45 sweeps and ends 5e-7 off (until 2026-12-30: 269
+    sweeps, 2e-5 off). The tight solution is checked on
+    its own equation, phi = sweep(q + Sigma_s phi).
+    Broken: without the hand-over the iteration diverges."""
+    s, q = _thick_block()
+    x, sweeps = _group_solve(s, q, 1e-6)
+    assert s._krylov_groups == {0} and sweeps < 80
+    tight, _ = _group_solve(s, q, 1e-11)
+    phi = s._cphi[0]
+    left = s._corner_sweep(0, q + s._cfield(s.ss_self[0]) * phi)[0] - phi
+    assert np.max(np.abs(left)) < 1e-10 * np.max(phi)
+    np.testing.assert_allclose(x, tight, rtol=5e-6)
+    monkeypatch.setattr(TriSNTransportSolver, "KRYLOV_RATE", 1e300)
+    s, q = _thick_block()
+    s.max_inner = 100
+    bad, _ = _group_solve(s, q, 1e-6)
+    assert not np.max(np.abs(bad / tight - 1)) < 1e-2
+
+
+def test_a_fast_group_solve_stays_with_the_dsa_iteration():
+    s, q = _thick_block(ratio=0.3)
+    _group_solve(s, q, 1e-8)
+    assert not s._krylov_groups

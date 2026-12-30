@@ -141,3 +141,12 @@ def test_without_the_step_cmfd_the_source_is_iterated_per_corner(monkeypatch):
     cells = step()
     assert good.step_iterations[0] <= 30 and cells.step_iterations[0] >= 40
     assert good.power[-1] == pytest.approx(cells.power[-1], rel=1e-8)
+
+
+def test_the_fused_sweep_takes_the_same_steps():
+    """The time source reaches the fused sweep per direction and corner. On NumPy
+    its Python form runs, slowly: one step."""
+    a, b = (_run(_core(DELAYED, "sn"), engine="levels", steps=1,
+                 solver_kwargs=dict(sweep=sweep)) for sweep in ("levels", "fused"))
+    assert a[-1] > 1.01
+    np.testing.assert_allclose(b, a, rtol=1e-11)

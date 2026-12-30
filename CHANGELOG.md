@@ -357,6 +357,16 @@ The work plan and its rationale are in
 
 ### Changed
 
+- **Triangular S_N and 2D/1D use the fused sweep on GPUs by default**
+  (`sweep="auto"`): same results, 1.4 to 5.5 times faster on whole corner-form
+  cases and less memory on most. The fused sweep now has the corner form of
+  SCB. `sweep="levels"` keeps the former one; the CPU is unchanged
+  ([docs](docs/fused_sweep.md)).
+- **Slow group solves of the corner form go over to GMRES** (triangular S_N,
+  steady and transient, isotropic and P_L): when the DSA iteration keeps more
+  than half of the change, as on thick prisms, where it did not contract. A
+  group solve on 20 cm layers takes 41-45 sweeps instead of 207-269.
+
 - **One outer iteration for every steady k solve** (`garnet._eigen_driver`):
   diffusion, SP_N, SDP_N, S_N on every grid and 2D/1D. The former loop of each
   solver is gone. k agrees to the tolerance of the solve; at default tolerances
@@ -900,6 +910,14 @@ The work plan and its rationale are in
   each legacy module had a same-named module in the main suite.
 
 ### Fixed
+
+- **2D/1D `axial_coupling="lagged"` on triangles:** with the corner form of SCB
+  (the default) it diverged on thin layers (2.5 cm on a small leaky core); with
+  `inner="krylov"`, in either form, the axial leakage was counted twice and a
+  wrong k was returned as converged (0.275 for 0.367). Both now give the k of
+  the implicit coupling, the default, which was never affected. With the
+  corner form `inner="si"` is refused
+  (tests/verification/test_tri_2d1d_corner_form.py).
 
 - **Monolithic diffusion steps that run out of GMRES iterations** raise
   `StepNotConverged` like every other step, so an adaptive march retries them

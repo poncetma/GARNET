@@ -79,6 +79,25 @@ def test_every_path_has_the_same_answer(prisms, kw):
     assert k == pytest.approx(b.k_eff, rel=2e-9)
 
 
+@pytest.mark.parametrize("axial,dz", [("diffusion", 1.25), ("diffusion", 5.0), ("sp3", 5.0)])
+@pytest.mark.parametrize("form", ["cell", "corner"])
+def test_the_lagged_leakage_on_thin_layers(axial, dz, form):
+    """The same k as with the implicit coupling. Until 2026-12-30 the corner
+    form diverged at 2.5 cm (the leakage of the corners' deviation from the
+    cell flux was lagged too), and inner="krylov" counted the leakage twice:
+    converged at k 0.275 for 0.367 (cell form, 5 cm)."""
+    lattice = _lattice(2, 4)
+    lattice.extrude(4 * dz, 4, boundary="vacuum")
+    reactor = lattice.build()
+    k = _steady(reactor, axial, scb_form=form).k_eff
+    for inner in ("auto", "krylov"):
+        r = _steady(reactor, axial, scb_form=form, axial_coupling="lagged", inner=inner)
+        assert r.converged and r.k_eff == pytest.approx(k, rel=2e-9)
+    if form == "corner":
+        with pytest.raises(ValueError, match="deviation"):
+            _steady(reactor, axial, scb_form=form, axial_coupling="lagged", inner="si")
+
+
 def test_broken_the_leakage_of_the_cell_and_the_cell_form(prisms, monkeypatch):
     reactor, _, b = prisms
     assert abs(_steady(reactor, scb_form="cell").k_eff / b.k_eff - 1.0) > 1e-3

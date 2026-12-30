@@ -1,6 +1,6 @@
 """GPU time per transport sweep: the levels engine against the fused sweep.
 
-    python -m tools.fused_sweep_bench [case ...] [repeat=N] [out=FILE]
+    python -m tools.fused_sweep_bench [case ...] [repeat=N] [out=FILE] [form=cell|corner]
 
 Cases (default all): ``r32`` -- the 2-D pin-resolved HP-MR at refine 32 of the
 drum-rotation references (SCB, P2, n_polar 4, n_azi 16; 670k triangles),
@@ -10,7 +10,8 @@ tools/moc_vs_sn_sweep_bench.py (refine 8, n_polar 2, n_azi 16; step and SCB,
 P0). Each sweep is one group with the anisotropic source path where P2
 applies (``_sweep_aniso_dev``), else ``_sweep_dev``; the fused angular flux is
 checked against the levels one before timing. Mean of ``repeat`` sweeps after
-a warm-up, synchronized.
+a warm-up, synchronized. ``form``: the SCB form (default corner, the solver's); the
+corner form sweeps P0, with a source per corner.
 """
 
 from __future__ import annotations
@@ -41,7 +42,10 @@ def _pair(make, cp, repeat, label, aniso):
         rng = np.random.default_rng(0)
         src = cp.asarray(rng.uniform(0.1, 1.0, s.N) * s._act_flat)
         g = s.G - 1
-        if aniso:
+        if s._corner:
+            q = cp.asarray(rng.uniform(0.1, 1.0, s._scb["K"] * s._nco))
+            fn = (lambda s=s, q=q, g=g: s._corner_sweep(g, q))
+        elif aniso:
             ang = cp.asarray(rng.normal(scale=0.02, size=(s.M, s.N)))
             fn = (lambda s=s, src=src, ang=ang, g=g: s._sweep_aniso_dev(g, src, ang))
         else:
@@ -54,7 +58,7 @@ def _pair(make, cp, repeat, label, aniso):
         dt = _time(fn, cp, repeat)
         cells = int(s._act_flat.sum())
         pool = cp.get_default_memory_pool().total_bytes() / 2**30
-        rows.append(dict(case=label, sweep=sweep, ms_per_sweep=1e3 * dt,
+        rows.append(dict(case=label, form=s.scb_form, sweep=sweep, ms_per_sweep=1e3 * dt,
                          ns_per_update=1e9 * dt / (cells * s.M), cells=cells,
                          directions=int(s.M), first_sweep_s=t_first, pool_GB=pool))
         del s
@@ -73,7 +77,7 @@ def main(argv):
     import cupy as cp
     from garnet.tri_sn import TriSNTransportSolver
     warnings.filterwarnings("ignore")
-    opts = dict(repeat="10", out="fused_sweep_bench.json")
+    opts = dict(form="corner", repeat="10", out="fused_sweep_bench.json")
     cases = []
     for a in argv:
         if "=" in a:
@@ -93,7 +97,7 @@ def main(argv):
                 return TriSNTransportSolver(
                     p.grid, p.materials, p.material_map, active=p.active,
                     mix_material=p.mix_material, mix_weight=p.mix_weight, n_polar=4,
-                    n_azi=16, bc="vacuum", scheme="scb", scb_form="cell", device="gpu", engine="levels",
+                    n_azi=16, bc="vacuum", scheme="scb", scb_form=opts["form"], device="gpu", engine="levels",
                     scattering_order=2, sweep=sweep, lu_cache="group")
             rows += _pair(make, cp, repeat, "r32-2d-scb-P2", True)
         elif case == "3d":
@@ -104,7 +108,7 @@ def main(argv):
                 return TriSNTransportSolver(
                     p.grid, p.materials, p.material_map, active=p.active,
                     mix_material=p.mix_material, mix_weight=p.mix_weight, n_polar=2,
-                    n_azi=16, bc="vacuum", scheme="scb", scb_form="cell", device="gpu", engine="levels",
+                    n_azi=16, bc="vacuum", scheme="scb", scb_form=opts["form"], device="gpu", engine="levels",
                     scattering_order=2, sweep=sweep, level_cache="group",
                     lu_cache="group")
             rows += _pair(make, cp, repeat, "r8-nz20-3d-scb6-P2", True)
@@ -117,7 +121,7 @@ def main(argv):
                     return TriSN2D1DSolver(
                         p.grid, p.materials, p.material_map, active=p.active,
                         mix_material=p.mix_material, mix_weight=p.mix_weight,
-                        n_polar=2, n_azi=16, scheme=scheme, scb_form="cell", device="gpu",
+                        n_polar=2, n_azi=16, scheme=scheme, scb_form=opts["form"] if scheme == "scb" else None, device="gpu",
                         axial_bc="vacuum", sweep=sweep).planar
                 rows += _pair(make, cp, repeat, f"planes20-{scheme}-P0", False)
         else:

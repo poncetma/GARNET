@@ -1,6 +1,7 @@
 # Fused S_N sweep and Wielandt CMFD for the triangular / prism solver
 
-Date: 28 November 2026 (Takeda setup and current folds added the same day). Status: **implemented and verified (CPU and GH200);
+Date: 28 November 2026 (Takeda setup and current folds added the same day; corner form
+of SCB and GPU default, 30 December 2026). Status: **implemented and verified (CPU and GH200);
 refine-32 references reproduced; 3D demo done**.
 
 Follows the [MOC assessment](sn_2d1d_moc_assessment.md), which measured the
@@ -32,8 +33,11 @@ module `garnet._fused_sweep`):
   stacked planes of the 2D/1D solver) get separate blocks.
 - The angular flux keeps the levels engine's layout, so moments, currents,
   DSA and CMFD are unchanged. Sources: the shared cell source or the
-  per-direction one (P_L scattering, transients). The hybrid interface source
-  falls back to the levels engine.
+  per-direction one (P_L scattering, transients), and one per corner (corner
+  form of SCB, the hybrid's interface source).
+- **Default on GPUs** since 30 December 2026: `sweep="auto"` is the fused sweep
+  on a GPU and the levels engine on the CPU, where the fused sweep is a NumPy
+  reference form.
 
 **Wielandt CMFD** for the triangular / prism solver
 (`cmfd_eigen="wielandt"`, default `"power"`): the device-assembled,
@@ -59,6 +63,25 @@ residual, a failed solve retried with a 10 times larger shift.
 
 The 2D/1D tests also pass with `sweep="fused"` and its stacked planes split
 into their independent regions.
+
+## Corner form of SCB (30 December 2026)
+
+The corner form holds the source on every corner and puts the mean of the
+triangle's three corners on the internal faces. Forward and adjoint, 2-D and
+prisms, P0 and P_L agree with the levels engine to round-off; three broken
+variants miss by 0.095 to 0.83 against a limit of 1e-12. GH200, job of request
+0243 (`tools/fused_sweep_bench.py form=corner`):
+
+| Corner form | levels | fused | ratio |
+|---|---|---|---|
+| one sweep, 2D/1D planes | 38.0 ms | 1.63 ms | 23 |
+| one sweep, 3-D, six corners, P2 | 150 ms | 19.4 ms | 7.7 |
+| Takeda model 1 case 1, 2D/1D SP3, 10 rows | 98 s | 18 s | 5.5 |
+| HP-MR prisms, transient | 430 s | 283 s | 1.5 |
+| HP-MR 2D/1D, steady | 118 s | 78 s | 1.5 |
+| HP-MR 2-D, transient | 115 s | 83 s | 1.4 |
+
+The eigenvalues of each pair are the same.
 
 ## Sweep cost (GH200, one group, mean of 10 sweeps)
 
