@@ -155,7 +155,7 @@ def node_model(spec: str, angle: float, device: str = "auto", pin_xy=None,
             mats, cells = q.solver_materials(materials, z.region_map, z.mix_region_map)
             res = UnstructuredDiffusionSolver(q.mesh, mats, cells, q.alpha_boundary,
                                               device=device).solve(
-                flux0=last["state"], k_guess=last["k"], **TIGHT)
+                initial_flux=last["state"], k_guess=last["k"], **TIGHT)
             flux = asnumpy(res.flux)
             last["state"], last["k"] = flux, res.k_eff
             return flux, res.k_eff

@@ -101,8 +101,9 @@ def test_c5g7_homogenized_example_reproduces_its_record(monkeypatch):
     for m, row in rows.items():
         # the SP3 record is the dedicated block; the model's "sp3" is the
         # U-form since 2026-12-15, the same discretization converged on its
-        # own (2.3e-9 apart, GH200 job 939030)
-        assert out["k"][m] == pytest.approx(row["k"], abs=5e-9 if m == "sp3" else 1e-9)
+        # own. The record's outers stopped 7e-9 (SP3) and 3e-9 (SDP3) short of
+        # the converged k; since 2026-12-29 they stop within 1.5e-9 of it
+        assert out["k"][m] == pytest.approx(row["k"], abs=1e-8)
     # MCNP 1.18655: SP3 -42.8 pcm, SDP3 -6.7 pcm at this mesh (record,
     # tables/c5g7_homogenized.tex: -44 / -8 with zero flux; a cancellation, the
     # mesh limits are +196 / +223 pcm).
@@ -248,7 +249,8 @@ def test_anl7416_8a1_example_reproduces_its_record(monkeypatch):
                   if r["refine"] == 2)
     ex = _example("anl7416_8a1")
     out = ex.run(2, 0.04)
-    assert out["k0"] == pytest.approx(rec["k0"], abs=1e-9)
+    # the record stopped 6e-9 short of the converged k0 (2026-12-29)
+    assert out["k0"] == pytest.approx(rec["k0"], abs=1e-8)
     # Measured against the record (2026-12-04): |dP| <= 4.3e-5 (at 3 s).
     for t, p in out["power"].items():
         assert p == pytest.approx(rec["at_ref"][str(t)], abs=1e-4)

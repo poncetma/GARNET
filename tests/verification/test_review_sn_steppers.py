@@ -21,6 +21,7 @@ Each test records the deliberate break that made it fail (checked
 import numpy as np
 import pytest
 
+from garnet._eigen_driver import StallGuard
 from garnet import (SN2D1D, Grid, HexLattice, Kinetics, Material, TimeControl,
                     TransientSNSolver)
 from garnet.sn import SNTransportSolver
@@ -268,7 +269,7 @@ def test_cartesian_cmfd_converges_on_optically_thick_cells():
     1.11 and 1.28 after 300 outers) where plain power iteration converges
     (k 1.19641919 in 105 outers at tol 1e-11). The stalled CMFD is now
     switched off and the outers finish with Anderson mixing: 39 outers.
-    Broken (no switch, CMFD_STALL infinite): not converged in 150 outers,
+    Broken (no switch): not converged in 150 outers,
     k 1.11."""
     s = _thick(3, 20.0, 0.3)
     r = s.solve(tol_k=1e-8, tol_source=1e-7, max_outer=150)
@@ -276,16 +277,16 @@ def test_cartesian_cmfd_converges_on_optically_thick_cells():
     assert r.k_eff == pytest.approx(1.1964191913, abs=2e-8)
 
 
-def test_cartesian_cmfd_unchanged_where_it_converges():
+def test_cartesian_cmfd_unchanged_where_it_converges(monkeypatch):
     """An ordinary case (10 x 10 cells of tau = 2, c = 0.9) never trips the
     guards, so it is the former iteration bit for bit (12 outers). Broken
     (the drift check rejecting every iterate): 18 outers, 18 rejected CMFD
-    steps. (CMFD_STALL = 1 does not trip it: every outer here sets a new
+    steps. (A limit of 1 does not trip it: every outer here sets a new
     smallest change.)"""
     a = _thick(10, 2.0, 0.9)
     ra = a.solve(tol_k=1e-8, tol_source=1e-7)
     b = _thick(10, 2.0, 0.9)
-    b.CMFD_STALL = 10**9
+    monkeypatch.setattr(StallGuard, "__call__", lambda self, error: False)
     b._cmfd_drift_defined = lambda p: True
     rb = b.solve(tol_k=1e-8, tol_source=1e-7)
     assert ra.converged and a.cmfd_switched_off is None and a.cmfd_undefined_drift == 0

@@ -1,6 +1,6 @@
-"""Reference answers of every steady k-eigenvalue loop, for the move to one driver.
+"""Reference answers of the steady k-eigenvalue solves, one small case per branch.
 
-    python tools/eigen_reference.py record OUT.npz [--device cpu|gpu] [--only TEXT] [--shared]
+    python tools/eigen_reference.py record OUT.npz [--device cpu|gpu] [--only TEXT]
     python tools/eigen_reference.py compare A.npz B.npz [--rtol R | --rounding]
 
 Each case is a small problem that reaches one branch of an outer loop (warm
@@ -34,14 +34,10 @@ from garnet.backend import asnumpy  # noqa: E402
 from garnet.mesh import UnstructuredDiffusionSolver  # noqa: E402
 from garnet.mesh_sn import MeshSNTransportSolver  # noqa: E402
 from garnet.sn import SNTransportSolver  # noqa: E402
-from garnet.solver import _PowerIterationSolver  # noqa: E402
 from garnet.sn_2d1d import TriSN2D1DSolver  # noqa: E402
 from garnet.tri import TriGrid  # noqa: E402
 from garnet.tri_sn import TriSNTransportSolver  # noqa: E402
 
-# the solvers that can run on the shared driver
-SHARED = (_PowerIterationSolver, UnstructuredDiffusionSolver, SNTransportSolver,
-          MeshSNTransportSolver, TriSNTransportSolver, TriSN2D1DSolver)
 CASES = {}
 
 
@@ -401,7 +397,7 @@ def gmsh_orthogonal(device):
 @case
 def gmsh_warm_start(device):
     _, first = _unstructured(device)
-    return _unstructured(device, dict(flux0=first.flux * 1.3, k_guess=first.k_eff))
+    return _unstructured(device, dict(initial_flux=first.flux * 1.3, k_guess=first.k_eff))
 
 
 @case
@@ -557,7 +553,7 @@ def mesh_sn_step_rejected(device):
 @case
 def mesh_sn_warm_start(device):
     _, first = _mesh_sn(device)
-    return _mesh_sn(device, dict(phi0=first.flux))
+    return _mesh_sn(device, dict(initial_flux=first.flux))
 
 
 # ------------------------------------------------------------- triangular S_N
@@ -600,7 +596,7 @@ _tri_family("tri_sn_max_outer", solve=dict(max_outer=3))
 @case
 def tri_sn_warm_start(device):
     _, first = _tri_sn(device)
-    return _tri_sn(device, dict(phi0=first.flux * 1.3))
+    return _tri_sn(device, dict(initial_flux=first.flux * 1.3))
 
 
 def _tri_rejected(device, form):
@@ -769,8 +765,6 @@ if __name__ == "__main__":
     p.add_argument("out")
     p.add_argument("--device", default="cpu")
     p.add_argument("--only", default="")
-    p.add_argument("--shared", action="store_true",
-                   help="with the shared driver (garnet._eigen_driver) where it is available")
     p = sub.add_parser("compare")
     p.add_argument("first")
     p.add_argument("second")
@@ -779,9 +773,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.command == "record":
         warnings.simplefilter("ignore", DeprecationWarning)
-        if args.shared:
-            for engine in SHARED:
-                engine._shared_eigen_driver = True
         record(args.out, args.device, args.only)
     else:
         sys.exit(1 if compare(args.first, args.second, args.rtol, args.rounding) else 0)

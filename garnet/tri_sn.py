@@ -58,12 +58,13 @@ from scipy.sparse.linalg import LinearOperator, factorized, gmres, splu
 
 from . import kernels
 from ._coarse_cmfd import CoarseGroupFactor, CoarseOuterMixer
+from ._arguments import renamed_argument
 from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnderson,
                             StoppingTest, coarse_tolerance)
 from .backend import asnumpy, get_backend, resolve_device
 from .capabilities import Unsupported, refuse
 from .materials import Material
-from .sn import (DEFAULT_N_POLAR, DEFAULT_N_POLAR_PRISMS, SNResult, _anderson,
+from .sn import (DEFAULT_N_POLAR, DEFAULT_N_POLAR_PRISMS, SNResult,
                  _cmfd_power, quadrature_2d, quadrature_3d)
 from .solver import Fields
 from .stencil import face_alpha, harmonic_mean
@@ -239,9 +240,7 @@ class _TriSNEngine(EigenEngine):
 
     The state is the cell fluxes ``phi`` (host, flat), with the higher moments
     ``mom`` (cell form, P_L) or the corner fluxes and moments, which ``p``
-    keeps and which follow the cell fluxes. Nothing is scaled: an accepted
-    CMFD sets the scale of flux and source together (``measure`` None), and
-    after the other outers the source alone has mean one."""
+    keeps and which follow the cell fluxes."""
 
     def __init__(self, solver, planar, phi):
         s, p = solver, planar
@@ -250,6 +249,7 @@ class _TriSNEngine(EigenEngine):
             [x[g].reshape(-1) for g in self.groups] for x in (p.nsf, p.chi, p.ss_self))
         self.scatter = [[None if x is None else x.reshape(-1) for x in row] for row in p.scatter]
         self.phi = self.before = phi
+        self.measure = float(p._act_flat.sum())
         self.corner = getattr(p, "_corner", False)
         self.aniso = p._aniso and not self.corner
         self.mom = [np.zeros((len(p._mom_l), p.N)) for _ in self.groups] if self.aniso else None
@@ -292,6 +292,16 @@ class _TriSNEngine(EigenEngine):
             ratio = np.divide(a, b, out=np.ones_like(b), where=np.abs(b) > 1e-300)
             self.mom[g] = self.mom[g] * ratio[None, :]
 
+    def scale(self, factor):
+        p = self.p
+        self.phi = [x * factor for x in self.phi]
+        if self.aniso:
+            self.mom = [x * factor for x in self.mom]
+        if self.corner:
+            p._cphi = [x * factor for x in p._cphi]
+            if p._aniso:
+                p._cmom = [x * factor for x in p._cmom]
+
     def change(self, factor):
         """Largest change of a group flux over the largest flux of the group,
         of the cells and of the corners."""
@@ -299,7 +309,8 @@ class _TriSNEngine(EigenEngine):
         if self.corner:
             self.p._corner_follow([asnumpy(x) for x in self.phi])
             pairs.append((self.p._cxp, self.p._cphi, self.corners_before))
-        return max(float(xp.max(xp.abs(a - b))) / max(float(xp.max(xp.abs(a))), 1e-30)
+        return max(float(xp.max(xp.abs(a * factor - b)))
+                   / max(float(xp.max(xp.abs(a))) * factor, 1e-30)
                    for xp, new, old in pairs for a, b in zip(new, old))
 
     def mix_coarse(self, source, error):
@@ -324,7 +335,7 @@ class _TriSNSolveEngine(_TriSNEngine):
     def __init__(self, solver, phi, drift):
         super().__init__(solver, solver, phi)
         s = solver
-        self.drift, self.active = drift, float(s._act_flat.sum())
+        self.drift = drift
         self.has_coarse = s.outer_acceleration == "cmfd"
         # thermal to fast for the adjoint (transposed transfers)
         self.order = list(self.groups)[::-1] if s.adjoint else list(self.groups)
@@ -339,7 +350,6 @@ class _TriSNSolveEngine(_TriSNEngine):
     def sweep(self, source, k, tol):
         s, t0 = self.solver, time.perf_counter()
         self.begin(source, k)
-        self.measure = self.active
         extra = [None] * s.G
         if self.drift is not None:
             extra = [np.asarray(asnumpy(x), dtype=float).reshape(-1) if np.ndim(x) else None
@@ -409,7 +419,7 @@ class _TriSNSolveEngine(_TriSNEngine):
         if not ok:
             return None
         self.follow(phi, swept)
-        self.phi, self.measure = list(phi), None
+        self.phi = list(phi)
         return self.source(), k
 
 
@@ -4871,22 +4881,40 @@ class TriSNTransportSolver:
         if self.xp is not np:
             self.xp.cuda.Stream.null.synchronize()
 
-    # garnet._eigen_driver in place of the loop of ``solve``: the same iterates
-    # to rounding. Private and temporary, until every method has moved.
-    _shared_eigen_driver = False
-
-    def _solve_shared(self, t0, phi, tol_k, tol_source, max_outer, verbose, drift):
-        sweeps0 = self._sweep_count
+    @renamed_argument("phi0", "initial_flux")
+    def solve(self, tol_k: float = 1e-7, tol_source: float = 1e-6,
+              max_outer: int = 500, verbose: bool = False, initial_flux=None) -> SNResult:
+        """k-eigenvalue solve. ``initial_flux`` (G, *grid.shape), optional: the
+        starting scalar flux (e.g. the previous coupling iterate's), in place
+        of the flat guess. Only the flux is warm-started -- k still starts at
+        1, so the first outer does real work on new cross sections (seeding k
+        as well can stop the power iteration before the flux responds; see
+        docs/coupling.md, "Warm starting")."""
+        t0 = time.perf_counter()
+        G, sweeps0 = self.G, self._sweep_count
+        self.t_groups = self.t_cmfd = self.t_power = 0.0   # component wall times
+        # Moving fuel (garnet.precursor_drift): F -> per-group extra emission,
+        # set by the transient that owns the flow (as the Cartesian engine)
+        drift = getattr(self, "delayed_drift", None)
+        if drift is not None and (self.outer_acceleration == "cmfd" or self.adjoint):
+            raise Unsupported("precursor drift in the S_N eigenproblem: forward "
+                              "power iteration only (no CMFD outer acceleration)")
+        if initial_flux is None:
+            phi = [np.where(self._act_flat, 1.0, 0.0) for _ in range(G)]
+        else:
+            phi = [np.where(self._act_flat,
+                            np.asarray(asnumpy(initial_flux[g]), dtype=float).reshape(-1), 0.0)
+                   for g in range(G)]
         engine = _TriSNSolveEngine(self, phi, drift)
         out = EigenDriver(
             engine, np,
             tolerance=InnerTolerance(
                 share=self.CORNER_SHARE if engine.corner and engine.has_coarse else 0.05,
-                floor=max(0.01 * tol_k, 1e-10), with_k=True),
+                floor=1e-10, with_k=True),
             stopping=StoppingTest(tol_k, tol_source,
                                   inner_limit=np.nextafter(max(1e-8, tol_k), 0.0)),
             # Anderson on the outers without an accepted CMFD
-            mixing=SourceAnderson(6, np, guard="restart"),
+            mixing=SourceAnderson(6, np),
             max_outer=max_outer, verbose=verbose).solve(engine.source(), 1.0)
         if engine.aniso:
             self._last_moments = engine.mom
@@ -4897,256 +4925,6 @@ class TriSNTransportSolver:
             converged=out.converged, outer_iterations=out.outers,
             solve_seconds=time.perf_counter() - t0, n_ordinates=self.M,
             k_history=out.k_history, n_sweeps=self._sweep_count - sweeps0)
-
-    def solve(self, tol_k: float = 1e-7, tol_source: float = 1e-6,
-              max_outer: int = 500, verbose: bool = False, phi0=None) -> SNResult:
-        """k-eigenvalue solve. ``phi0`` (G, *grid.shape), optional: the
-        starting scalar flux (e.g. the previous coupling iterate's), in place
-        of the flat guess. Only the flux is warm-started -- k still starts at
-        1, so the first outer does real work on new cross sections (seeding k
-        as well can stop the power iteration before the flux responds; see
-        docs/coupling.md, "Warm starting")."""
-        t0 = time.perf_counter()
-        G, N = self.G, self.N
-        sweeps0 = self._sweep_count
-        self.t_groups = self.t_cmfd = self.t_power = 0.0   # component wall times
-        # Moving fuel (garnet.precursor_drift): F -> per-group extra emission,
-        # set by the transient that owns the flow (as the Cartesian engine)
-        drift = getattr(self, "delayed_drift", None)
-        if drift is not None and (self.outer_acceleration == "cmfd" or self.adjoint):
-            raise Unsupported("precursor drift in the S_N eigenproblem: forward "
-                              "power iteration only (no CMFD outer acceleration)")
-        if phi0 is None:
-            phi = [np.where(self._act_flat, 1.0, 0.0) for _ in range(G)]
-        else:
-            phi = [np.where(self._act_flat,
-                            np.asarray(asnumpy(phi0[g]), dtype=float).reshape(-1), 0.0)
-                   for g in range(G)]
-        if self._shared_eigen_driver:
-            return self._solve_shared(t0, phi, tol_k, tol_source, max_outer, verbose, drift)
-        nsf = [self.nsf[g].reshape(-1) for g in range(G)]
-        chi = [self.chi[g].reshape(-1) for g in range(G)]
-        ss = [self.ss_self[g].reshape(-1) for g in range(G)]
-        scat = [[None if self.scatter[gf][g] is None
-                 else self.scatter[gf][g].reshape(-1) for g in range(G)]
-                for gf in range(G)]
-        fiss = sum(nsf[g] * phi[g] for g in range(G))
-        corner = self._corner
-        aniso = self._aniso and not corner      # the corner form holds its moments
-        if corner:
-            self._corner_start(phi)
-        # Gauss-Seidel over groups in the direction the transfers run: fast to
-        # thermal, and thermal to fast for the adjoint (transposed transfers).
-        order = list(range(G))[::-1] if self.adjoint else list(range(G))
-        if aniso:                               # higher flux moments per group
-            mom = [np.zeros((len(self._mom_l), N)) for _ in range(G)]
-        n_act = float(self._act_flat.sum())
-        total = fiss.sum()
-        k = 1.0
-        prev_rel = prev_err = 1.0
-        k_hist = []
-        converged = False
-        outer = 0
-        hist = []                                            # Anderson (fsrc_in, raw)
-        # outers accepted from the coarse CMFD: Anderson on the group fluxes
-        mixer = None
-        coarse = self.cmfd_steady_blocks > 1 or self.cmfd_coarsening_z > 1
-        if self.outer_acceleration == "cmfd" and coarse:
-            from ._coarse_cmfd import CoarseOuterMixer
-            mixer = CoarseOuterMixer(nsf)
-        share = 0.05
-        if corner and self.outer_acceleration == "cmfd":
-            mixer, share = self._corner_mixer(nsf), self.CORNER_SHARE
-        for outer in range(1, max_outer + 1):
-            fs = fiss / k
-            tol = min(1e-3, max(share * prev_rel, 0.01 * tol_k, 1e-10))
-            fiss_in = fiss
-            phi_new = [None] * G
-            mom_new = [None] * G
-            tg = time.perf_counter()
-            extra = None if drift is None else drift(fs)
-            if corner:
-                corner_in = list(self._cphi)
-                corner_fs = self._corner_fission(fs, nsf)
-            for g in order:
-                if corner:
-                    more = None
-                    if extra is not None and np.ndim(extra[g]):
-                        more = self._corner_fission(np.asarray(
-                            asnumpy(extra[g]), dtype=float).reshape(-1), nsf)
-                    phi_new[g] = self._solve_group_corner(g, corner_fs, chi, scat, tol, more)
-                    continue
-                q = chi[g] * fs
-                if extra is not None and np.ndim(extra[g]):
-                    q = q + np.asarray(asnumpy(extra[g]), dtype=float).reshape(-1)
-                for gf in range(G):
-                    if gf != g and scat[gf][g] is not None:
-                        src = phi[gf] if phi_new[gf] is None else phi_new[gf]
-                        q = q + scat[gf][g] * src
-                if aniso:
-                    latest = [mom[gf] if mom_new[gf] is None else mom_new[gf]
-                              for gf in range(G)]
-                    S_ext = self._moment_source(g, latest, exclude_self=True)
-                    phi_new[g], mom_new[g] = self._solve_group_aniso(
-                        g, q, S_ext, phi[g], mom[g], tol)
-                else:
-                    phi_new[g] = self._solve_group(g, q, phi[g], tol)
-            self._sync()
-            self.t_groups += time.perf_counter() - tg
-            cmfd_ok = False
-            if self.outer_acceleration == "cmfd":
-                # one current-accumulating sweep per group with the converged
-                # within-group source -> consistent (flux, current) pairs; the
-                # drift-corrected diffusion eigensolve replaces the iterate.
-                tc = time.perf_counter()
-                phi_h, facs = [None] * G, [None] * G
-                if corner:
-                    phi_h, facs = self._corner_currents(corner_fs, chi, scat)
-                    if not coarse:
-                        factor = (self._wielandt_cmfd().matrix if self.cmfd_eigen == "wielandt"
-                                  else self._cmfd_factor_3d if self.is3d else self._cmfd_factor)
-                        facs = [factor(g, phi_h[g], facs[g]) for g in range(G)]
-                for g in range(G) if not corner else ():
-                    q = chi[g] * fs
-                    for gf in range(G):
-                        if gf != g and scat[gf][g] is not None:
-                            q = q + scat[gf][g] * phi_new[gf]
-                    wl = self.cmfd_eigen == "wielandt"
-                    if aniso and self.is3d:
-                        t_a = time.perf_counter()
-                        ang = self._expand(self._moment_source(g, mom_new,
-                                                               exclude_self=False))
-                        cur_fn = (self._sweep_currents_scb_3d if self.scheme == "scb"
-                                  else self._sweep_currents_3d)
-                        t_b = time.perf_counter()
-                        ps, cur = cur_fn(g, ss[g] * phi_new[g] + q, ang)
-                        t_c = time.perf_counter()
-                        facs[g] = (cur if coarse else self._wielandt_cmfd().matrix(g, ps, cur)
-                                   if wl else self._cmfd_factor_3d(g, ps, cur))
-                        t_d = time.perf_counter()
-                        tm = self.__dict__.setdefault("t_cmfd_parts", {})
-                        for key, dt in (("ang_source", t_b - t_a), ("current_sweep", t_c - t_b),
-                                        ("factor", t_d - t_c)):
-                            tm[key] = tm.get(key, 0.0) + dt
-                    elif aniso:
-                        ang = self._expand(self._moment_source(g, mom_new,
-                                                               exclude_self=False))
-                        ps, J6, _ = self._sweep_currents_aniso(
-                            g, ss[g] * phi_new[g] + q, ang)
-                        facs[g] = (J6 if coarse else self._wielandt_cmfd().matrix(g, ps, J6)
-                                   if wl else self._cmfd_factor(g, ps, J6))
-                    elif self.is3d:
-                        cur_fn = (self._sweep_currents_scb_3d if self.scheme == "scb"
-                                  else self._sweep_currents_3d)
-                        ps, cur = cur_fn(g, ss[g] * phi_new[g] + q)
-                        facs[g] = (cur if coarse else self._wielandt_cmfd().matrix(g, ps, cur)
-                                   if wl else self._cmfd_factor_3d(g, ps, cur))
-                    else:
-                        ps, J6 = self._sweep_currents(g, ss[g] * phi_new[g] + q)
-                        facs[g] = (J6 if coarse else self._wielandt_cmfd().matrix(g, ps, J6)
-                                   if wl else self._cmfd_factor(g, ps, J6))
-                    phi_h[g] = ps
-                self._sync()
-                tp = time.perf_counter()
-                if coarse:
-                    # coarse-mesh CMFD: facs holds each group's face currents
-                    tol_c = min(1e-4, max(1e-10, 0.01 * prev_rel))
-                    phi_c, k_c, cmfd_ok = self._coarse_cmfd().update(
-                        phi_h, facs, k, tol_c, self.cmfd_shift)
-                elif self.cmfd_eigen == "wielandt":
-                    # inexact CMFD: tolerance tied to the outer residual
-                    tol_c = min(1e-4, max(1e-10, 0.01 * prev_rel))
-                    c = self._wielandt_cmfd()
-                    phi_c, k_c, cmfd_ok, _ = c.eigensolve(
-                        facs, [np.asarray(asnumpy(x)) for x in phi_h], k, tol_c,
-                        self.cmfd_shift)
-                    if not cmfd_ok:
-                        self.cmfd_retries += 1
-                        phi_c, k_c, cmfd_ok, _ = c.eigensolve(
-                            facs, [np.asarray(asnumpy(x)) for x in phi_h], k, tol_c,
-                            10.0 * self.cmfd_shift)
-                else:
-                    phi_c, k_c, cmfd_ok = _cmfd_power(facs, nsf, chi, scat, phi_h, k,
-                                                      xp=self.xp, group_order=order)
-                self.t_power += time.perf_counter() - tp
-                self.t_cmfd += time.perf_counter() - tc
-                if cmfd_ok:
-                    if aniso:
-                        # CMFD corrects the scalar flux; the higher moments
-                        # follow it cell by cell
-                        for g in range(G):
-                            ph, pc = asnumpy(phi_h[g]), asnumpy(phi_c[g])
-                            ratio = np.divide(pc, ph, out=np.ones_like(ph),
-                                              where=np.abs(ph) > 1e-300)
-                            mom_new[g] = mom_new[g] * ratio[None, :]
-                    phi_new = phi_c
-            fiss_new = sum(nsf[g] * phi_new[g] for g in range(G))
-            total_new = fiss_new.sum()
-            k_new = k_c if cmfd_ok else k * total_new / total
-            dk = abs(k_new - k)
-            rel = max(np.max(np.abs(phi_new[g] - phi[g])) /
-                      max(np.max(np.abs(phi_new[g])), 1e-30) for g in range(G))
-            if corner:
-                self._corner_follow([asnumpy(p) for p in phi_new])
-                rel = max(rel, max(
-                    float(self._cxp.max(self._cxp.abs(a - b)))
-                    / max(float(self._cxp.max(self._cxp.abs(a))), 1e-30)
-                    for a, b in zip(self._cphi, corner_in)))
-            phi_in, phi, k = phi, phi_new, k_new
-            if aniso:
-                mom = mom_new
-                self._last_moments = mom
-            k_hist.append(k)
-            if verbose:
-                print(f"  outer {outer:3d}  k = {k:.7f}  dk = {dk:.2e}  rel = {rel:.2e}")
-            if dk < tol_k and rel < tol_source and tol < max(1e-8, tol_k):
-                converged = True
-                break
-            if cmfd_ok:
-                # CMFD already accelerated the update; Anderson would mix in
-                # stale pre-CMFD pairs, so take the iterate as-is -- or, from
-                # the coarse CMFD, mix it with the earlier accepted ones.
-                hist = []
-                fiss = fiss_new
-                total = total_new
-                if corner and mixer is not None and outer < max_outer:
-                    phi = self._corner_mix(mixer, corner_in, rel)
-                    fiss = sum(nsf[g] * phi[g] for g in range(G))
-                    total = fiss.sum()
-                elif mixer is not None and outer < max_outer:   # never return a mixed flux
-                    raw = phi
-                    phi, fiss = mixer(phi_in, [asnumpy(p) for p in phi], rel)
-                    total = fiss.sum()
-                    if aniso:                 # the higher moments follow cell by cell
-                        for g in range(G):
-                            r0 = asnumpy(raw[g])
-                            ratio = np.divide(phi[g], r0, out=np.ones_like(phi[g]),
-                                              where=np.abs(r0) > 1e-300)
-                            mom[g] = mom[g] * ratio[None, :]
-            else:
-                if mixer is not None:
-                    mixer.reset()
-                # Anderson-accelerate the fission source (the loosely-coupled
-                # core has a dominance ratio near 1, so power iteration crawls).
-                raw = fiss_new * (n_act / total_new)         # mean active source = 1
-                if rel > 1.1 * prev_err:
-                    hist = []
-                hist.append((fiss_in, raw))
-                if len(hist) > 6:
-                    hist.pop(0)
-                fiss = _anderson(hist)
-                fiss *= n_act / fiss.sum()
-                total = fiss.sum()
-            prev_rel = max(rel, dk)
-            prev_err = rel
-        flux = np.stack([phi[g].reshape(self.grid.shape) for g in range(G)])
-        if corner:
-            self._cfield_cache.clear()
-        return SNResult(k_eff=k, flux=flux, converged=converged,
-                        outer_iterations=outer,
-                        solve_seconds=time.perf_counter() - t0,
-                        n_ordinates=self.M, k_history=k_hist,
-                        n_sweeps=self._sweep_count - sweeps0)
 
 
 def sn_effective_kinetics(forward_solver, forward, adjoint_solver, adjoint, kinetics, *,

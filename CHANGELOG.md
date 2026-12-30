@@ -357,6 +357,23 @@ The work plan and its rationale are in
 
 ### Changed
 
+- **One outer iteration for every steady k solve** (`garnet._eigen_driver`):
+  diffusion, SP_N, SDP_N, S_N on every grid and 2D/1D. The former loop of each
+  solver is gone. k agrees to the tolerance of the solve; at default tolerances
+  the last digits and the number of outers change.
+  - **The solves stop when the error left is below the tolerance**, estimated
+    from the dominance ratio, not when the last change is. Without a CMFD the
+    flux error at the stop was up to 54 times `tol_source`; it is now about 1,
+    for 10-40 % more outers (more where the former stop was far too early).
+    With an accepted CMFD the outers barely change.
+  - A CMFD that stops making progress is switched off in every S_N solver and
+    2D/1D (`cmfd_switched_off`; not with nodal axial solvers or
+    `inner="sweep"`, which need it), and 2D/1D mixes the outers whose CMFD is
+    rejected (not with `inner="sweep"`).
+  - `solve(initial_flux=...)` starts every solver from a flux of any size;
+    `state0` stays for the full moment state of the finite-difference and SP_N
+    solvers.
+
 - **SP_N/SDP_N time steps are solved monolithically by default**
   (`step_solver=None`: one GMRES solve per step). The fixed point on the
   fission source stays the default as soon as one of its settings is given
@@ -823,6 +840,8 @@ The work plan and its rationale are in
 
 ### Deprecated (warn now, removed in a later release)
 
+- `phi0=` (S_N solvers) and `flux0=` (Gmsh-mesh diffusion) in `solve()`: use
+  `initial_flux=`.
 - **The hybrid S_N/diffusion solvers** (`HybridSNDiffusionSolver`,
   `HybridTriSNDiffusionSolver`, `method="hybrid-sn"`): use `method="sn"`. They
   are 2-D and steady only, have no CMFD, and on the HP-MR (refine 6, 2x12, CPU)

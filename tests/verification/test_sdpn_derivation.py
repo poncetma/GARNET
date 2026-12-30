@@ -151,7 +151,7 @@ def _pin_model():
 
 
 def _sdp2_k():
-    return _pin_model().steady("sdp2", device="cpu", tol_k=1e-13, tol_source=1e-12).k_eff
+    return _pin_model().steady("sdp2", device="cpu", tol_k=1e-13, tol_source=1e-12, inner_rtol_floor=1e-13).k_eff
 
 
 def test_sdp2_k_pin():

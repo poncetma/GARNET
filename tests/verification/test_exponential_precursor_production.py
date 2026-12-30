@@ -156,7 +156,7 @@ def test_two_family_changing_fission_against_independent_ode(production):
 def test_mapped_kinetics_equilibrium_and_spatial_solver_agreement(production):
     grid, materials, mapping, kinetics, fuel = _two_group_mapped()
     steady = DiffusionEigenSolver(grid, materials, mapping, device="cpu").solve(
-        tol_k=1e-13, tol_source=1e-12)
+        tol_k=1e-13, tol_source=1e-12, inner_rtol_floor=1e-13)
     widths = [0.02, 0.01, 0.03, 0.005, 0.02, 0.02]
     options = dict(t_end=0.105, dt=widths, time_scheme="ftm2", initial_steady=steady,
                    tol_step=1e-11, max_sweeps=2000,

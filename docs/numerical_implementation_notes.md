@@ -173,7 +173,7 @@ unaccelerated and the transient step on its Anderson iterate;
 The failure seen in full solves was a period-2 cycle of the CMFD outers on
 thick diamond-difference cells: 10 × 10 cells of τ = 10, c = 0.9 swung `k` by
 4e-4 for 300 outers, where the triangular engine converges in 7. `solve()`
-switches CMFD off after `CMFD_STALL = 5` accelerated outers in a row bring no
+switches CMFD off after 5 accelerated outers in a row bring no
 new smallest flux change (`cmfd_switched_off` records the outer). The outers
 whose CMFD is rejected or switched off mix the fission source by Anderson, as
 the triangular engine's rejected outers do; `outer_acceleration="power"` is
@@ -263,7 +263,8 @@ On the HP-MR most of the gain comes from solving the upscatter in every outer.
 A shift of 100 (`k_s ≫ k`) still needs only 3939 iterations, and δk = 0.3
 removes another 30%. Plain power iteration sweeps the groups once per outer,
 so its per-outer change understates the upscatter error. At the default
-tolerances it stops 5×10⁻⁶ (0.45 pcm) short on that mesh. On two-group cores
+tolerances it stopped 5×10⁻⁶ (0.45 pcm) short on that mesh (measured before
+the stopping test allowed for the slowest mode, 2026-12-29). On two-group cores
 without upscatter, Anderson-accelerated power iteration already resolves the
 source in about 45 sweeps, while each shifted solve costs about ten. The shift
 then pays only on the adjoint, which runs without Anderson. FGMRES keeps

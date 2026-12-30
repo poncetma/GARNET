@@ -594,7 +594,7 @@ class SphDfNode:
         mats, cell_mat = q.solver_materials(materials, region, z.mix_region_map)
         s = UnstructuredDiffusionSolver(q.mesh, mats, cell_mat, q.alpha_boundary,
                                         device=self.device, bcf=bcf)
-        r = s.solve(flux0=last["state"], k_guess=last["k"], **self.tol)
+        r = s.solve(initial_flux=last["state"], k_guess=last["k"], **self.tol)
         flux = asnumpy(r.flux)
         last["state"], last["k"] = flux, r.k_eff
         leak = np.array([s.boundary_leakage(g, flux[g], region, z.n_zones)[self.boundary]

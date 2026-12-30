@@ -40,7 +40,8 @@ from garnet.transient import (TransientSDPNSolver, TransientSNSolver, TransientS
 
 BETA6 = np.array([0.00021, 0.00141, 0.00127, 0.00255, 0.00074, 0.00027])
 LAM6 = np.array([0.0124, 0.0305, 0.111, 0.301, 1.14, 3.01])
-TIGHT = dict(tol_k=1e-12, tol_source=1e-11)
+# the default inner floor (1e-10) leaves k 1e-11 and the shape 1e-8 off
+TIGHT = dict(tol_k=1e-12, tol_source=1e-11, inner_rtol_floor=1e-13)
 
 
 def _uniform(grid, u, axis=0):
@@ -655,12 +656,9 @@ def test_rz_core_with_upward_flow():
     plain, rest, moving = run(None), run(still, 2), run(flow)
     np.testing.assert_array_equal(rest.power, plain.power[:3])
     assert moving.k0 < plain.k0
-    # This core's own null-transient floor is 2.8e-8 (no flow; the drift
-    # starts from the eigenvector, so the default steady tolerance left
-    # 5e-6); with flow and loop, measured 4.1e-8.
-    floor = np.abs(plain.power - 1.0).max()
-    assert floor < 1e-7
-    assert np.abs(moving.power - 1.0).max() < 3.0 * floor
+    # an equilibrium stays put, with and without flow (at TIGHT)
+    assert np.abs(plain.power - 1.0).max() < 2e-9
+    assert np.abs(moving.power - 1.0).max() < 2e-9
 
 
 # ------------------------------------------------ SP_N/SDP_N and S_N steppers

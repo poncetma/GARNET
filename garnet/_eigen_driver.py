@@ -62,15 +62,13 @@ class SourceAnderson:
     the mixing is switched off (``depth`` 1), and plain power iteration
     converges. Going straight to plain power cost IAEA-3D SDP3 (albedo faces,
     inner GMRES errors of about 1.2x every third outer) 877 outers, against 51
-    with the tighter inner solves. ``guard``: "full" (all of it), "restart"
-    (the restarts only) or None."""
+    with the tighter inner solves."""
 
     GROWTH = 1.1
     STALLED = 3
 
-    def __init__(self, depth, xp, weights=None, tighten=None, guard="full"):
+    def __init__(self, depth, xp, weights=None, tighten=None):
         self.depth, self.xp, self.weights, self.tighten = int(depth), xp, weights, tighten
-        self.guard = guard
         self.history = []
         self._last_error = 1.0
         self._restart_error, self._stalled = None, 0
@@ -84,11 +82,9 @@ class SourceAnderson:
         self.history = []
 
     def _guard(self, error):
-        if self.guard is None or error <= self.GROWTH * self._last_error:
+        if error <= self.GROWTH * self._last_error:
             return
         self.history = []
-        if self.guard == "restart":
-            return
         no_progress = self._restart_error is not None and error > 0.5 * self._restart_error
         self._stalled = self._stalled + 1 if no_progress else 0
         self._restart_error = error
@@ -112,6 +108,34 @@ class SourceAnderson:
             raw = mix_source_history(self.history, raw, self.xp, weights=self.weights)
         self._last_error = error
         return raw
+
+    def slowest(self):
+        """The contraction per outer of the slowest error mode in the history:
+        the largest eigenvalue of the outer map projected on it (Rayleigh-Ritz
+        on the differences to the last pair). None with fewer than two pairs.
+        The mixing removes this mode, but only as far as it knows it: what is
+        left behind falls by this factor per sweep, not by the mixed rate."""
+        if len(self.history) < 2:
+            return None
+        xp, w = self.xp, self.weights
+        last_in, last_out = self.history[-1]
+        ins = [s - last_in for s, _ in self.history[:-1]]
+        outs = [g - last_out for _, g in self.history[:-1]]
+
+        def inner(a, b):
+            return float(xp.sum(a * b if w is None else a * b * w))
+        size = np.array([max(inner(a, a), 1e-300) ** 0.5 for a in ins])
+        scale = np.outer(size, size)
+        gram = np.array([[inner(a, b) for b in ins] for a in ins]) / scale
+        cross = np.array([[inner(a, b) for b in outs] for a in ins]) / scale
+        if not (np.isfinite(gram).all() and np.isfinite(cross).all()):
+            return None
+        values, vectors = np.linalg.eigh(gram)
+        keep = values > 1e-8 * values[-1]           # nearly dependent differences
+        basis = vectors[:, keep] / np.sqrt(values[keep])
+        if not basis.shape[1]:                  # the iterates repeat exactly
+            return None
+        return float(np.linalg.eigvals(basis.T @ cross @ basis).real.max())
 
 
 class WielandtShift:
@@ -148,45 +172,80 @@ class WielandtShift:
 
 
 class StoppingTest:
-    """|dk| < tol_k and source error < tol_source, on tight inner solves.
+    """|dk| and the source error below their tolerances, with allowance for
+    what is left, on tight inner solves.
 
-    Without Anderson mixing the error falls by the dominance ratio rho per
-    outer, so what is left after a step of size e is about e rho / (1 - rho):
-    the step alone overstates the convergence (100x on a 400 cm PWR). Both
-    tolerances are then scaled by 1 - rho, rho estimated from the ratio of
-    successive three-outer sums of the error; a window that does not contract
-    keeps the last estimate. Until there are four outers rho is taken at
-    ``RHO_CAP``: a warm start close to the solution otherwise stopped on its
-    first small steps (360 cm slab, 2 outers, shape error 23x tol_source; now
-    255 outers and 1x). The scaled tolerances never go below ``resolvable``.
-    Anderson's error is no geometric sequence: its test is the plain one.
+    An error mode that contracts by rho per outer has e rho / (1 - rho) left
+    after a change of e: near rho = 1 the change alone overstates the
+    convergence (100x on a 400 cm PWR). Both tolerances are divided by that
+    factor. rho is the slowest mode, estimated
+
+    * while the source is mixed (Anderson), from the mixing history
+      (:meth:`SourceAnderson.slowest`; the larger of the last two, since one
+      history can miss the mode);
+    * otherwise from the ratio of successive three-outer sums of the error,
+      over outers of the same kind only: mixed errors fall faster than the
+      mode (mesh S_N, mixing switched off by its safeguard 5 outers before
+      the end: 0.30 for 0.986, 35x tol_source off). A window that does not
+      contract keeps the last estimate.
+
+    Without an estimate yet rho is ``RHO_CAP``: a warm start close to the
+    solution otherwise stops on its first small steps (360 cm slab, 2 outers,
+    shape error 23x tol_source; now 255 outers and 1x). Not so after an
+    accepted coarse correction, which leaves no slow mode of the core: there
+    the tolerances stand until the errors say otherwise, and rho below 1/2
+    never loosens them. The scaled tolerances never go below ``resolvable``.
 
     The inner solves must have been as tight as ``inner_limit``: a loose,
-    warm-started one can return without iterating, and then nothing changes.
-    ``resolvable=None`` leaves the dominance ratio out; ``min_outers`` are
-    done in any case."""
+    warm-started one can return without iterating, and then nothing changes
+    (Gmsh diffusion without this limit, restarted after a change of 1e-4 in the
+    absorption: 1 outer, 54000x tol_source off).
+
+    Largest flux error over tol_source where the solves stop, 14 cores of one
+    and three groups (S_N, Gmsh, diffusion, SP3; dominance ratio up to 0.99),
+    2026-12-29: with mixing up to 77 without the allowance, 3 with it; plain
+    outers 54 and 1; with the CMFD 5 and 5, at the same outers."""
 
     RHO_CAP = 0.999
 
-    def __init__(self, tol_k, tol_source, resolvable=None, inner_limit=np.inf, min_outers=0):
+    def __init__(self, tol_k, tol_source, *, inner_limit, resolvable=1e-9):
         self.tol_k, self.tol_source = tol_k, tol_source
         self.resolvable, self.inner_limit = resolvable, inner_limit
-        self.min_outers = min_outers
-        self._rho = 0.0
+        self._rho, self._mixed = None, (None, None)
+        self._kind, self._outers = None, 0
 
-    def __call__(self, dk, errors, tol, accelerated):
-        tol_k, tol_source = self.tol_k, self.tol_source
-        if not accelerated and self.resolvable is not None:
-            rho = self.RHO_CAP
-            if len(errors) >= 4:
-                num, den = sum(errors[-3:]), sum(errors[-4:-1])
-                if 0.0 < num < den:
-                    self._rho = min(num / den, self.RHO_CAP)
-                rho = self._rho
-            tol_k = max(tol_k * (1.0 - rho), min(tol_k, self.resolvable))
-            tol_source = max(tol_source * (1.0 - rho), min(tol_source, self.resolvable))
-        return (dk < tol_k and errors[-1] < tol_source and tol <= self.inner_limit
-                and len(errors) > self.min_outers)
+    def _slowest(self, errors, mixing, corrected):
+        mixed = mixing is not None and mixing.active and not corrected
+        if mixed:
+            rho = mixing.slowest()
+            if rho is not None:
+                self._mixed = (self._mixed[1], rho)
+        known = max((r for r in self._mixed if r is not None), default=None)
+        if (mixed, corrected) != self._kind:
+            self._kind, self._outers = (mixed, corrected), 0    # its errors start here
+            self._rho = None
+        self._outers += 1
+        if mixed:
+            return self.RHO_CAP if known is None else known
+        if self._outers >= 4:
+            num, den = sum(errors[-3:]), sum(errors[-4:-1])
+            if 0.0 < num < den:
+                self._rho = num / den
+        if corrected:
+            return self._rho or 0.0
+        # outers that go on without the mixing still have the mode it found,
+        # behind the noise that falls first
+        return max((r for r in (self._rho, known) if r is not None), default=self.RHO_CAP)
+
+    def __call__(self, dk, errors, tol, mixing=None, corrected=False):
+        """``errors``: of every outer so far; ``tol``: this outer's inner
+        tolerance; ``mixing``: the :class:`SourceAnderson`, this outer in its
+        history; ``corrected``: by an accepted coarse correction."""
+        rho = min(max(self._slowest(errors, mixing, corrected), 0.0), self.RHO_CAP)
+        factor = min(1.0, (1.0 - rho) / max(rho, 0.5))
+        tol_k = max(self.tol_k * factor, min(self.tol_k, self.resolvable))
+        tol_source = max(self.tol_source * factor, min(self.tol_source, self.resolvable))
+        return dk < tol_k and errors[-1] < tol_source and tol <= self.inner_limit
 
 
 class StallGuard:
@@ -195,7 +254,7 @@ class StallGuard:
     diamond-difference cells can cycle (10 x 10 cells of tau = 10, c = 0.9: k
     swinging by 4e-4 for 300 outers, 2026-12-16)."""
 
-    def __init__(self, limit):
+    def __init__(self, limit=5):
         self.limit, self._best, self._count = limit, np.inf, 0
 
     def __call__(self, error):
@@ -210,8 +269,10 @@ class EigenEngine:
     """What a method provides to :class:`EigenDriver`."""
 
     has_coarse = False
-    #: integral of 1: the driver scales the sources to mean one. None: it
-    #: leaves them as they are (read at every outer)
+    #: the outers reach the same answer without the coarse correction, so one
+    #: that stalls may be switched off
+    converges_alone = True
+    #: integral of 1: the driver scales the sources to mean one
     measure = None
     #: a condition of the method for stopping, besides the StoppingTest
     settled = True
@@ -243,7 +304,10 @@ class EigenEngine:
         return None
 
     def scale(self, factor):
-        """Scale the fluxes, as the driver scales the source."""
+        """Scale the fluxes, as the driver scales the source. Everything that
+        is linear in them: with the source alone the upscatter source has the
+        wrong size, and the outers converge at the rate of the upscatter."""
+        raise NotImplementedError
 
     def mix_coarse(self, source, error):
         """The next source after an accepted coarse correction, on the scale
@@ -274,14 +338,17 @@ class EigenOutcome:
 
 class EigenDriver:
     """The loop. ``tolerance``, ``stopping``, ``mixing`` and the optional
-    ``shift`` and ``stall`` are the parts above."""
+    ``shift`` are the parts above."""
 
-    def __init__(self, engine, xp, *, tolerance, stopping, mixing, shift=None, stall=None,
+    def __init__(self, engine, xp, *, tolerance, stopping, mixing, shift=None,
                  max_outer=2000, verbose=False):
-        self.stall = stall
         self.engine, self.xp = engine, xp
         self.tolerance, self.stopping, self.mixing = tolerance, stopping, mixing
+        self.mixing.tighten = self._tighten
         self.shift, self.max_outer, self.verbose = shift, max_outer, verbose
+
+    def _tighten(self):
+        self.tolerance.scale *= 0.1
 
     def _sweep(self, outer, source, total, k, dk, error):
         """One outer without its coarse correction: (raw source, its total, k,
@@ -306,8 +373,13 @@ class EigenDriver:
     def solve(self, source, k) -> EigenOutcome:
         engine, xp = self.engine, self.xp
         total = engine.integral(source)
-        if float(total) <= 0:
+        if not float(total) > 0:
             raise RuntimeError("initial fission source is zero")
+        factor = engine.measure / total             # a warm start may have any size
+        engine.scale(factor)
+        source = source * factor
+        total = engine.integral(source)
+        stall = StallGuard()
         k, dk, error = float(k), 1.0, 1.0
         k_history, errors, converged, outer = [], [], False, 0
         has_coarse = engine.has_coarse
@@ -322,7 +394,7 @@ class EigenDriver:
                     new_total = engine.integral(raw)
 
             # mean source 1: no drift
-            factor = 1.0 if engine.measure is None else engine.measure / new_total
+            factor = engine.measure / new_total
             dk, k = abs(k_new - k), k_new
             error = engine.change(factor)
             if error is None:
@@ -337,10 +409,13 @@ class EigenDriver:
             if self.verbose:
                 print(f"  outer {outer:4d}  k = {k:.8f}  dk = {dk:.2e}  src_err = {error:.2e}"
                       + engine.note, flush=True)
-            if self.stopping(dk, errors, tol, self.mixing.active) and engine.settled:
-                source, converged = raw, True
+            if corrected is None:
+                mixed = self.mixing(source, raw, error)
+            if (self.stopping(dk, errors, tol, self.mixing, corrected is not None)
+                    and engine.settled):
+                source, converged = raw, True       # never a mixed iterate
                 break
-            if corrected is not None and self.stall is not None and self.stall(error):
+            if corrected is not None and engine.converges_alone and stall(error):
                 has_coarse = False
                 engine.coarse_switched_off(outer)
             if corrected is not None:
@@ -350,7 +425,7 @@ class EigenDriver:
                 source, total = raw, engine.integral(raw)
                 continue
             engine.coarse_rejected()
-            source = self.mixing(source, raw, error)
+            source = mixed
             if self.mixing.active:
                 source = source * (engine.measure / float(engine.integral(source)))
             total = engine.integral(source)

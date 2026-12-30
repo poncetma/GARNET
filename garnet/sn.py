@@ -100,8 +100,9 @@ from scipy.linalg import solve_banded
 from scipy.sparse.linalg import factorized
 
 from ._coarse_cmfd import CoarseGroupFactor, CoarseOuterMixer
+from ._arguments import renamed_argument
 from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnderson,
-                            StallGuard, StoppingTest)
+                            StoppingTest)
 from .backend import asnumpy, get_backend, resolve_device
 from .capabilities import Unsupported
 from .linalg import gmres as gmres_dev
@@ -643,19 +644,20 @@ class _CartesianSNEngine(EigenEngine):
     """:class:`SNTransportSolver` under the shared outer iteration. The fluxes
     are scaled with the source, the incoming boundary fluxes too."""
 
-    def __init__(self, solver, drift):
+    def __init__(self, solver, drift, initial_flux=None):
         s, xp = solver, solver.xp
         self.solver, self.xp, self.drift, self.groups = s, xp, drift, range(s.G)
         self.st, self.ss, self.nsf, self.chi = (
             [xp.asarray(x[g]) for g in self.groups] for x in (s.st, s.ss_self, s.nsf, s.chi))
         self.scatter = [[None if x is None else xp.asarray(x) for x in row]
                         for row in s.scatter]
-        self.phi = [xp.ones((s.nx, s.ny)) for _ in self.groups]
+        self.phi = ([xp.ones((s.nx, s.ny)) for _ in self.groups] if initial_flux is None else
+                    [xp.array(initial_flux[g], dtype=float).reshape(s.nx, s.ny)
+                     for g in self.groups])
         self.before = self.phi
         self.incoming = [s._zero_inc() for _ in self.groups]
         self.measure = float(s.nx * s.ny)
         self.has_coarse = s.outer_acceleration == "cmfd"
-        self.scaled_by = 1.0
         self.mixer = None
 
     def integral(self, field):
@@ -665,7 +667,6 @@ class _CartesianSNEngine(EigenEngine):
         return sum(self.nsf[g] * self.phi[g] for g in self.groups)
 
     def scale(self, factor):
-        self.scaled_by *= factor
         self.phi = [p * factor for p in self.phi]
         self.incoming = [{side: x * factor for side, x in inc.items()} for inc in self.incoming]
 
@@ -799,9 +800,6 @@ class SNTransportSolver:
     cmfd_switched_off = None
     cmfd_coarsening = 1
     _ccmfd = _t_ccmfd = None
-    #: accelerated outers in a row with no new smallest flux change after
-    #: which solve() switches a stalled CMFD off
-    CMFD_STALL = 5
     #: block size a steady solve or a time step with cmfd_coarsening = 1 falls back to when a
     #: negative flux leaves the per-cell drift undefined (None: never)
     CMFD_FALLBACK = 3
@@ -2081,150 +2079,35 @@ class SNTransportSolver:
         S_new, X = out
         return xp.asarray(S_new.reshape(asnumpy(S).shape)), X
 
-    # garnet._eigen_driver in place of the loop of ``solve``: the same iterates
-    # to rounding. Private and temporary, until every method has moved.
-    _shared_eigen_driver = False
-
-    def _solve_shared(self, t0, tol_k, tol_source, max_outer, verbose, drift):
-        sweeps0 = self._sweep_count
-        if self.cmfd_blocks != self.cmfd_coarsening:      # a former solve fell back
-            self.cmfd_blocks, self._ccmfd = self.cmfd_coarsening, None
-        engine = _CartesianSNEngine(self, drift)
-        cmfd = engine.has_coarse
-        out = EigenDriver(
-            engine, self.xp,
-            tolerance=InnerTolerance(share=0.05, floor=max(0.01 * tol_k, 1e-11), with_k=True),
-            # a loose boundary fixed point can pass for a converged k
-            stopping=StoppingTest(tol_k, tol_source,
-                                  inner_limit=np.nextafter(max(1e-8, tol_k), 0.0)),
-            # Anderson on the outers whose CMFD is rejected or switched off
-            mixing=SourceAnderson(6 if cmfd else 1, self.xp, guard="restart"),
-            stall=StallGuard(self.CMFD_STALL) if cmfd else None,
-            max_outer=max_outer, verbose=verbose).solve(engine.source(), 1.0)
-        return SNResult(
-            k_eff=out.k, flux=np.stack([asnumpy(p) / engine.scaled_by for p in engine.phi]),
-            converged=out.converged, outer_iterations=out.outers,
-            solve_seconds=time.perf_counter() - t0, n_ordinates=self.M,
-            k_history=out.k_history, n_sweeps=self._sweep_count - sweeps0)
-
+    @renamed_argument("phi0", "initial_flux")
     def solve(self, tol_k: float = 1e-7, tol_source: float = 1e-7,
-              max_outer: int = 500, verbose: bool = False) -> SNResult:
-        """Power iteration on the fission source until |dk| < tol_k and the
-        scalar-flux change < tol_source."""
-        t0 = time.perf_counter()
-        xp = self.xp
-        G, nx, ny = self.G, self.nx, self.ny
-        sweeps0 = self._sweep_count
+              max_outer: int = 500, verbose: bool = False, initial_flux=None) -> SNResult:
+        """Power iteration on the fission source until the errors left in k
+        and in the scalar flux are below ``tol_k`` and ``tol_source``
+        (:class:`garnet._eigen_driver.StoppingTest`). ``initial_flux`` (G, nx,
+        ny) or (G, *grid.shape), optional: the starting flux, of any size."""
+        t0, sweeps0 = time.perf_counter(), self._sweep_count
         # Moving fuel (garnet.precursor_drift): F -> per-group extra emission,
         # set by the transient that owns the flow (as the diffusion solvers)
         drift = getattr(self, "delayed_drift", None)
         if drift is not None and self.outer_acceleration == "cmfd":
             raise Unsupported("precursor drift in the S_N eigenproblem: plain "
                               "power iteration only (no CMFD outer acceleration)")
-        if self._shared_eigen_driver:
-            return self._solve_shared(t0, tol_k, tol_source, max_outer, verbose, drift)
-        st = [xp.asarray(self.st[g]) for g in range(G)]
-        ss_self = [xp.asarray(self.ss_self[g]) for g in range(G)]
-        nsf = [xp.asarray(self.nsf[g]) for g in range(G)]
-        chi = [xp.asarray(self.chi[g]) for g in range(G)]
-        scatter = [[None if s is None else xp.asarray(s) for s in row]
-                   for row in self.scatter]
-        phi = [xp.ones((nx, ny)) for _ in range(G)]
-        inc = [self._zero_inc() for _ in range(G)]
-        fiss = sum(nsf[g] * phi[g] for g in range(G))
-        k = 1.0
-        k_hist = []
-        converged = False
-        outer = 0
-        prev_rel = 1.0
-        # CMFD on optically thick diamond-difference cells can stall in a
-        # period-2 cycle (10 x 10 cells of tau = 10, c = 0.9: k swinging by
-        # 4e-4 for 300 outers, 2026-12-16), where the triangular engine
-        # converges in 7. It is switched off once CMFD_STALL accelerated
-        # outers in a row bring no new smallest change; the outers then run
-        # unaccelerated with Anderson mixing of the fission source, as the
-        # triangular engine's outers whose CMFD is rejected.
-        cmfd = self.outer_acceleration == "cmfd"
-        best_rel, stalled = np.inf, 0
-        hist, prev_err = [], np.inf          # Anderson pairs (source in, source out)
-        # outers accepted from the coarse CMFD: Anderson on the group fluxes
-        mixer = None
         if self.cmfd_blocks != self.cmfd_coarsening:      # a former solve fell back
             self.cmfd_blocks, self._ccmfd = self.cmfd_coarsening, None
-        for outer in range(1, max_outer + 1):
-            fs = fiss / k
-            # Inner tolerance tracks the outer convergence: loose early, tight
-            # late (the reflective boundary fixed point in particular must be
-            # converged well below the target k accuracy or it leaks).
-            rtol = min(1e-3, max(0.05 * prev_rel, 0.01 * tol_k, 1e-11))
-            phi_new = [None] * G
-            extra = None if drift is None else drift(fs)
-            for g in range(G):
-                qext = chi[g] * fs
-                if extra is not None and np.ndim(extra[g]):
-                    qext = qext + extra[g]
-                for gf in range(G):
-                    s = scatter[gf][g]
-                    if gf != g and s is not None:
-                        src = phi_new[gf] if gf < g else phi[gf]   # Gauss-Seidel
-                        qext = qext + s * src
-                phi_new[g], inc[g] = self._solve_group(
-                    qext, ss_self[g], st[g], phi[g], inc[g], rtol, g)
-            cmfd_ok = False
-            if cmfd:
-                phi_new, k_cmfd, cmfd_ok = self._cmfd_update(
-                    phi_new, inc, fs, st, ss_self, chi, scatter, k, prev_rel)
-                if mixer is None and self.cmfd_blocks > 1:
-                    from ._coarse_cmfd import CoarseOuterMixer
-                    mixer = CoarseOuterMixer(nsf, xp)
-            fiss_new = sum(nsf[g] * phi_new[g] for g in range(G))
-            k_new = (k_cmfd if cmfd_ok
-                     else k * float(fiss_new.sum()) / float(fiss.sum()))
-            dk = abs(k_new - k)
-            denom = max(max(float(xp.max(p)) for p in phi_new), 1e-30)
-            rel = max(float(xp.max(xp.abs(phi_new[g] - phi[g])))
-                      for g in range(G)) / denom
-            if cmfd_ok:
-                hist = []                     # stale pairs: CMFD moved the iterate
-                if rel < 0.95 * best_rel:
-                    best_rel, stalled = rel, 0
-                else:
-                    stalled += 1
-                    if stalled >= self.CMFD_STALL:
-                        cmfd = False
-                        self.cmfd_switched_off = outer
-            elif self.outer_acceleration == "cmfd":
-                # CMFD rejected or switched off: Anderson on the fission
-                # source (plain "power" outers stay as they were)
-                if rel > 1.1 * prev_err:
-                    hist = []
-                total_new = float(fiss_new.sum())
-                hist.append((fiss / float(fiss.sum()), fiss_new / total_new))
-                hist = hist[-6:]
-                if len(hist) >= 2:
-                    mixed = _anderson(hist, xp)
-                    fiss_new = mixed * (total_new / float(mixed.sum()))
-                prev_err = rel
-            phi_in, phi, fiss, k = phi, phi_new, fiss_new, k_new
-            prev_rel = max(rel, dk)
-            k_hist.append(k)
-            if verbose:
-                print(f"  outer {outer:3d}  k = {k:.7f}  dk = {dk:.2e}  "
-                      f"rel = {rel:.2e}  rtol = {rtol:.1e}")
-            # Only accept convergence once the inner solve is tight enough that
-            # its residual cannot masquerade as a converged k (else a trivial
-            # fission shape breaks the outer before the boundary is resolved).
-            if dk < tol_k and rel < tol_source and rtol < max(1e-8, tol_k):
-                converged = True
-                break
-            if mixer is not None and outer < max_outer:   # never return a mixed flux
-                if cmfd_ok:
-                    phi, fiss = mixer(phi_in, phi, rel)
-                else:
-                    mixer.reset()
-        flux = np.stack([asnumpy(p) for p in phi])
-        return SNResult(k_eff=k, flux=flux, converged=converged,
-                        outer_iterations=outer,
-                        solve_seconds=time.perf_counter() - t0,
-                        n_ordinates=self.M, k_history=k_hist,
-                        n_sweeps=self._sweep_count - sweeps0)
+        engine = _CartesianSNEngine(self, drift, initial_flux)
+        out = EigenDriver(
+            engine, self.xp,
+            tolerance=InnerTolerance(share=0.05, floor=1e-11, with_k=True),
+            # a loose boundary fixed point can pass for a converged k
+            stopping=StoppingTest(tol_k, tol_source,
+                                  inner_limit=np.nextafter(max(1e-8, tol_k), 0.0)),
+            # Anderson on the outers whose CMFD is rejected or switched off;
+            # "power" is the plain iteration
+            mixing=SourceAnderson(6 if engine.has_coarse else 1, self.xp),
+            max_outer=max_outer, verbose=verbose).solve(engine.source(), 1.0)
+        return SNResult(
+            k_eff=out.k, flux=np.stack([asnumpy(p) for p in engine.phi]),
+            converged=out.converged, outer_iterations=out.outers,
+            solve_seconds=time.perf_counter() - t0, n_ordinates=self.M,
+            k_history=out.k_history, n_sweeps=self._sweep_count - sweeps0)

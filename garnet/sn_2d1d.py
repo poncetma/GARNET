@@ -134,6 +134,11 @@ class _LayeredEngine(_TriSNEngine):
         self.relaxation, self.tol_source = relaxation, tol_source
         self.implicit = s.axial_coupling == "implicit"
         self.single = s.inner == "sweep"
+        # The CMFD step also refits the nodal axial drift, and one sweep per
+        # outer needs the CMFD. Without this a stalled CMFD was switched off:
+        # Takeda void channel, nodal SP5, converged 2.8 pcm off on a frozen
+        # drift; C5G7 rodded, inner_sweeps=2, diverged (2026-12-29)
+        self.converges_alone = s.axial_nodal is None and not self.single
         if self.corner:                 # the shape inside a triangle is left to the outers
             self.mixer = p._corner_mixer(self.nsf)
         self.lagged = None              # the flux of the lagged axial leakage
@@ -323,6 +328,15 @@ class _LayeredEngine(_TriSNEngine):
         self.follow(phi, self.swept)
         self.phi = phi
         return self.source(), k
+
+    def scale(self, factor):
+        super().scale(factor)
+        if self.lagged is not None:
+            self.lagged = [x * factor for x in self.lagged]
+
+    def coarse_switched_off(self, outer):
+        self.rejected, self.residual = True, np.inf        # power steps from here on
+        self.solver.cmfd_switched_off = outer
 
     def change(self, factor):
         """Also decides ``settled``: transport and CMFD flux agree, or, with
@@ -1152,7 +1166,7 @@ class TriSN2D1DSolver:
         if self._coarse is not None:
             return self._coarse.start()
         p = self.planar
-        G, N = self.G, p.N
+        G = self.G
         ones = np.where(p._act_flat, 1.0, 0.0)
         if self.cmfd_eigen == "wielandt":
             c = self._device_cmfd()
@@ -1255,8 +1269,11 @@ class TriSN2D1DSolver:
     # ---- eigenvalue iteration -----------------------------------------------
     def solve(self, tol_k: float = 1e-7, tol_source: float = 1e-6,
               max_outer: int = 500, verbose: bool = False,
-              relaxation: float = 1.0) -> TriSN2D1DResult:
+              relaxation: float = 1.0, initial_flux=None) -> TriSN2D1DResult:
         """CMFD-accelerated outer iteration (see the class docstring).
+
+        ``initial_flux`` (G, *grid.shape), optional: the starting flux, of any
+        size, in place of the 3-D diffusion solve that starts the outers.
 
         ``relaxation`` (0 < w <= 1) under-relaxes the flux from which the
         planes' axial leakage is evaluated: phi_L <- phi_L + w (phi - phi_L).
@@ -1266,7 +1283,7 @@ class TriSN2D1DSolver:
         drift = getattr(self, "delayed_drift", None)
         self.last_drift_spectrum = None
         if drift is None:
-            return self._solve(tol_k, tol_source, max_outer, verbose, relaxation)
+            return self._solve(tol_k, tol_source, max_outer, verbose, relaxation, initial_flux)
         if self.planar._aniso:
             raise Unsupported("precursor drift in the 2D/1D eigenproblem: "
                               "isotropic scattering only")
@@ -1280,7 +1297,8 @@ class TriSN2D1DSolver:
         self._chi_drift = drift
         saved = self._chi_state()
         try:
-            result = self._solve(tol_k, tol_source, max_outer, verbose, relaxation)
+            result = self._solve(tol_k, tol_source, max_outer, verbose, relaxation,
+                                 initial_flux)
             #: the converged chi_eff (planar layout, host): the transient's
             #: nodal refit takes it, so its t = 0 refit is this solve's
             self.last_drift_spectrum = np.array(self.planar.chi, dtype=float, copy=True)
@@ -1386,26 +1404,28 @@ class TriSN2D1DSolver:
             p._cmom = cmom
         return out
 
-    # garnet._eigen_driver in place of the loop of ``_solve``: the same iterates
-    # to rounding. Private and temporary, until every method has moved.
-    _shared_eigen_driver = False
-
-    def _solve_shared(self, tol_k, tol_source, max_outer, verbose, relaxation):
+    def _solve(self, tol_k, tol_source, max_outer, verbose, relaxation, initial_flux):
         t0, p = time.perf_counter(), self.planar
         sweeps0 = p._sweep_count
         if self.cmfd_blocks != self.cmfd_coarsening:      # a former solve enlarged them
             self._coarse, self.cmfd_blocks = self._coarse_first, self.cmfd_coarsening
-        phi, k = self._diffusion_start()
+        self.cmfd_switched_off = None
+        if initial_flux is None:
+            phi, k = self._diffusion_start()
+        else:
+            phi, k = [np.where(p._act_flat, self.to_stacked(np.asarray(asnumpy(x), dtype=float)),
+                               0.0) for x in initial_flux], 1.0
         t1 = time.perf_counter()
         engine = _LayeredEngine(self, phi, relaxation, tol_source)
         engine.timing["diffusion_start"] = t1 - t0
         out = EigenDriver(
             engine, np,
             tolerance=InnerTolerance(share=p.CORNER_SHARE if engine.corner else 0.05,
-                                     floor=max(0.01 * tol_k, 1e-10), with_k=True),
+                                     floor=1e-10, with_k=True),
             stopping=StoppingTest(tol_k, tol_source,
                                   inner_limit=np.nextafter(max(1e-8, tol_k), 0.0)),
-            mixing=SourceAnderson(1, np),
+            # inner="sweep": the flux carries over too, not the source alone
+            mixing=SourceAnderson(1 if engine.single else 6, np),
             max_outer=max_outer, verbose=verbose).solve(engine.source(), k)
         self.last_moments = ([self.from_stacked(m) for m in engine.mom]
                              if engine.aniso else None)
@@ -1416,276 +1436,3 @@ class TriSN2D1DSolver:
             solve_seconds=time.perf_counter() - t0, transport_residual=float(engine.residual),
             negative_source_cells=engine.negative, cmfd_failures=engine.failures,
             n_ordinates=p.M, timings=engine.timing)
-
-    def _solve(self, tol_k, tol_source, max_outer, verbose, relaxation):
-        if self._shared_eigen_driver:
-            return self._solve_shared(tol_k, tol_source, max_outer, verbose, relaxation)
-        t0 = time.perf_counter()
-        p = self.planar
-        G, N = self.G, p.N
-        act = p._act_flat
-        sweeps0 = p._sweep_count
-        timing = dict(planes=0.0, current_sweeps=0.0, cmfd_assembly=0.0,
-                      cmfd_power=0.0, axial_leakage=0.0, nodal=0.0)
-        ts = time.perf_counter()
-        if self.cmfd_blocks != self.cmfd_coarsening:      # a former solve enlarged them
-            self._coarse, self.cmfd_blocks = self._coarse_first, self.cmfd_coarsening
-        phi, k = self._diffusion_start()
-        timing["diffusion_start"] = time.perf_counter() - ts
-        nsf = [p.nsf[g].reshape(-1) for g in range(G)]
-        chi = [p.chi[g].reshape(-1) for g in range(G)]
-        ss = [p.ss_self[g].reshape(-1) for g in range(G)]
-        scat = [[None if p.scatter[gf][g] is None else p.scatter[gf][g].reshape(-1)
-                 for g in range(G)] for gf in range(G)]
-        corner = getattr(p, "_corner", False)
-        aniso = p._aniso and not corner          # the corner form holds its moments
-        if corner:
-            p._corner_start(phi)
-        # the shape inside a triangle is left to the outers: mixed, as in 2-D
-        mixer, share = (p._corner_mixer(nsf), p.CORNER_SHARE) if corner else (None, 0.05)
-        if aniso:
-            mom = [np.zeros((len(p._mom_l), N)) for _ in range(G)]
-        fiss = sum(nsf[g] * phi[g] for g in range(G))
-        total = fiss.sum()
-        prev_rel = 1.0
-        k_hist = []
-        converged = False
-        failures = 0
-        residual = np.inf
-        rel_rejected = None              # rel of the last outer if its CMFD was rejected
-        negative = 0
-        outer = 0
-        w_drift = (1.0 if self.axial_drift_relaxation == "auto"
-                   else float(self.axial_drift_relaxation))
-        n_alt = 0
-        chi_material = None if self._chi_drift is None else np.asarray(p.chi, dtype=float)
-        for outer in range(1, max_outer + 1):
-            fs = fiss / k
-            if chi_material is not None:
-                chi = self._apply_spectrum(self._drift_spectrum(chi_material, fs), chi_material)
-                if corner:
-                    p._cfield_cache.clear()            # holds the former spectrum
-            tol = min(1e-3, max(share * prev_rel, 0.01 * tol_k, 1e-10))
-            ta = time.perf_counter()
-            phi_L = [x.copy() for x in phi] if outer == 1 else [
-                a + relaxation * (b - a) for a, b in zip(phi_L, phi)]
-            if self.axial_coupling == "implicit" or corner:
-                # the whole axial operator acts inside the within-group solve
-                leak = np.zeros((G, N))
-            else:
-                leak = self.axial_leakage(phi_L)
-            timing["axial_leakage"] += time.perf_counter() - ta
-            phi_new = [None] * G
-            mom_new = [None] * G
-            q_used = [None] * G
-            tg = time.perf_counter()
-            single = self.inner == "sweep"
-            if corner:
-                corner_in = list(p._cphi)
-                corner_fs = p._corner_fission(fs, nsf)
-                corner_leak = [None] * G
-                if self.axial_coupling == "lagged":
-                    corner_L = corner_in if outer == 1 else [
-                        a + relaxation * (b - a) for a, b in zip(corner_L, corner_in)]
-                    corner_leak = [self._corner_couple(g)(corner_L[g]) for g in range(G)]
-            for g in range(G if not single else 0):
-                if corner:
-                    if self.inner == "krylov":
-                        q = p._corner_external(g, corner_fs, chi, scat)
-                        phi_new[g] = self._solve_group_krylov_corner(
-                            g, q if corner_leak[g] is None else q + corner_leak[g], tol)
-                    else:
-                        phi_new[g] = p._solve_group_corner(g, corner_fs, chi, scat, tol,
-                                                           extra=corner_leak[g])
-                    continue
-                q = chi[g] * fs - leak[g]
-                for gf in range(G):
-                    if gf != g and scat[gf][g] is not None:
-                        src = phi[gf] if phi_new[gf] is None else phi_new[gf]
-                        q = q + scat[gf][g] * src
-                if aniso:
-                    latest = [mom[gf] if mom_new[gf] is None else mom_new[gf]
-                              for gf in range(G)]
-                    S_ext = p._moment_source(g, latest, exclude_self=True)
-                    if self.inner == "krylov":
-                        phi_new[g], mom_new[g] = self._solve_group_krylov(
-                            g, q, S_ext, phi[g], mom[g], tol)
-                    else:
-                        phi_new[g], mom_new[g] = p._solve_group_aniso(
-                            g, q, S_ext, phi[g], mom[g], tol)
-                elif self.inner == "krylov":
-                    phi_new[g], _ = self._solve_group_krylov(g, q, None, phi[g], None, tol)
-                else:
-                    phi_new[g] = p._solve_group(g, q, phi[g], tol)
-            p._sync()
-            timing["planes"] += time.perf_counter() - tg
-            # consistent (flux, radial current) pairs from the converged
-            # within-group sources, then the 3D CMFD eigenproblem.
-            # inner="sweep": these sweeps ARE the transport update, from the
-            # current flux (CMFD flux of the last outer), groups Gauss-Seidel:
-            # phi_new[gf] holds the swept flux of the groups already done
-            if single:
-                phi_new = [x for x in phi]
-                if aniso:
-                    mom_new = [x for x in mom]
-            phi_h, facs = [None] * G, [None] * G
-            cmfd_inputs = [None] * G
-            negative_mask = np.zeros(N, bool)
-            if corner:
-                swept = self._corner_current_sweeps(corner_fs, chi, scat, corner_leak, single)
-                for g, (ps, J6, low) in enumerate(swept):
-                    negative_mask |= act & low
-                    cmfd_inputs[g], phi_h[g] = (ps, J6, None), ps
-                    if single:
-                        phi_new[g] = ps
-            for g in range(G) if not corner else ():
-                for rep in range(self.inner_sweeps if single else 1):
-                    q = chi[g] * fs - leak[g]
-                    for gf in range(G):
-                        if gf != g and scat[gf][g] is not None:
-                            q = q + scat[gf][g] * phi_new[gf]
-                    src = ss[g] * phi_new[g] + q
-                    if self.axial_coupling == "implicit":
-                        src = src + self._neighbour_coupling(g, np)(phi_new[g])
-                    negative_mask |= act & (src < 0.0)
-                    tc = time.perf_counter()
-                    if aniso:
-                        ang = p._expand(p._moment_source(g, mom_new, exclude_self=False))
-                        ps, J6, mo = p._sweep_currents_aniso(g, src, ang)
-                    else:
-                        ps, J6 = p._sweep_currents(g, src)
-                    ps = np.asarray(ps)
-                    timing["current_sweeps"] += time.perf_counter() - tc
-                    if single:
-                        phi_new[g] = ps
-                        if aniso:
-                            mom_new[g] = np.asarray(mo)
-                cmfd_inputs[g] = (ps, J6, None)
-                phi_h[g] = ps
-            if self.axial_nodal is not None:
-                tn = time.perf_counter()
-                nodal_drift = self._nodal_drifts(phi_h, [c[1] for c in cmfd_inputs], k)
-                timing["nodal"] += time.perf_counter() - tn
-            for g in range(G):
-                ps, J6, _ = cmfd_inputs[g]
-                td = time.perf_counter()
-                drift = (nodal_drift[g] if self.axial_nodal is not None
-                         else self._axial_drift(g, ps))
-                if drift is not None:
-                    # under-relaxed drift (same fixed point): the drift fit
-                    # oscillates with period 2 on optically thick layers and,
-                    # nodal, in void columns (near-singular column problems)
-                    prev = self._drift_prev[g]
-                    if prev is not None and w_drift < 1.0:
-                        drift = tuple(a + w_drift * (b - a) for a, b in zip(prev, drift))
-                    self._drift_prev[g] = drift
-                cmfd_inputs[g] = (ps, J6, drift)
-                if self.axial_nodal is not None:
-                    self._drift_cur[g] = drift     # next outer's Krylov operator
-                facs[g] = self._assemble_cmfd(g, ps, J6, drift)
-                timing["cmfd_assembly"] += time.perf_counter() - td
-            negative = int(negative_mask.sum())
-            tp = time.perf_counter()
-            # CMFD tolerance tied to the outer residual (inexact CMFD)
-            tol_c = min(1e-4, max(1e-10, 0.01 * min(prev_rel, residual)))
-            self._coarse_drift_w = w_drift          # the coarse CMFD relaxes its own drift
-            phi_c, k_c, ok = self._cmfd_step(facs, phi_h, k, tol_c, cmfd_inputs,
-                                             nsf, chi, scat)
-            self._coarse_drift_w = None             # extra nodal passes: unrelaxed
-            if ok and self.axial_nodal is not None and self.nodal_updates > 1:
-                # CMFD-nodal passes on this outer's radial currents: the nodal
-                # solve driven by the CMFD flux and k, its drift, the CMFD again
-                from .backend import asnumpy
-                Js = [ci[1] for ci in cmfd_inputs]
-                phi_c = [asnumpy(x) for x in phi_c]
-                for _ in range(self.nodal_updates - 1):
-                    tn = time.perf_counter()
-                    nodal_drift = self._nodal_drifts(phi_c, Js, k_c)
-                    timing["nodal"] += time.perf_counter() - tn
-                    td = time.perf_counter()
-                    for g in range(G):
-                        ps, J6, _ = cmfd_inputs[g]
-                        cmfd_inputs[g] = (ps, J6, nodal_drift[g])
-                        self._drift_cur[g] = nodal_drift[g]
-                        facs[g] = self._assemble_cmfd(g, ps, J6, nodal_drift[g])
-                    timing["cmfd_assembly"] += time.perf_counter() - td
-                    phi_n, k_n, ok_n = self._cmfd_step(facs, phi_c, k_c, tol_c, cmfd_inputs,
-                                                       nsf, chi, scat)
-                    if not ok_n:
-                        break
-                    phi_c, k_c = phi_n, k_n
-            timing["cmfd_power"] += time.perf_counter() - tp
-            if ok:
-                phi_c = [np.asarray(x) for x in phi_c]
-                residual = max(
-                    float(np.max(np.abs(phi_h[g] - phi_c[g])))
-                    / max(float(np.max(np.abs(phi_c[g]))), 1e-300) for g in range(G))
-                if aniso:
-                    for g in range(G):
-                        ratio = np.divide(phi_c[g], phi_h[g], out=np.ones(N),
-                                          where=np.abs(phi_h[g]) > 1e-300)
-                        mom_new[g] = mom_new[g] * ratio[None, :]
-                phi_new = phi_c
-                fiss_new = sum(nsf[g] * phi_new[g] for g in range(G))
-                k_new = k_c
-            else:
-                # keep the transport iterate; plain power update
-                failures += 1
-                fiss_new = sum(nsf[g] * phi_new[g] for g in range(G))
-                k_new = k * fiss_new.sum() / total
-                residual = np.inf
-            dk = abs(k_new - k)
-            rel = max(float(np.max(np.abs(phi_new[g] - phi[g])))
-                      / max(float(np.max(np.abs(phi_new[g]))), 1e-30) for g in range(G))
-            if corner:
-                p._corner_follow(phi_new)
-                rel = max(rel, max(float(p._cxp.max(p._cxp.abs(a - b)))
-                                   / max(float(p._cxp.max(p._cxp.abs(a))), 1e-30)
-                                   for a, b in zip(p._cphi, corner_in)))
-            phi, k = phi_new, k_new
-            if aniso:
-                mom = mom_new
-            fiss, total = fiss_new, fiss_new.sum()
-            k_hist.append(float(k))
-            if (self.axial_drift_relaxation == "auto" and w_drift == 1.0
-                    and len(k_hist) >= 3):
-                d1, d0 = k_hist[-1] - k_hist[-2], k_hist[-2] - k_hist[-3]
-                alternating = d1 * d0 < 0.0 and abs(d1) > 1.0 / 3.0 * abs(d0)
-                n_alt = n_alt + 1 if alternating else 0
-                if n_alt >= 2:
-                    # Takeda void channel, nodal SP5: no convergence unrelaxed
-                    # (k 163 pcm off after 60 outers), 14 outers at 0.65; the
-                    # rodded core never triggers it (10 outers either way)
-                    w_drift = 0.65
-                    self.drift_relaxation_switches += 1
-            if verbose:
-                print(f"  outer {outer:3d}  k = {k:.8f}  dk = {dk:.2e}  rel = {rel:.2e}"
-                      f"  transport-CMFD = {residual:.2e}  neg = {negative}", flush=True)
-            # unaccelerated steps (CMFD rejected) converge on their own: two in
-            # a row, the change between them contracting by rho, and the error
-            # left by a power iteration contracting at rho, rel rho / (1 - rho),
-            # below tol_source. Without this a CMFD rejected on every outer
-            # (C5G7 full core, one cell per pin, 2026-12-02) ran to max_outer
-            # with rel = 0.
-            rho = rel / rel_rejected if not ok and rel_rejected else np.inf
-            unaccelerated_converged = rho < 1.0 and rel * rho / (1.0 - rho) < tol_source
-            rel_rejected = None if ok else rel
-            if (dk < tol_k and rel < tol_source and tol < max(1e-8, tol_k)
-                    and ((ok and residual < tol_source) or unaccelerated_converged)):
-                converged = True
-                break
-            if mixer is not None and not ok:
-                mixer.reset()
-            elif mixer is not None and outer < max_outer:     # never return a mixed flux
-                phi = p._corner_mix(mixer, corner_in, rel)
-                fiss = sum(nsf[g] * phi[g] for g in range(G))
-                total = fiss.sum()
-            prev_rel = max(rel, dk)
-        flux = np.stack([self.from_stacked(phi[g]) for g in range(G)])
-        self.last_moments = ([self.from_stacked(m) for m in mom] if aniso else None)
-        return TriSN2D1DResult(
-            k_eff=float(k), flux=flux, converged=converged, outer_iterations=outer,
-            k_history=k_hist, n_sweeps=p._sweep_count - sweeps0,
-            solve_seconds=time.perf_counter() - t0, transport_residual=float(residual),
-            negative_source_cells=negative, cmfd_failures=failures,
-            n_ordinates=p.M, timings=timing)

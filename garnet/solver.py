@@ -45,8 +45,7 @@ from . import kernels
 from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnderson,
                             StoppingTest, WielandtShift, coarse_tolerance)
 from .linalg import (FGMRESWorkspace, bicgstab, fgmres, get_linear_solver,
-                     gmres, neumann_preconditioner, pcg,
-                     mix_source_history as _anderson_source)
+                     gmres, neumann_preconditioner, pcg)
 from .materials import Material
 from .mesh import Mesh, MeshGrid, MeshGroupOperator
 from .spn import (CongruentSDPNOperator, SDPNGroupOperator, _SDPN_C, _SDPN_G,
@@ -698,6 +697,18 @@ class _PowerIterationSolver:
         """Per-group solution state, as a list of device arrays."""
         raise NotImplementedError
 
+    def _state_from_flux(self, flux, adjoint):
+        """The group states of a scalar flux, for a start from it."""
+        return [self.xp.array(self._shaped_flux(flux)[g], dtype=self.dtype)
+                for g in range(self.n_groups)]
+
+    def _shaped_flux(self, flux):
+        flux = self.xp.asarray(flux)
+        if flux.shape != (self.n_groups, *self.grid.shape):
+            raise ValueError(f"initial_flux has shape {flux.shape}, not "
+                             f"{(self.n_groups, *self.grid.shape)}")
+        return flux
+
     def _rhs(self, g, q0, adjoint=False):
         """Within-group right-hand side from the isotropic source q0.
 
@@ -765,7 +776,7 @@ class _PowerIterationSolver:
               max_outer: int = 2000, inner_rtol_floor: float = 1e-10,
               k_guess: float = 1.0, verbose: bool = False,
               adjoint: bool = False, anderson_depth: int = 8,
-              state0=None, wielandt_shift: float | None = None,
+              initial_flux=None, state0=None, wielandt_shift: float | None = None,
               wielandt_mode: str = "fixed",
               multigroup_kwargs: dict | None = None,
               cmfd: dict | None = None) -> Result:
@@ -783,16 +794,18 @@ class _PowerIterationSolver:
         restarts Anderson; only if that stalls too does it fall back to plain
         power iteration.
 
-        Stopping test: with Anderson it is on the per-outer change (|dk|,
-        src_err). Plain power iteration (anderson_depth <= 1, and always for
-        the adjoint) converges geometrically at the dominance ratio rho, so its
-        remaining error is ~ change / (1 - rho); there both tolerances are
-        multiplied by (1 - rho_hat), rho_hat estimated from the src_err history,
-        so tol_source bounds the error rather than the step (floored at what
-        the dtype / inner_rtol_floor can resolve). The estimate needs four
-        outers; before that rho_hat is taken at its cap, 0.999, so a warm
-        start (state0) close to the solution does not stop on its first small
-        steps.
+        Stopping test (:class:`garnet._eigen_driver.StoppingTest`, common to
+        every steady solver since 2026-12-29): both tolerances bound the error
+        that is left, not the change of the last outer; they are divided by
+        rho / (1 - rho), rho the contraction of the slowest error mode,
+        estimated from the mixing history or, without mixing, from the src_err
+        history (floored at what the dtype / inner_rtol_floor can resolve).
+        Before, only the unmixed iteration made this allowance.
+
+        initial_flux : (G, *grid.shape), a starting flux of any size, e.g. a
+        former solve's; ``state0``: the whole group states instead (a
+        solver's ``state``: SP_N and SDP_N keep their higher moments). Only a
+        starting point: the eigenpair is the same.
 
         inner_rtol_floor : the tightest within-group tolerance requested. Below
         double precision, GMRES/FGMRES within-group solves also stop at the
@@ -869,7 +882,9 @@ class _PowerIterationSolver:
         FGMRES keeps ``2*restart + 4`` copies of the multigroup state, which
         on the largest GPU meshes calls for a shorter ``restart``.
         """
-        xp, G = self.xp, self.n_groups
+        xp = self.xp
+        if initial_flux is not None and state0 is not None:
+            raise ValueError("initial_flux or state0, not both")
         # Moving fuel (garnet.precursor_drift): a callable F -> per-group
         # extra emission sum_i chi_d,i (lambda_i C_i(F) - beta_i F), with F
         # the fission source over k, set by the transient that owns the flow.
@@ -888,12 +903,6 @@ class _PowerIterationSolver:
         if (adjoint and getattr(self.grid, "geometry", None) == "mesh"
                 and not getattr(self, "_mesh_adjoint_verified", False)):
             raise ValueError("mesh adjoints require a separately verified volume inner product")
-        # Grids with cell volumes (MeshGrid) integrate the fission source with
-        # them; the structured grids keep the plain cell sum.
-        weights = self.integration_weights
-        def integral(field):
-            return xp.sum(field if weights is None else weights * field)
-        norm_measure = self.grid.n_cells if weights is None else xp.sum(weights)
         cm = None
         if cmfd is not None:
             if adjoint:
@@ -911,336 +920,21 @@ class _PowerIterationSolver:
         synchronize(xp)
         t0 = time.perf_counter()
 
-        if self._shared_eigen_driver:
-            return self._solve_shared(
-                t0, tol_k, tol_source, max_outer, inner_rtol_floor, k_guess, verbose,
-                adjoint, anderson_depth, state0, wielandt_shift, wielandt_mode,
-                multigroup_kwargs, cm, cmfd_shifted0)
-
-        # Anderson reliably accelerates the forward source, but on the adjoint
-        # (chi-weighted) source it can lock onto a subdominant eigenpair, so it is
-        # disabled there -- plain power iteration is used for the adjoint.
-        if adjoint:
-            anderson_depth = 1
-
-        # Fission couples groups as F[g,g'] = chi_g * nu_sigma_f_g'. Its
-        # transpose F* moves chi to the production weight and nu_sigma_f to the
-        # emission spectrum; scattering transposes independently (below).
-        production_weights = self.chi if adjoint else self.nu_sigma_f
-        emission_spectrum = self.nu_sigma_f if adjoint else self.chi
-
-        # state0 warm-starts the power iteration from a previous solve's group
-        # state -- the payoff in an outer coupling loop, where each iteration
-        # perturbs the cross sections only slightly and a flat start throws
-        # away a converged flux shape. It is a starting point only: the
-        # converged eigenpair is unchanged, and passing None (the default) is
-        # the cold start every existing caller gets.
-        state = self._initial_state() if state0 is None else [
-            self.xp.asarray(s, dtype=self.dtype).copy() for s in state0]
-        batch = self._make_group_batch(state, adjoint, production_weights)
-        k_s = delta = n_mg = None              # Wielandt shift state
-        shifted = (None if wielandt_shift is None else _ShiftedMultigroupSystem(
-            self, adjoint, production_weights, emission_spectrum, batch,
-            dict(multigroup_kwargs or {})))
-        mg_total = 0
-
-        def fission_source():
-            """Sum production_weights[g] * phi0_g with optional group batching."""
-            if batch is None:
-                return self._fission_source(state, production_weights, adjoint)
-            out = xp.zeros_like(batch["phi"][0])
-            return kernels.group_accumulate(xp, out, batch["production_weights"], batch["phi"])
-
-        fsrc = fission_source()
-        total = integral(fsrc)
-        if float(total) <= 0:
-            raise RuntimeError("initial fission source is zero")
-        k = float(k_guess)
-
-        k_hist, err_hist = [], []
-        inner_total = 0
-        src_err = prev_src_err = 1.0
-        converged = False
-        hist = []                                # (fsrc_in, raw_iterate) for Anderson
-        # Anderson safeguard: restarts that make no progress (the source error
-        # at a restart not at least halved since the previous restart) mean the
-        # map is too noisy for extrapolation. The first time a few pile up,
-        # the inner solves are tightened a decade (inner_scale) and Anderson
-        # gets a fresh start; if it stalls again the outer loop falls back to
-        # plain power iteration, which always converges. Going straight to
-        # plain power cost IAEA-3D SDP3 (albedo faces: non-symmetric Robin
-        # block on GMRES, whose rtol-level error bumps src_err by ~1.2x every
-        # third outer) 877 outers at the default tolerance and 1434 at
-        # tol_k=1e-11, against 51 and 73 with the tightened inners. Runs that
-        # never stall are unchanged.
-        restart_err, stalled_restarts = None, 0
-        inner_scale, inner_tightened = self._inner_rtol_scale, False
-        # Plain power iteration contracts the error by the dominance ratio rho
-        # per outer, so the error left after a step of size src_err is
-        # ~ src_err * rho / (1 - rho): the step alone overstates convergence by
-        # 1/(1 - rho) (~100x on a 400 cm PWR). On the un-accelerated path the
-        # stopping test is therefore scaled by an estimate of rho from the
-        # src_err sequence (Anderson's error is not a geometric sequence, so
-        # its test is left as is). The tightened tolerances never go below
-        # what the inner solves / arithmetic can resolve. The estimate needs
-        # four outers; until then rho is taken at the cap of the estimate
-        # (rho_cap), the slowest contraction the test allows for. A warm start
-        # (state0) close to the solution otherwise stopped on its first small
-        # steps: on a 360 cm one-group slab (rho = 0.988), started from the
-        # flux before a 1e-5 nuSigma_f change on a third of it, it stopped
-        # after 2 outers with a shape error 23x tol_source; now 255 outers
-        # and 1x, as the cold start (2026-12-15). A cold start rarely gets
-        # near the tolerance in three outers, so its outer count changes only
-        # if it does there without getting below tol * (1 - rho_cap) (or the
-        # resolvable floor).
-        rho_hat, rho_cap = 0.0, 0.999
-        resolvable = 10.0 * max(float(np.finfo(self.dtype).eps), inner_rtol_floor)
-        # GMRES and FGMRES stop on the TRUE residual b - A x, and below double
-        # precision that residual cannot fall under the rounding of the
-        # stencil sums in A x: measured 0.41-0.58 eps ||diag(A) x|| / ||b||
-        # (17 float32 configurations, 2026-12-15: diffusion with and without
-        # ADFs, SDP1-SDP3 also hybrid; Cartesian 2-D/3-D, r-z, triangular
-        # lattice, skewed triangular mesh; 0.5-4 cm cells). That is 2-5 eps
-        # on 3 cm cells but ~180 eps on 0.5 cm cells, so no fixed multiple of
-        # eps (and no fixed inner_rtol_floor) fits every mesh. Asked for less,
-        # they restart until maxiter and raise: float32 SDP1/SDP2 with the
-        # default Marshak vacuum did at the default tolerances, on a 20 x
-        # 20-cell core and in r-z. Each such solve therefore asks for at least
-        # _ROUNDING_RTOL eps ||diag(A) x0|| / ||b||, x0 its warm start. The
-        # nominal rtol, and with it the acceptance test below, is unchanged:
-        # once the nominal rtol is below the rounding level the warm-started
-        # solves return at once, the state stops moving (dk = src_err = 0) and
-        # the loop stops at what the dtype resolves. CG and BiCGStab test a
-        # recursive residual and do not stall; they, and every float64 solve,
-        # keep the rtol asked.
-        rounding = (_ROUNDING_RTOL * float(np.finfo(self.dtype).eps)
-                    if self._linsolve in (gmres, fgmres)
-                    and np.finfo(self.dtype).eps > np.finfo(np.float64).eps else 0.0)
-
-        for outer in range(1, max_outer + 1):
-            # Inner tolerance tracks the *outer residual* (src_err): cheap early,
-            # tight late. Not tied to tol_source (that pinned the inner solve loose
-            # when converging on k alone, stalling k and letting Anderson drift).
-            # A non-monotone inner solver (BiCGStab) runs a decade tighter, and
-            # so does any solve after the Anderson safeguard tightened it.
-            rtol = max(inner_scale * min(1e-3, 0.1 * src_err),
-                       inner_rtol_floor)
-            fsrc_in = fsrc                       # this iteration's input (for Anderson)
-
-            if shifted is not None and outer > 1:
-                lam = 1.0 / k
-                if wielandt_mode == "fixed":
-                    # Classic Wielandt: k_s = k(first outer) + delta, held for
-                    # the solve; re-anchored only if the estimate climbs past
-                    # half the offset (a poor first estimate).
-                    if k_s is None or k > k_s - 0.5 * wielandt_shift:
-                        k_s = k + wielandt_shift
-                else:
-                    # Adaptive: k_s = k + delta, delta steered by the cost of
-                    # the previous shifted solve (see _ADAPTIVE_TARGET_ITERATIONS).
-                    if delta is None:
-                        delta = wielandt_shift
-                    else:
-                        ratio = max(n_mg, 1) / _ADAPTIVE_TARGET_ITERATIONS
-                        delta = min(_ADAPTIVE_SHIFT_CEILING * wielandt_shift,
-                                    max(_ADAPTIVE_SHIFT_FLOOR, _ADAPTIVE_DK_MARGIN * dk,
-                                        delta * ratio ** 0.5))
-                    k_s = k + delta
-                lam_s = 1.0 / k_s
-                if outer == 2:
-                    hist = []                    # the map changed: fresh Anderson history
-                rtol = max(inner_scale * min(shifted.rtol_cap, 0.1 * src_err),
-                           inner_rtol_floor)
-                state, n_mg = shifted.solve(state, fsrc, lam - lam_s, lam_s, rtol)
-                mg_total += n_mg
-                if verbose:
-                    print(f"  outer {outer:4d}  shifted solve: k_s = {k_s:.6f}, "
-                          f"{n_mg} FGMRES iterations, rtol {rtol:.1e}")
-                if batch is not None:
-                    batch["phi"][...] = xp.stack([self._phi(state[g], adjoint)
-                                                  for g in range(G)])
-                fsrc_new = fission_source()
-                total_new = integral(fsrc_new)
-                k_new = 1.0 / (lam_s + (lam - lam_s) * float(total / total_new))
-            else:
-                extra = None if drift is None else drift(fsrc / k)
-                for g in range(G):
-                    # Keep an FP32 solve genuinely FP32. Host kinetics/eigenvalue
-                    # scalars may otherwise promote the seeded source before the
-                    # fused group contraction sees it.
-                    q0 = xp.asarray((emission_spectrum[g] / k) * fsrc, dtype=self.dtype)
-                    if extra is not None and np.ndim(extra[g]):
-                        q0 = q0 + xp.asarray(extra[g], dtype=self.dtype)
-                    if batch is not None:
-                        # One kernel for the whole in-scatter row. batch["phi"] is
-                        # kept current group by group below, so this reads the
-                        # updated flux for g' < g and the previous one for g' > g --
-                        # the same Gauss-Seidel sweep the Python loop performed.
-                        kernels.group_accumulate(xp, q0, batch["scatter_to_from"][g], batch["phi"])
-                    else:
-                        for source_group in range(G):
-                            # forward: in-scatter g'->g uses sigma_s[g'][g];
-                            # adjoint transposes to sigma_s[g][g'].
-                            s = self.sigma_s[g][source_group] if adjoint else self.sigma_s[source_group][g]
-                            if source_group != g and s is not None:
-                                q0 += s * self._phi(state[source_group], adjoint)
-                    if self._src_weight is not None:
-                        q0 = q0 * self._src_weight
-                    apply_A, precond = self._linear_components(g, adjoint)
-                    rhs, rtol_g = self._rhs(g, q0, adjoint), rtol
-                    if rounding:
-                        # the true-residual floor of this solve (see above)
-                        b_norm = float(xp.linalg.norm(rhs))
-                        if b_norm > 0.0:
-                            rtol_g = max(rtol, rounding * float(xp.linalg.norm(
-                                state[g] / self.ops[g].inv_diag)) / b_norm)
-                    state[g], n_it = self._linsolve(
-                        apply_A, rhs, state[g],
-                        self.ops[g].inv_diag, xp, rtol=rtol_g,
-                        precond=precond)
-                    if batch is not None:
-                        batch["phi"][g] = self._phi(state[g], adjoint)
-                    inner_total += n_it
-
-                fsrc_new = fission_source()
-                total_new = integral(fsrc_new)
-                k_new = k * float(total_new / total)
-
-            if cm is not None:
-                # coarse-mesh CMFD on the fine iterate: currents of the fine
-                # stencil, drift-corrected coarse eigensolve, flux-ratio prolongation
-                tcm = time.perf_counter()
-                phis = [self._phi(state[g]) for g in range(G)]
-                tol_c = min(1e-4, max(1e-10, 0.01 * src_err))
-                phi_c, k_c, ok_c = cm.update(phis, k_new, tol_c)
-                if ok_c:
-                    for g in range(G):
-                        state[g] = xp.asarray(phi_c[g], dtype=self.dtype)
-                    if batch is not None:
-                        batch["phi"][...] = xp.stack([state[g] for g in range(G)])
-                    fsrc_new = fission_source()
-                    total_new = xp.sum(fsrc_new)
-                    k_new = k_c
-                synchronize(xp)
-                self.cmfd_seconds += time.perf_counter() - tcm
-
-            diff = fsrc_new / total_new - fsrc / total
-            src_err = float(xp.sqrt(integral(diff * diff) / integral((fsrc_new / total_new) ** 2)))
-            dk = abs(k_new - k)
-
-            # Normalize so the mean fission source stays at 1 (avoids drift).
-            scale = norm_measure / total_new
-            for g in range(G):
-                state[g] *= scale
-            if batch is not None:
-                batch["phi"] *= scale         # phi0 is linear in the state
-            raw_fission_source = fsrc_new * scale                     # raw power iterate, mean 1
-            k = k_new
-
-            k_hist.append(k)
-            err_hist.append(src_err)
-            if verbose:
-                print(f"  outer {outer:4d}  k = {k:.8f}  dk = {dk:.2e}  src_err = {src_err:.2e}")
-
-            # Dominance-ratio estimate for the un-accelerated stopping test:
-            # the ratio of successive three-outer sums of src_err (smoother than
-            # one step ratio). A non-contracting window (noise at the inner
-            # tolerance floor, or the transient of a restart) keeps the last
-            # trustworthy estimate. Before the fourth outer there is no window:
-            # rho_cap stands in (see above).
-            tol_k_eff, tol_source_eff = tol_k, tol_source
-            if anderson_depth <= 1:
-                rho = rho_cap
-                if len(err_hist) >= 4:
-                    num, den = sum(err_hist[-3:]), sum(err_hist[-4:-1])
-                    if 0.0 < num < den:
-                        rho_hat = min(num / den, rho_cap)
-                    rho = rho_hat
-                tol_k_eff = max(tol_k * (1.0 - rho), min(tol_k, resolvable))
-                tol_source_eff = max(tol_source * (1.0 - rho),
-                                     min(tol_source, resolvable))
-
-            # Accept only if this outer's inner solves were at least as tight as
-            # the source tolerance (or at the floor). A loose warm-started inner
-            # solve can return in zero iterations; when that hits every group
-            # that drives the source (e.g. the adjoint, driven by chi = fast
-            # group only) the source is bit-identical, dk = src_err = 0, and
-            # the loop would stop short. src_err is then tiny, so the next
-            # outer runs tight inners and settles it honestly.
-            if (dk < tol_k_eff and src_err < tol_source_eff
-                    and rtol <= max(tol_source, inner_rtol_floor)):
-                fsrc = raw_fission_source
-                converged = True
-                break
-
-            # Anderson update of the fission source (state stays the plain iterate).
-            fsrc = raw_fission_source
-            if anderson_depth > 1 and src_err > 1.1 * prev_src_err:
-                hist = []                                 # last mix overshot -> restart
-                if restart_err is not None and src_err > 0.5 * restart_err:
-                    stalled_restarts += 1
-                else:
-                    stalled_restarts = 0
-                restart_err = src_err
-                if stalled_restarts >= 3 and not inner_tightened:
-                    inner_scale *= 0.1                    # noisy map: tighter inners,
-                    inner_tightened = True                # fresh safeguard count
-                    restart_err, stalled_restarts = None, 0
-                elif stalled_restarts >= 3:
-                    anderson_depth = 1                    # still noisy: plain power
-            if anderson_depth > 1:
-                hist.append((fsrc_in, raw_fission_source))
-                if len(hist) > anderson_depth:
-                    hist.pop(0)
-                fsrc = _anderson_source(hist, raw_fission_source, xp, weights=weights)
-                fsrc = fsrc * (norm_measure / float(integral(fsrc)))
-            prev_src_err = src_err
-            total = integral(fsrc)
-
-        synchronize(xp)
-        if shifted is not None:
-            inner_total += shifted.inner_iterations
-        # Retain the converged per-group state (moment vectors for the block
-        # solvers) so a transient can start from the exact steady moments.
-        self.state = state
-        return Result(
-            k_eff=k,
-            flux=xp.stack([self._phi(state[g], adjoint) for g in range(G)]),
-            converged=converged,
-            outer_iterations=outer,
-            inner_iterations=inner_total,
-            solve_seconds=time.perf_counter() - t0,
-            device=self.device,
-            k_history=k_hist,
-            source_error_history=err_hist,
-            multigroup_iterations=mg_total,
-            cmfd_iterations=(0 if cm is None
-                             else cm.c.cmfd.iterations["shifted"] - cmfd_shifted0),
-        )
-
-    # The outer iteration of garnet._eigen_driver in place of the loop of
-    # ``solve``: the same iterates bit for bit (tools/eigen_reference.py).
-    # Private and temporary, until every method has moved.
-    _shared_eigen_driver = False
-
-    def _solve_shared(self, t0, tol_k, tol_source, max_outer, inner_rtol_floor, k_guess,
-                      verbose, adjoint, anderson_depth, state0, wielandt_shift,
-                      wielandt_mode, multigroup_kwargs, cmfd, cmfd_shifted0):
-        xp = self.xp
-        state = self._initial_state() if state0 is None else [
-            xp.asarray(s, dtype=self.dtype).copy() for s in state0]
+        if state0 is not None:
+            state = [xp.asarray(s, dtype=self.dtype).copy() for s in state0]
+        elif initial_flux is not None:
+            state = self._state_from_flux(initial_flux, adjoint)
+        else:
+            state = self._initial_state()
         engine = _DiffusionEigenEngine(
-            self, state, adjoint, cmfd=cmfd,
+            self, state, adjoint, cmfd=cm,
             shifted_options=None if wielandt_shift is None else dict(multigroup_kwargs or {}))
         tolerance = InnerTolerance(floor=inner_rtol_floor, scale=self._inner_rtol_scale)
-
-        def tighten():
-            tolerance.scale *= 0.1
 
         # No Anderson on the adjoint (chi-weighted) source, where it can lock
         # onto a subdominant eigenpair.
         mixing = SourceAnderson(1 if adjoint else anderson_depth, xp,
-                                weights=self.integration_weights, tighten=tighten)
+                                weights=self.integration_weights)
         stopping = StoppingTest(
             tol_k, tol_source, inner_limit=max(tol_source, inner_rtol_floor),
             resolvable=10.0 * max(float(np.finfo(self.dtype).eps), inner_rtol_floor))
@@ -1260,8 +954,8 @@ class _PowerIterationSolver:
             solve_seconds=time.perf_counter() - t0, device=self.device,
             k_history=out.k_history, source_error_history=out.errors,
             multigroup_iterations=engine.multigroup_iterations,
-            cmfd_iterations=(0 if cmfd is None
-                             else cmfd.c.cmfd.iterations["shifted"] - cmfd_shifted0))
+            cmfd_iterations=(0 if cm is None
+                             else cm.c.cmfd.iterations["shifted"] - cmfd_shifted0))
 
 
 def _conjugated_by_row_scale(op):
@@ -1584,6 +1278,15 @@ class SDPNEigenSolver(_PowerIterationSolver):
             u = self.xp.zeros((M,) + self.grid.shape, dtype=self.dtype)
             u[0] = 1.0
             state.append(u)
+        return state
+
+    def _state_from_flux(self, flux, adjoint):
+        """The smallest moments whose scalar flux is ``flux``."""
+        flux, state = self._shaped_flux(flux), []
+        for g in range(self.n_groups):
+            _, w = self._moment_weights(g, adjoint)
+            size = sum(x * x for x in w)
+            state.append(self.xp.stack([(x / size) * flux[g] for x in w]).astype(self.dtype))
         return state
 
     def _moment_weights(self, g, adjoint):

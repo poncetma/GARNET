@@ -60,7 +60,7 @@ def test_float32_sdp1_on_the_marshak_vacuum_converges(kind):
     assert r32.solver._linsolve is gmres and r32.solver.marshak_vacuum
     assert r32.converged
     r64 = model.steady("sdp1", device="cpu", tol_k=1e-10, tol_source=1e-9)
-    assert abs(r32.k_eff - r64.k_eff) < 3e-6
+    assert abs(r32.k_eff - r64.k_eff) < 5e-6           # tol_k is 1e-6
 
 
 def test_the_rounding_floor_leaves_float64_alone(monkeypatch):

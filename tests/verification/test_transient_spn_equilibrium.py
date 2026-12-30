@@ -67,7 +67,7 @@ _SOLVERS = {
     "sp5": (TransientSPNSolver, dict(order=2)),
 }
 
-_TIGHT = dict(tol_k=1e-12, tol_source=1e-11)
+_TIGHT = dict(tol_k=1e-12, tol_source=1e-11, inner_rtol_floor=1e-13)
 
 
 @pytest.mark.parametrize("dt", [5e-4, 5e-2])

@@ -81,19 +81,19 @@ print(f"P(0.5 s) = {tr.power_at(0.5):.3f} P0, P(2 s) = {tr.final_power:.3f} P0")
 Abridged output (CPU):
 
 ```text
-  k_eff       : 1.037525
-  status      : converged in 22 outer / 288 inner iterations, 0.02 s
+  k_eff       : 1.037526
+  status      : converged in 29 outer / 379 inner iterations, 0.04 s
   material           volume   fission
     reflector        42.9%      0.0%
     outer fuel       29.1%     53.9%
     inner fuel       24.9%     43.2%
     rodded fuel       3.1%      2.9%
 power peaking (5 cm cells): 1.376
-diffusion k = 1.037525, SP3 k = 1.038349 (+82.4 pcm), adjoint k = 1.037526
+diffusion k = 1.037526, SP3 k = 1.038349 (+82.3 pcm), adjoint k = 1.037525
 bank worth: 2093 pcm
   time span            : 0 -> 2 s, 100 steps (backward-euler), 4.09 s on cpu (numpy)
     trace     :    ▁▂▂▃▃▄▄▅▆▆▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇█
-P(0.5 s) = 1.170 P0, P(2 s) = 1.199 P0
+P(0.5 s) = 1.169 P0, P(2 s) = 1.198 P0
 ```
 
 The data are the 2-D IAEA benchmark's two-group constants on a simplified

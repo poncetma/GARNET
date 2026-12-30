@@ -69,7 +69,7 @@ class EigenStepper(StateCheckpointMixin):
     warm_start : start each solve from the latest solution (not rolled back;
         see the module docstring) -- through ``state0=solver.state`` when the
         solver keeps a state (diffusion, SPN: the flux moments), else
-        ``phi0=flux`` (S_N). Only the flux: k starts at its default.
+        ``initial_flux=flux`` (S_N). Only the flux: k starts at its default.
     """
 
     _STATE_KEYS = ("_t", "_n", "inputs", "_k", "_flux", "_materials", "_material_map",
@@ -121,7 +121,7 @@ class EigenStepper(StateCheckpointMixin):
         if self.warm_start:
             held = getattr(solver, "state", None)
             self._guess = (("state0", [x.copy() for x in held]) if held is not None
-                           else ("phi0", self._flux))
+                           else ("initial_flux", self._flux))
         self._t += float(dt)
         self._n += 1
         self.k_history.append(self._k)

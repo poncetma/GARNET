@@ -44,6 +44,7 @@ import scipy.sparse as sp
 from scipy.sparse.linalg import LinearOperator, gmres, splu
 
 from ._coarse_cmfd import HOST_MAX_CELLS, CoarseOuterMixer
+from ._arguments import renamed_argument
 from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnderson,
                             StoppingTest)
 from ._mesh_layers import LayeredMesh
@@ -52,7 +53,7 @@ from .backend import asnumpy, get_backend, resolve_device
 from .linalg import amg_cycles
 from .materials import Material
 from .mesh import Mesh, MeshGrid
-from .sn import (DEFAULT_N_POLAR, DEFAULT_N_POLAR_PRISMS, SNResult, _anderson, _cmfd_power,
+from .sn import (DEFAULT_N_POLAR, DEFAULT_N_POLAR_PRISMS, SNResult, _cmfd_power,
                  quadrature_2d, quadrature_3d)
 from .tri_sn import TriSNTransportSolver, _topological_sweep_levels
 
@@ -843,28 +844,30 @@ class MeshSNTransportSolver:
             return None
         return [np.maximum(np.abs(p), 1e-30) for p in average]
 
-    # garnet._eigen_driver in place of the loop of ``solve``: the same iterates
-    # to rounding. Private and temporary, until every method has moved.
-    _shared_eigen_driver = False
-
-    def _solve_shared(self, t0, sweeps0, phi, k, tol_k, tol_source, max_outer, verbose):
+    @renamed_argument("phi0", "initial_flux")
+    def solve(self, tol_k: float = 1e-7, tol_source: float = 1e-6, max_outer: int = 500,
+              verbose: bool = False, initial_flux=None) -> SNResult:
+        """k-eigenvalue solve; ``initial_flux`` (G, n_cells) is a starting
+        flux. ``converged`` is False when a within-group solve of the last
+        outer missed its tolerance."""
+        t0, sweeps0 = time.perf_counter(), self._sweep_count
+        phi, k = self._start()
+        if initial_flux is not None:
+            phi, k = [np.array(p, float).reshape(-1)[self.home] for p in initial_flux], 1.0
         # the CMFD leaves the shape inside its cells (blocks, or mesh cells with
         # a flux per corner) to the outers: mix those, on tighter group solves,
         # whose error the mixing would take for a part of the outer map
         mixed = self._block is not None or self.home.size > self.N
         engine = _MeshSNEngine(self, phi, mixed)
         engine.positive_tol = 0.01 * tol_k
-        source = engine.source()
-        factor = engine.measure / engine.integral(source)
-        engine.scale(factor)
         out = EigenDriver(
             engine, np,
             tolerance=InnerTolerance(share=0.005 if mixed else 0.05,
-                                     floor=max(0.01 * tol_k, 1e-10), with_k=True),
+                                     floor=1e-10, with_k=True),
             stopping=StoppingTest(tol_k, tol_source,
                                   inner_limit=np.nextafter(max(1e-8, tol_k), 0.0)),
-            mixing=SourceAnderson(6, np, guard="restart"),
-            max_outer=max_outer, verbose=verbose).solve(source * factor, k)
+            mixing=SourceAnderson(6, np, weights=self.point_volume),
+            max_outer=max_outer, verbose=verbose).solve(engine.source(), k)
         self.point_flux = np.stack(engine.phi)
         flux = np.stack([self._cell_average(p) for p in engine.phi])
         return SNResult(
@@ -872,99 +875,3 @@ class MeshSNTransportSolver:
             outer_iterations=out.outers, solve_seconds=time.perf_counter() - t0,
             n_ordinates=self.M, k_history=[float(x) for x in out.k_history],
             n_sweeps=self._sweep_count - sweeps0)
-
-    def solve(self, tol_k: float = 1e-7, tol_source: float = 1e-6, max_outer: int = 500,
-              verbose: bool = False, phi0=None) -> SNResult:
-        """k-eigenvalue solve; ``phi0`` (G, n_cells) is a starting flux.
-        ``converged`` is False when a within-group solve of the last outer
-        missed its tolerance."""
-        t0 = time.perf_counter()
-        G, sweeps0 = self.G, self._sweep_count
-        home, volume = self.home, self.point_volume
-        phi, k = self._start()
-        if phi0 is not None:
-            phi, k = [np.array(p, float).reshape(-1)[home] for p in phi0], 1.0
-        if self._shared_eigen_driver:
-            return self._solve_shared(t0, sweeps0, phi, k, tol_k, tol_source, max_outer, verbose)
-        nsf, chi = ([x.reshape(-1)[home] for x in field] for field in (self.nsf, self.chi))
-        scat = [[None if s is None else s.reshape(-1)[home] for s in row]
-                for row in self.scatter]
-        order = list(range(G))[::-1] if self.adjoint else list(range(G))
-
-        def external(g, fission, fluxes):
-            q = chi[g] * fission
-            for gf in range(G):
-                if gf != g and scat[gf][g] is not None:
-                    q = q + scat[gf][g] * fluxes[gf]
-            return q
-
-        def scaled(fluxes):
-            """The fluxes and their fission source, of mean one: always scaled
-            together, or the upscatter source has the wrong size and the outers
-            converge at the rate of the upscatter."""
-            source = sum(nsf[g] * fluxes[g] for g in range(G))
-            factor = volume.sum() / (source @ volume)
-            return [p * factor for p in fluxes], source * factor
-        phi, source = scaled(phi)
-        history, mixed = [], []
-        # the CMFD leaves the shape inside its cells (blocks, or mesh cells with
-        # a flux per corner) to the outers: mix those, on tighter group solves,
-        # whose error the mixing would take for a part of the outer map
-        mixer, share = None, 0.05
-        if self._block is not None or home.size > self.N:
-            mixer, share = CoarseOuterMixer([x * volume for x in nsf]), 0.005
-        converged, outer, previous, last_change = False, 0, 1.0, np.inf
-        for outer in range(1, max_outer + 1):
-            tol = min(1e-3, max(share * previous, 0.01 * tol_k, 1e-10))
-            self._stalled = False
-            new = list(phi)
-            for g in order:
-                new[g] = self._solve_group(g, external(g, source / k, new), phi[g], tol)
-            ok = False
-            if self.outer_acceleration == "cmfd":
-                # one more sweep per group gives a flux and currents in balance
-                swept, face_currents = [], []
-                for g in range(G):
-                    q = external(g, source / k, new) + self._within(g, new[g])
-                    p, _, J, Jb = self._sweep(g, q, self._incoming[g], currents=True)
-                    swept.append(p)
-                    face_currents.append((J, Jb))
-                average = self._positive([self._cell_average(p) for p in swept], 0.01 * tol_k)
-                ok = average is not None
-                if ok:
-                    self._finish_currents(average, face_currents, k)
-                    coarse, k_new, ok = self._cmfd(average, face_currents, k, order)
-                if ok:                     # corners keep their shape within a cell
-                    new = [p * (c / a)[home] for p, c, a in zip(swept, coarse, average)]
-            raw = sum(nsf[g] * new[g] for g in range(G))
-            if not ok:
-                k_new = k * (raw @ volume) / (source @ volume)
-            new, raw = scaled(new)
-            dk = abs(k_new - k)
-            change = max(np.max(np.abs(new[g] - phi[g])) / max(np.max(np.abs(new[g])), 1e-30)
-                         for g in range(G))
-            before, phi, k = phi, new, float(k_new)
-            history.append(k)
-            if verbose:
-                print(f"  outer {outer:3d}  k = {k:.7f}  dk = {dk:.2e}  rel = {change:.2e}")
-            if dk < tol_k and change < tol_source and tol < max(1e-8, tol_k):
-                converged = not self._stalled
-                break
-            if ok:
-                mixed, source = [], raw
-                if mixer is not None and outer < max_outer:
-                    phi, source = scaled(mixer(before, phi, change)[0])
-            else:
-                if mixer is not None:
-                    mixer.reset()
-                if change > 1.1 * last_change:
-                    mixed = []
-                mixed = (mixed + [(source, raw)])[-6:]
-                source = _anderson(mixed)
-                source *= volume.sum() / (source @ volume)
-            previous, last_change = max(change, dk), change
-        self.point_flux = np.stack(phi)
-        flux = np.stack([self._cell_average(p) for p in phi])
-        return SNResult(k_eff=k, flux=flux, converged=converged, outer_iterations=outer,
-                        solve_seconds=time.perf_counter() - t0, n_ordinates=self.M,
-                        k_history=history, n_sweeps=self._sweep_count - sweeps0)

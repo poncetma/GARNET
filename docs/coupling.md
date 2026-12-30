@@ -949,7 +949,7 @@ steady coupling the rollback only governs the window bookkeeping -- a
 broken restore leaves the fields unchanged and runs the clock on -- while in
 a transient the step solution depends on the rolled-back state.
 
-`TriSNTransportSolver.solve(phi0=...)` takes the warm-start flux (the flux
+`TriSNTransportSolver.solve(initial_flux=...)` takes the warm-start flux (the flux
 only, k still starts at 1, as for the diffusion warm start above).
 
 Verified on `garnet.benchmarks.sn_thermal_toy` (2-D triangular S_N, P1, SCB,

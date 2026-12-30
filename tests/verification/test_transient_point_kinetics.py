@@ -102,7 +102,7 @@ def test_bdf3_monolithic_and_groupwise_diffusion_solve_same_equations():
 def test_monolithic_feedback_repeats_without_advancing_bdf_history():
     """A rejected constituent iterate re-solves, but accepts the step once."""
     steady = DiffusionEigenSolver(GRID, [BASE], device="cpu").solve(
-        tol_k=1e-9, tol_source=1e-8)
+        tol_k=1e-11, tol_source=1e-10)
 
     def xs_update_at(_t):
         # New identity on every request forces the intended operator rebuild;

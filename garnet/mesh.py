@@ -39,6 +39,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ._arguments import renamed_argument
 from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnderson,
                             StoppingTest)
 from .backend import asnumpy, device_name, get_backend, synchronize
@@ -1672,6 +1673,9 @@ class _UnstructuredEngine(EigenEngine):
             self.inner_iterations += n
         return self.source()
 
+    def scale(self, factor):
+        self.phi = [p * factor for p in self.phi]
+
 
 class UnstructuredDiffusionSolver:
     """Multigroup k-eigenvalue diffusion FV solver on an arbitrary Gmsh mesh.
@@ -1829,12 +1833,9 @@ class UnstructuredDiffusionSolver:
         """Explicit (non-orthogonal) part of the leakage of group g at flux phi."""
         return _mesh_correction(self._noc[g], self._nbr, phi)
 
-    # garnet._eigen_driver in place of the loop of ``solve``: the same iterates
-    # to rounding. Private and temporary, until every method has moved.
-    _shared_eigen_driver = False
-
+    @renamed_argument("flux0", "initial_flux")
     def solve(self, tol_k=1e-7, tol_source=1e-8, max_outer=1000,
-              inner_rtol_floor=1e-11, anderson_depth=8, flux0=None,
+              inner_rtol_floor=1e-11, anderson_depth=8, initial_flux=None,
               k_guess=1.0) -> MeshResult:
         """Power iteration on the fission source, Anderson-accelerated.
 
@@ -1846,7 +1847,7 @@ class UnstructuredDiffusionSolver:
         modes so the eigenvector converges in far fewer outers. ``anderson_depth``
         <= 1 recovers the plain power iteration.
 
-        ``flux0`` (G, n_cells) and ``k_guess`` warm-start the iteration from a
+        ``initial_flux`` (G, n_cells) and ``k_guess`` warm-start the iteration from a
         previous solve, e.g. inside an SPH factor solve where each evaluation
         perturbs the cross sections only slightly; the converged eigenpair is
         unchanged.
@@ -1855,90 +1856,19 @@ class UnstructuredDiffusionSolver:
         synchronize(xp)
         t0 = time.perf_counter()
         n = self.mesh.n_cells
-        area = self.area
-        phi = ([xp.ones(n, dtype=self.dtype) for _ in range(G)] if flux0 is None
-               else [xp.asarray(np.asarray(flux0)[g], dtype=self.dtype).copy()
+        phi = ([xp.ones(n, dtype=self.dtype) for _ in range(G)] if initial_flux is None
+               else [xp.asarray(np.asarray(initial_flux)[g], dtype=self.dtype).copy()
                      for g in range(G)])
-        if self._shared_eigen_driver:
-            engine = _UnstructuredEngine(self, phi)
-            source = engine.source()
-            out = EigenDriver(
-                engine, xp, tolerance=InnerTolerance(floor=inner_rtol_floor),
-                stopping=StoppingTest(tol_k, tol_source, min_outers=5),
-                mixing=SourceAnderson(anderson_depth, xp, guard=None), max_outer=max_outer,
-            ).solve(source * (n / float(xp.sum(source))), k_guess)
-            synchronize(xp)
-            return MeshResult(
-                k_eff=out.k, flux=np.array([asnumpy(p) for p in engine.phi]),
-                converged=out.converged, outer_iterations=out.outers,
-                solve_seconds=time.perf_counter() - t0, device=self.device,
-                inner_iterations=engine.inner_iterations, k_history=out.k_history)
-        k = float(k_guess)
-        F = sum(self.nsf[g] * phi[g] for g in range(G))
-        F = F * (n / float(xp.sum(F)))                    # normalize source, sum = n
-        conv = False
-        inner_total = 0
-        src_err = 1.0
-        k_hist = []
-        hist = []                                         # (F_in, raw_iterate) for Anderson
-        for outer in range(1, max_outer + 1):
-            # Inner CG tolerance tracks the *outer residual* (src_err): loose early,
-            # tight late. It must not be tied to tol_source -- doing so pinned the
-            # inner solve loose whenever tol_source was set large (converge on k
-            # only), so k stalled at the inner-solve noise floor and Anderson drifted.
-            rtol = min(1e-3, max(0.1 * src_err, inner_rtol_floor))
-            for g in range(G):
-                q = self.chi[g] / k * F * area
-                for (gf, gt), col in self.scat.items():
-                    if gt == g:
-                        q = q + col * phi[gf] * area
-                if self._noc is not None:
-                    # Non-orthogonal flux correction, lagged at the latest iterate.
-                    q = q - self._correction(g, phi[g])
-                phi[g], n_it = self._linsolve(self.ops[g].apply, q, phi[g],
-                                              self.ops[g].inv_diag, xp,
-                                              rtol=rtol, precond=self.preconds[g])
-                inner_total += n_it
-
-            Fn = sum(self.nsf[g] * phi[g] for g in range(G))
-            total_new = float(xp.sum(Fn))
-            k_new = k * total_new / n                     # F has sum n
-            g_F = Fn * (n / total_new)                    # raw power iterate, sum = n
-            r = g_F - F
-            src_err = float(xp.sqrt(xp.sum(r * r) / xp.sum(g_F ** 2)))
-            dk = abs(k_new - k)
-            k = k_new
-            k_hist.append(k)
-            if dk < tol_k and src_err < tol_source and outer > 5:
-                F = g_F
-                conv = True
-                break
-
-            # Anderson update: F <- residual-minimizing mix of the recent iterates.
-            F_new = g_F
-            if anderson_depth > 1:
-                hist.append((F, g_F))
-                if len(hist) > anderson_depth:
-                    hist.pop(0)
-                if len(hist) >= 2:
-                    res = [Gj - Sj for Sj, Gj in hist]
-                    dres = [res[i] - res[-1] for i in range(len(res) - 1)]
-                    m = len(dres)
-                    A = np.array([[float(xp.sum(dres[i] * dres[j])) for j in range(m)]
-                                  for i in range(m)])
-                    b = np.array([-float(xp.sum(dres[i] * res[-1])) for i in range(m)])
-                    A[np.diag_indices(m)] += 1e-12 * (np.trace(A) + 1e-300)
-                    try:
-                        gamma = np.linalg.solve(A, b)
-                    except np.linalg.LinAlgError:
-                        gamma = None
-                    if gamma is not None and np.all(np.abs(gamma) < 1e4):
-                        for j in range(m):
-                            F_new = F_new + float(gamma[j]) * (hist[j][1] - hist[-1][1])
-            F = F_new * (n / float(xp.sum(F_new)))        # renormalize, sum = n
-
+        engine = _UnstructuredEngine(self, phi)
+        out = EigenDriver(
+            engine, xp, tolerance=InnerTolerance(floor=inner_rtol_floor),
+            stopping=StoppingTest(tol_k, tol_source, resolvable=10.0 * inner_rtol_floor,
+                                  inner_limit=max(tol_source, inner_rtol_floor)),
+            mixing=SourceAnderson(anderson_depth, xp), max_outer=max_outer,
+        ).solve(engine.source(), k_guess)
         synchronize(xp)
-        flux = np.array([asnumpy(phi[g]) for g in range(G)])
-        return MeshResult(k_eff=k, flux=flux, converged=conv, outer_iterations=outer,
-                          solve_seconds=time.perf_counter() - t0, device=self.device,
-                          inner_iterations=inner_total, k_history=k_hist)
+        return MeshResult(
+            k_eff=out.k, flux=np.array([asnumpy(p) for p in engine.phi]),
+            converged=out.converged, outer_iterations=out.outers,
+            solve_seconds=time.perf_counter() - t0, device=self.device,
+            inner_iterations=engine.inner_iterations, k_history=out.k_history)

@@ -82,10 +82,10 @@ def test_broken_unsigned_z_cosine_loses_the_slab_current(monkeypatch):
 
     budget = dict(n_polar=8, max_inner=50, max_outer=30)
     good = _z_slab(34, 50, **budget)                     # control: same budget
-    assert good.converged and abs(good.k_eff - 1.0) < 1e-2
+    assert good.converged and abs(good.k_eff - 1.0) < 3e-3      # +202 pcm
     monkeypatch.setattr(TriSNTransportSolver, "_setup_anisotropy", unsigned)
-    bad = _z_slab(34, 50, **budget)                      # does not converge
-    assert not bad.converged or abs(bad.k_eff - 1.0) > 1e-2
+    bad = _z_slab(34, 50, **budget)
+    assert abs(bad.k_eff - 1.0) > 8e-3                          # +956 pcm
 
 
 def test_broken_without_the_moments():
