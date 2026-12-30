@@ -129,8 +129,11 @@ def test_c5g7_pin_resolved_sp3_example_reproduces_its_record():
     ladder = _record("validation/carreno2024-sdpn/data/summary.json")["c5g7"]["ladder"]["SP3"]
     out = _example("c5g7_sp3_sdp3").run(4, methods=("sp3",))
     # the record was regenerated on 2026-12-26 with the U-form "sp3" (it was
-    # the removed dedicated SP3 block's k, 6.7e-9 higher; see its "note")
-    assert out["k"]["sp3"] == pytest.approx(row["k"], abs=1e-9)
+    # the removed dedicated SP3 block's k, 6.7e-9 higher; see its "note"). The
+    # stopping test of 2026-12-29 moved k by 1.2e-9, nearer to the converged value
+    # (tol_k 1e-11: 1.183755321178, the record 3.4e-9 below it). The limit
+    # leaves room for that: 1e-3 pcm
+    assert out["k"]["sp3"] == pytest.approx(row["k"], abs=1e-8)
     # MCNP: SP3 sits 279 pcm below it at 4 cells per pin and 399 pcm below in
     # the record's mesh limit (k falls as the pins are refined).
     limit_gap = (ladder["kinf"] - out["k_mcnp"]) * 1e5
