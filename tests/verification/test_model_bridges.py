@@ -19,7 +19,7 @@ import garnet.model as gm
 from garnet import (PWR_TWO_GROUP, DiffusionEigenSolver, HexLattice, Kinetics, Material,
                     MeshModel, Model, TriDiffusionEigenSolver)
 from garnet.benchmarks.c5g7 import build_c5g7_2d
-from garnet.benchmarks.hpmr import build_hpmr2d, build_hpmr3d
+from garnet.benchmarks import hpmr_problem
 from garnet.benchmarks.reflected_slab import build_reflected_slab
 from garnet.mesh import UnstructuredDiffusionSolver
 
@@ -45,7 +45,7 @@ def _same(result, raw):
 # ------------------------------------------------------------- HP-MR -> TriReactor
 @pytest.fixture(scope="module")
 def hpmr():
-    return build_hpmr2d(refine=2, drum_angle_deg=30.0, absorber="polar")
+    return hpmr_problem(2, drums=30.0, data="placeholder")
 
 
 def test_hpmr_to_model_is_the_hand_built_solve(hpmr):
@@ -64,7 +64,7 @@ def test_hpmr_to_model_is_the_hand_built_solve(hpmr):
 
 
 def test_hpmr3d_to_model_keeps_the_axial_faces():
-    p = build_hpmr3d(refine=2, nz=10, drum_angle_deg=30.0, absorber="polar")
+    p = hpmr_problem(2, 10, drums=30.0, data="placeholder")
     raw = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map, active=p.active,
                                   mask_bc=p.mask_bc, bc=p.bc, mix_material=p.mix_material,
                                   mix_weight=p.mix_weight, device="cpu",

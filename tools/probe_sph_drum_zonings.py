@@ -40,8 +40,8 @@ from sph_hpmr_nodes import (boundary_cell_currents, node_model,  # noqa: E402
 
 from garnet import flux_weighted_homogenize  # noqa: E402
 from garnet.drum_mesh import pure_absorber  # noqa: E402
-from garnet.benchmarks.hpmr_core_pins import (R_FUEL, build_hpmr2d_pins,  # noqa: E402
-                                              hpmr_pin_layout)
+from garnet.benchmarks import hpmr_problem  # noqa: E402
+from garnet.benchmarks.hpmr_core_pins import R_FUEL, hpmr_pin_layout  # noqa: E402
 
 angles = [float(a) for a in (sys.argv[1] if len(sys.argv) > 1 else "0,165,180").split(",")]
 spec = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else "raster:8"
@@ -78,12 +78,11 @@ def homogenize(flux, p, z, recipe):
 print(f"SPH-DF feasibility of drum zonings, HP-MR 2-D: {METHOD} reference at refine {REFINE}, "
       f"node model {spec}, 8 drum sectors, device {device}\n", flush=True)
 for angle in angles:
-    p_solve, _ = build_hpmr2d_pins(refine=REFINE, drum_angle_deg=angle)
+    p_solve = hpmr_problem(REFINE, drums=angle, pins=True)
     flux = np.asarray(load_or_solve(REFINE, angle, METHOD, device, cache, p_solve)["flux"])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
-        p, _ = build_hpmr2d_pins(refine=REFINE, drum_angle_deg=angle,
-                                 transport_correction="outscatter")
+        p = hpmr_problem(REFINE, drums=angle, pins=True, transport_correction="outscatter")
         p = pure_absorber(p)
     cells = J = None
     print(f"angle {angle:g}: min index over boundary zones per group, infeasible conditions, "

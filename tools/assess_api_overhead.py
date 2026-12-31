@@ -30,7 +30,7 @@ import numpy as np
 from garnet import DiffusionEigenSolver, HexLattice, Material, PWR_TWO_GROUP
 from garnet.backend import get_backend, synchronize
 from garnet.benchmarks.c5g7 import build_c5g7_2d
-from garnet.benchmarks.hpmr import build_hpmr2d, build_hpmr3d
+from garnet.benchmarks import hpmr_problem
 from garnet.mesh import UnstructuredDiffusionSolver
 from garnet.solver import _PowerIterationSolver
 from garnet.tri import TriDiffusionEigenSolver
@@ -66,13 +66,13 @@ def cases(size, device):
                                                 mix_material=p.mix_material, mix_weight=p.mix_weight,
                                                 device=device).solve(**TOL))
     for r in sz["hpmr"]:
-        p = build_hpmr2d(refine=r, drum_angle_deg=30.0, absorber="polar")
+        p = hpmr_problem(r, drums=30.0, data="placeholder")
         core = p.to_model()
         yield ("HP-MR 2-D, TriReactor", f"refine {r}", int(p.active.sum()),
                lambda c=core: c.steady(device=device, **TOL),
                lambda p=p: _tri_raw(p, device))
     for r, nz in sz["hpmr3d"]:
-        p = build_hpmr3d(refine=r, nz=nz, drum_angle_deg=30.0, absorber="polar")
+        p = hpmr_problem(r, nz, drums=30.0, data="placeholder")
         core = p.to_model()
         yield ("HP-MR 3-D, TriReactor", f"refine {r}, nz {nz}", int(p.active.sum()),
                lambda c=core: c.steady(device=device, **TOL),

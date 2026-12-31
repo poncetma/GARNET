@@ -8,8 +8,8 @@ placeholder model, not a physical reactivity.
 import numpy as np
 import pytest
 
-from garnet.benchmarks.hpmr import (DRUM_ABSORBER, FUEL, MATERIAL_NAMES,
-                                   _placeholder_materials, build_hpmr2d)
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import DRUM_ABSORBER, FUEL, MATERIAL_NAMES, _placeholder_materials
 from garnet.tri import TriDiffusionEigenSolver
 
 TOL = dict(tol_k=1e-8, tol_source=1e-7)
@@ -33,8 +33,8 @@ WORTH_TOL_PCM = 50.0
 
 
 def _k(refine, drum_angle_deg, materials=None):
-    p = build_hpmr2d(refine=refine, drum_angle_deg=drum_angle_deg,
-                     materials=materials)
+    p = hpmr_problem(refine, drums=drum_angle_deg, data=materials or "placeholder",
+                     absorber="raster")
     res = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map,
                                   active=p.active, mask_bc=p.mask_bc,
                                   device="cpu").solve(**TOL)
@@ -44,7 +44,7 @@ def _k(refine, drum_angle_deg, materials=None):
 
 def test_geometry_counts():
     r = 4
-    p = build_hpmr2d(refine=r)
+    p = hpmr_problem(r, data="placeholder", absorber="raster")
     # 30 assemblies, each exactly 6 r^2 body-fitted triangles
     assert int((p.material_map == FUEL).sum()) == 30 * 6 * r * r
     # some absorber is rasterized on every drum
@@ -56,12 +56,12 @@ def test_geometry_counts():
 
 def test_refine_below_absorber_resolution_raises():
     with pytest.raises(ValueError, match="refine >= 4"):
-        build_hpmr2d(refine=2)
+        hpmr_problem(2, data="placeholder", absorber="raster")
 
 
 def test_wrong_material_count_raises():
     with pytest.raises(ValueError, match="expected 6 materials"):
-        build_hpmr2d(refine=4, materials=_placeholder_materials()[:3])
+        hpmr_problem(4, data=_placeholder_materials()[:3], absorber="raster")
 
 
 def test_drum_rotation_worth_is_monotone():
@@ -132,8 +132,7 @@ def test_k_changes_little_under_refinement():
 
 
 def _k_polar(refine, drum_angle_deg, samples=10):
-    p = build_hpmr2d(refine=refine, drum_angle_deg=drum_angle_deg,
-                     absorber="polar", samples=samples)
+    p = hpmr_problem(refine, drums=drum_angle_deg, data="placeholder")
     res = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map,
                                   active=p.active, mask_bc=p.mask_bc,
                                   mix_material=p.mix_material,
@@ -145,7 +144,7 @@ def _k_polar(refine, drum_angle_deg, samples=10):
 def test_polar_builds_below_raster_floor():
     # The volume-mixing path represents the arc as an area fraction, so it works
     # below the raster's refine>=4 floor (where the annulus is sub-cell).
-    p = build_hpmr2d(refine=2, drum_angle_deg=120.0, absorber="polar")
+    p = hpmr_problem(2, drums=120.0, data="placeholder")
     assert p.mix_material is not None and p.mix_weight is not None
     assert p.mix_material.shape == p.material_map.shape
     w = p.mix_weight
@@ -182,9 +181,9 @@ def test_polar_worth_curve_smoother_than_raster():
 
 
 def test_3d_polar_absorber_extrudes_from_2d():
-    from garnet.benchmarks.hpmr import build_hpmr3d
-    p2 = build_hpmr2d(refine=4, drum_angle_deg=120.0, absorber="polar")
-    p3 = build_hpmr3d(refine=4, nz=10, drum_angle_deg=120.0, absorber="polar")
+    from garnet.benchmarks import hpmr_problem
+    p2 = hpmr_problem(4, drums=120.0, data="placeholder")
+    p3 = hpmr_problem(4, 10, drums=120.0, data="placeholder")
     assert p3.mix_material is not None
     assert p3.mix_material.shape == p3.material_map.shape
     mw = p3.mix_weight
@@ -198,8 +197,8 @@ def test_3d_polar_absorber_extrudes_from_2d():
 
 
 def _solve3d_polar(refine, nz, angle):
-    from garnet.benchmarks.hpmr import build_hpmr3d
-    p = build_hpmr3d(refine=refine, nz=nz, drum_angle_deg=angle, absorber="polar")
+    from garnet.benchmarks import hpmr_problem
+    p = hpmr_problem(refine, nz, drums=angle, data="placeholder")
     r = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map,
                                 active=p.active, mask_bc=p.mask_bc, bc=p.bc,
                                 mix_material=p.mix_material,
@@ -235,10 +234,10 @@ def test_3d_polar_worth_at_refine_6():
 
 
 def test_3d_geometry_counts():
-    from garnet.benchmarks.hpmr import (AXIAL_REFLECTOR, CENTRAL, UPPER_REFLECTOR,
-                                        build_hpmr3d)
+    from garnet.benchmarks import hpmr_problem
+    from garnet.benchmarks.hpmr import AXIAL_REFLECTOR, CENTRAL, UPPER_REFLECTOR
     r, nz = 4, 10
-    p2, p3 = build_hpmr2d(refine=r), build_hpmr3d(refine=r, nz=nz)
+    p2, p3 = hpmr_problem(r, data="placeholder", absorber="raster"), hpmr_problem(r, nz, data="placeholder", absorber="raster")
     assert p3.grid.shape == p2.grid.shape + (nz,)
     assert p3.grid.dz == pytest.approx(20.0)
     n_fuel_2d = int((p2.material_map == FUEL).sum())
@@ -254,11 +253,12 @@ def test_3d_geometry_counts():
 
 
 def test_3d_nz_alignment_and_material_count_raise():
-    from garnet.benchmarks.hpmr import build_hpmr3d, _placeholder_materials
+    from garnet.benchmarks import hpmr_problem
+    from garnet.benchmarks.hpmr import _placeholder_materials
     with pytest.raises(ValueError, match="multiple of 10"):
-        build_hpmr3d(refine=4, nz=12)
+        hpmr_problem(4, 12, data="placeholder", absorber="raster")
     with pytest.raises(ValueError, match="expected 7 materials"):
-        build_hpmr3d(refine=4, nz=10, materials=_placeholder_materials())
+        hpmr_problem(4, 10, data=_placeholder_materials(), absorber="raster")
 
 
 def test_3d_axial_leakage_worth_and_symmetry(hpmr3d_polar_r4):
@@ -297,7 +297,7 @@ def test_smeared_drum_is_one_material_per_hex():
     from garnet.benchmarks.hpmr import (CENTRAL, DRUM_ABSORBER_INNER, DRUM_ARC_AREA_FRACTION,
                                         DRUM_BE, DRUM_OUTSIDE_AREA_FRACTION, DRUM_RADIUS, PITCH)
     r = 2                                        # below the raster's floor
-    p = build_hpmr2d(refine=r, absorber="smeared")
+    p = hpmr_problem(r, data="placeholder", absorber="smeared")
     assert not (p.material_map == DRUM_ABSORBER).any()
     assert p.mix_material is None and p.mix_weight is None
     # 12 complete drum hexes of 6 r^2 triangles
@@ -318,9 +318,10 @@ def test_smeared_drum_is_one_material_per_hex():
 
 
 def test_3d_smeared_drums_are_rotation_invariant():
-    from garnet.benchmarks.hpmr import DRUM_BE, build_hpmr3d
-    p0 = build_hpmr3d(refine=2, nz=10, drum_angle_deg=0.0, absorber="smeared")
-    p1 = build_hpmr3d(refine=2, nz=10, drum_angle_deg=150.0, absorber="smeared")
+    from garnet.benchmarks import hpmr_problem
+    from garnet.benchmarks.hpmr import DRUM_BE
+    p0 = hpmr_problem(2, 10, drums=0.0, data="placeholder", absorber="smeared")
+    p1 = hpmr_problem(2, 10, drums=150.0, data="placeholder", absorber="smeared")
     assert np.array_equal(p0.material_map, p1.material_map)
     assert p0.materials[DRUM_BE].name == "drum_smeared"
     res = TriDiffusionEigenSolver(p0.grid, p0.materials, p0.material_map,

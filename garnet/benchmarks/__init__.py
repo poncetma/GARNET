@@ -8,6 +8,7 @@ from .hpmr import (HPMR_BE_SITES, HPMR_DRUM_SITES, HPMR_FUEL_SITES,
                   HPMR_KINETICS, build_hpmr2d, build_hpmr3d,
                   hpmr_endfb8_materials, hpmr_placeholder_materials,
                   hpmr_transport_mask)
+from .hpmr_core import hpmr_core, hpmr_problem
 from .iaea import build_iaea
 from .langenbuch import LANGENBUCH_KINETICS, build_langenbuch
 from .lra import (LRA_KINETICS, build_lra2d, lra2d_static_keff,
@@ -19,7 +20,7 @@ from .vver440 import VVER_KINETICS, build_vver440
 
 __all__ = ["K_REFERENCE_2D", "build_anl8a1", "build_biblis", "build_c5g7_2d",
            "build_c5g7_td", "C5G7TD_CASES", "C5G7TD_DECAY", "C5G7TD_CHI_DELAYED",
-           "build_hpmr2d",
+           "hpmr_core", "hpmr_problem", "build_hpmr2d",
            "build_hpmr3d", "hpmr_endfb8_materials", "hpmr_transport_mask",
            "hpmr_placeholder_materials", "HPMR_FUEL_SITES", "HPMR_BE_SITES",
            "HPMR_DRUM_SITES",

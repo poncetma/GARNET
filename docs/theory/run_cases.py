@@ -292,7 +292,7 @@ def study_twigl():
 
 def study_hpmr():
     """2-D HP-MR, 11-group ENDF/B-VIII.0 (flat-flux assembly homogenization)."""
-    from garnet.benchmarks.hpmr import build_hpmr2d
+    from garnet.benchmarks import hpmr_problem
     from garnet.benchmarks.hpmr_thermal import hpmr_endfb8_builtin
     mats = hpmr_endfb8_builtin()
     angles = (0, 30, 60, 90, 120, 150, 180)
@@ -300,8 +300,7 @@ def study_hpmr():
     for refine in (4, 8, 16):
         rows = []
         for a in angles:
-            p = build_hpmr2d(refine=refine, drum_angle_deg=float(a), absorber="polar",
-                             materials=mats)
+            p = hpmr_problem(refine, drums=float(a), data=mats or "placeholder")
             r = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map, bc=p.bc,
                                         active=p.active, mask_bc=p.mask_bc,
                                         mix_material=p.mix_material, mix_weight=p.mix_weight,
@@ -315,9 +314,8 @@ def study_hpmr():
 
 
 def _hpmr_k(refine, angle, mats):
-    from garnet.benchmarks.hpmr import build_hpmr2d
-    p = build_hpmr2d(refine=refine, drum_angle_deg=float(angle), absorber="polar",
-                     materials=mats)
+    from garnet.benchmarks import hpmr_problem
+    p = hpmr_problem(refine, drums=float(angle), data=mats or "placeholder")
     r = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map, bc=p.bc,
                                 active=p.active, mask_bc=p.mask_bc,
                                 mix_material=p.mix_material, mix_weight=p.mix_weight,

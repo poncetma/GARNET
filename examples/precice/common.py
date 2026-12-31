@@ -22,7 +22,7 @@ import os
 
 import numpy as np
 
-from garnet.benchmarks.hpmr import build_hpmr2d, build_hpmr3d
+from garnet.benchmarks import hpmr_problem
 from garnet.benchmarks.hpmr_thermal import build_hpmr_coupling, hpmr_endfb8_builtin
 from garnet.coupling import coupling_vertices
 
@@ -54,12 +54,10 @@ def build_context(args):
     """The problem and its coupling context -- identical in both processes."""
     materials = hpmr_endfb8_builtin(three_d=args.nz > 0) if args.groups == "11" else None
     if args.nz > 0:
-        problem = build_hpmr3d(refine=args.refine, nz=args.nz,
-                               drum_angle_deg=args.drum_deg,
-                               absorber="polar", materials=materials)
+        problem = hpmr_problem(args.refine, args.nz, drums=args.drum_deg,
+                               data=materials or "placeholder")
     else:
-        problem = build_hpmr2d(refine=args.refine, drum_angle_deg=args.drum_deg,
-                               absorber="polar", materials=materials)
+        problem = hpmr_problem(args.refine, drums=args.drum_deg, data=materials or "placeholder")
     kw = {} if args.power is None else {"power_w": args.power}
     ctx = build_hpmr_coupling(problem, warm_start=args.warm_start, **kw)
     coords, flat_idx = coupling_vertices(problem)

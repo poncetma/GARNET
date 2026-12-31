@@ -498,13 +498,13 @@ def hpmr_drum_worth(angle_from, angles, *, refine: int = 4, nz: int = 0,
     8 pcm from 91 to 92 (2026-12-31).
     """
     from ..tri import TriDiffusionEigenSolver
-    from .hpmr import build_hpmr2d, build_hpmr3d
+    from .hpmr import _extruded_problem, _plane_problem
 
     def k_of(a):
-        p = (build_hpmr3d(refine=refine, nz=nz, drum_angle_deg=float(a),
+        p = (_extruded_problem(refine=refine, nz=nz, drum_angle_deg=float(a),
                           absorber="polar", materials=materials, geometry=geometry)
              if nz else
-             build_hpmr2d(refine=refine, drum_angle_deg=float(a),
+             _plane_problem(refine=refine, drum_angle_deg=float(a),
                           absorber="polar", materials=materials, geometry=geometry))
         r = TriDiffusionEigenSolver(
             p.grid, p.materials, p.material_map, bc=p.bc, active=p.active,
@@ -619,16 +619,16 @@ def hpmr_drum_ramp(problem, *, angle_from: float, angle_to: float,
     Note the total absorber area is conserved as the drum turns; what changes
     is where it sits relative to the core, which is the whole mechanism.
     """
-    from .hpmr import build_hpmr2d, build_hpmr3d
+    from .hpmr import _extruded_problem, _plane_problem
 
     if n_angles < 2:
         raise ValueError("n_angles must be at least 2")
     angles = np.linspace(angle_from, angle_to, n_angles)
-    build = ((lambda a: build_hpmr3d(refine=refine, nz=nz, drum_angle_deg=a,
+    build = ((lambda a: _extruded_problem(refine=refine, nz=nz, drum_angle_deg=a,
                                      absorber="polar", materials=materials,
                                      geometry=problem.geometry))
              if nz else
-             (lambda a: build_hpmr2d(refine=refine, drum_angle_deg=a,
+             (lambda a: _plane_problem(refine=refine, drum_angle_deg=a,
                                      absorber="polar", materials=materials,
                                      geometry=problem.geometry)))
     frames = []

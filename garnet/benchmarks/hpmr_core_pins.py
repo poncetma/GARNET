@@ -1,6 +1,6 @@
 """Pin-resolved 2-D HP-MR core: the 127-pin lattice in every fuel assembly.
 
-:func:`garnet.benchmarks.hpmr.build_hpmr2d` models each fuel hex as one
+:func:`garnet.benchmarks.hpmr_core.hpmr_problem` models each fuel hex as one
 homogenized material; :mod:`garnet.benchmarks.hpmr_assembly` resolves the pins
 of a single assembly in an infinite lattice. This module puts the pins of
 :func:`~garnet.benchmarks.hpmr_assembly.vtb_pin_lattice` into every fuel site of
@@ -50,7 +50,7 @@ from ..hexraster import hex_site_xy
 from ..tri import TriGrid
 from .hpmr import (DEFAULT_GEOMETRY, DRUM_ABSORBER, DRUM_BE, FUEL, HPMR_FUEL_SITES,
                    HPMR_KINETICS, MATERIAL_NAMES, PITCH, HpmrProblem,
-                   _add_drum_rims, _is_published, _placeholder_materials,
+                   _add_drum_rims, _is_published, former_builder, _placeholder_materials,
                    absorber_fraction_map, hpmr_raster)
 from .hpmr_assembly import (_PIN_LAYERS, GRAPHITE, PIN_MATERIAL_NAMES, R_FUEL,
                             _placeholder_pin_materials, pin_layer_fractions,
@@ -171,7 +171,7 @@ def hpmr_pin_core_materials(data: str = "g11", transport_correction: str | None 
     return core, pins
 
 
-def build_hpmr2d_pins(refine: int = 16, drum_angle_deg=0.0,
+def _plane_pins(refine: int = 16, drum_angle_deg=0.0,
                       pin_materials: list | None = None,
                       core_materials: list | None = None,
                       data: str = "g11", mixing: str = "exact",
@@ -189,7 +189,7 @@ def build_hpmr2d_pins(refine: int = 16, drum_angle_deg=0.0,
     absorption : "net" (default, keeps the Be (n,2n) gain) or "library"; see
              :func:`hpmr_pin_core_materials`.
     geometry : "published" (default) or "former", as in
-             :func:`garnet.benchmarks.hpmr.build_hpmr2d`. Core materials passed
+             :func:`garnet.benchmarks.hpmr_core.hpmr_problem`. Core materials passed
              explicitly must hold that geometry's central cell.
     mixing : "exact" (default): every fuel-hex cell with more than one
              constituent gets its own flat-flux blend of all of them
@@ -510,10 +510,10 @@ def _paint_heat_pipes(raster, pins, plane, materials, pin_materials):
         plane[tuple(cells[j])] = blends[key]
 
 
-def build_hpmr3d_pins(refine: int = 8, nz: int = 20, drum_angle_deg=0.0, **kwargs):
+def _extruded_pins(refine: int = 8, nz: int = 20, drum_angle_deg=0.0, **kwargs):
     """The pin-resolved core of :func:`build_hpmr2d_pins` extruded to 200 cm.
 
-    As in :func:`garnet.benchmarks.hpmr.build_hpmr3d`, the fueled length is
+    As in :func:`garnet.benchmarks.hpmr_core.hpmr_problem`, the fueled length is
     160 cm with 20 cm beryllium axial reflectors above and below: there every
     cell of a fuel hex (pins, pin blends, the homogenized fuel slot) becomes
     ``be_reflector``, above the fuel with the heat pipes at their exact areas,
@@ -529,7 +529,7 @@ def build_hpmr3d_pins(refine: int = 8, nz: int = 20, drum_angle_deg=0.0, **kwarg
     if nz % 10 != 0:
         raise ValueError("nz must be a multiple of 10 so layer boundaries "
                          "align with the 20 cm axial reflectors")
-    p2d, pins = build_hpmr2d_pins(refine=refine, drum_angle_deg=drum_angle_deg,
+    p2d, pins = _plane_pins(refine=refine, drum_angle_deg=drum_angle_deg,
                                   **kwargs)
     materials, slot = list(p2d.materials), np.asarray(p2d.material_slot)
     sites = p2d.raster.material_map
@@ -563,6 +563,12 @@ def build_hpmr3d_pins(refine: int = 8, nz: int = 20, drum_angle_deg=0.0, **kwarg
                           mix_weight=extrude(p2d.mix_weight), raster=p2d.raster,
                           geometry=p2d.geometry, material_slot=slot, drum_rims=p2d.drum_rims)
     return problem, pins
+
+
+build_hpmr2d_pins = former_builder(_plane_pins, "build_hpmr2d_pins",
+                                   "hpmr_problem(refine, drums=..., pins=True)")
+build_hpmr3d_pins = former_builder(_extruded_pins, "build_hpmr3d_pins",
+                                   "hpmr_problem(refine, layers, drums=..., pins=True)")
 
 
 __all__ = ["HPMR_DRUM_STATES", "PIN_OFFSET", "PIN_CORE_MATERIAL_NAMES", "PinLayout",

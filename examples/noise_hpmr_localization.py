@@ -33,9 +33,9 @@ import time
 import numpy as np
 
 from garnet import NoiseSolver, NoiseSource
-from garnet.benchmarks.hpmr import (build_hpmr2d, hpmr_raster, PITCH, FUEL,
-                                   HPMR_FUEL_SITES, HPMR_BE_SITES,
-                                   HPMR_DRUM_SITES)
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import (hpmr_raster, PITCH, FUEL, HPMR_FUEL_SITES, HPMR_BE_SITES,
+                                    HPMR_DRUM_SITES)
 from garnet.hexraster import rasterize_hex_sites, hex_site_xy
 
 f_hz = float(sys.argv[1]) if len(sys.argv) > 1 else 10.0
@@ -46,7 +46,7 @@ DSIGMA = 1.0e-4                # unit fault amplitude (cancels in the matched fi
 w = 2.0 * np.pi * f_hz
 
 # --- geometry: assembly ids (fuel) and detector ids (reflector), cell-aligned -
-p = build_hpmr2d(refine=refine, drum_angle_deg=180.0)
+p = hpmr_problem(refine, drums=180.0, data="placeholder", absorber="raster")
 N, D = len(HPMR_FUEL_SITES), len(HPMR_BE_SITES)
 allsites = ({(0, 0)} | set(HPMR_FUEL_SITES) | set(HPMR_BE_SITES)
             | set(HPMR_DRUM_SITES))

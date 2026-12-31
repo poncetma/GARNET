@@ -12,7 +12,7 @@ material table of every mixed result (8 of 9; the slab has no mix).
 
 import numpy as np
 
-from garnet.benchmarks.hpmr import build_hpmr2d
+from garnet.benchmarks import hpmr_core
 from garnet.model import _diagnostics
 
 
@@ -27,7 +27,7 @@ def _expected(core, res):
 
 
 def test_report_is_the_solved_state_even_after_the_model_is_edited():
-    core = build_hpmr2d(refine=4, drum_angle_deg=30.0, absorber="polar").to_model()
+    core = hpmr_core(4, drums=30.0, data="placeholder")
     res = core.steady(device="cpu", tol_k=1e-8, tol_source=1e-7)
     absorbed, peaking, rows = _expected(core, res)
     assert res._report_values is None                     # nothing computed yet

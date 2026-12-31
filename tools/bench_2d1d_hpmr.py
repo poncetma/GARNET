@@ -96,13 +96,13 @@ def _peak_mb(device):
 
 
 def run(method, o):
-    from garnet.benchmarks.hpmr_core_pins import build_hpmr3d_pins
+    from garnet.benchmarks import hpmr_problem
 
     warnings.filterwarnings("ignore", category=RuntimeWarning)
     refine, nz, angle = int(o["refine"]), int(o["nz"]), float(o["angle"])
     npol, naz, order = int(o["npol"]), int(o["naz"]), int(o["order"])
     t0 = time.perf_counter()
-    p, _ = build_hpmr3d_pins(refine=refine, nz=nz, drum_angle_deg=angle)
+    p = hpmr_problem(refine, nz, drums=angle, pins=True)
     t_build = time.perf_counter() - t0
     common = dict(active=p.active, mix_material=p.mix_material, mix_weight=p.mix_weight,
                   scheme=o["scheme"], engine="levels" if o["device"] != "cpu" else None,

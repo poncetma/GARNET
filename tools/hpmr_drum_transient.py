@@ -351,7 +351,8 @@ class SnReference:
     def __init__(self, theta0):
         from hpmr_pin_reference import cache_path, method_tag
         from garnet.benchmarks.hpmr_assembly import FUEL as FUEL_COMPACT
-        from garnet.benchmarks.hpmr_core_pins import PIN_OFFSET, build_hpmr2d_pins
+        from garnet.benchmarks import hpmr_problem
+        from garnet.benchmarks.hpmr_core_pins import PIN_OFFSET
         from garnet.pin_power import pin_footprints
         from garnet.quasistatic import EffectiveKinetics
         tag = f"{method_tag(SN_METHOD)}_r{SN_REFINE}_a"
@@ -364,7 +365,8 @@ class SnReference:
                                         beta=np.asarray(kd["beta_eff"]), decay=lib.decay.copy(),
                                         time_importance=1.0, fission_importance=1.0)
         adj = np.asarray(kd["adjoint_flux"])
-        p, pins = build_hpmr2d_pins(refine=SN_REFINE, drum_angle_deg=theta0)
+        p = hpmr_problem(SN_REFINE, drums=theta0, pins=True)
+        pins = p.pins
         vol = np.broadcast_to(np.asarray(p.grid.cell_volume, float), adj.shape[1:])
         table, _ = fission_energy_xs(p.materials)
         kf = table[PIN_OFFSET + FUEL_COMPACT]

@@ -17,8 +17,9 @@ import pytest
 
 from garnet import (TriDiffusionEigenSolver, flux_weighted_homogenize, region_average,
                     sph_bcf_correct, sph_correct)
-from garnet.benchmarks.hpmr import build_hpmr2d, hpmr_assembly_zones
-from garnet.benchmarks.hpmr_core_pins import build_hpmr2d_pins
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import hpmr_assembly_zones
+from garnet.benchmarks import hpmr_problem
 from garnet.drum_mesh import pure_absorber
 from garnet.tri import tri_boundary_leakage
 from tools.sph_hpmr_nodes import (exposed_cells, sector_zoning_hooks, split_boundary_layer,
@@ -30,9 +31,9 @@ TIGHT = dict(tol_k=1e-11, tol_source=1e-10)
 @pytest.fixture(scope="module")
 def case():
     """Pin-resolved placeholder core (reference) and a split-zone node raster."""
-    q = pure_absorber(build_hpmr2d(refine=4, drum_angle_deg=30.0, absorber="polar"))
+    q = pure_absorber(hpmr_problem(4, drums=30.0, data="placeholder"))
     zn, outer, outer_of = split_boundary_layer(hpmr_assembly_zones(q, per_hex=True), q)
-    p, _ = build_hpmr2d_pins(refine=8, drum_angle_deg=30.0, data="placeholder", mixing="two")
+    p = hpmr_problem(8, drums=30.0, pins=True, data="placeholder", mixing="two")
     p = pure_absorber(p)
     zr = transfer_boundary_layer(hpmr_assembly_zones(p, per_hex=True), p, q, outer, outer_of)
     ref = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map, active=p.active,
@@ -75,9 +76,9 @@ def case():
 
 def test_split_layer_is_the_same_region_on_nested_rasters_and_owns_the_boundary():
     from garnet.tri_sn import _EDGES
-    q = build_hpmr2d(refine=4, drum_angle_deg=180.0, absorber="polar")
+    q = hpmr_problem(4, drums=180.0, data="placeholder")
     zn, outer, outer_of = split_boundary_layer(hpmr_assembly_zones(q, per_hex=True), q)
-    p, _ = build_hpmr2d_pins(refine=8, drum_angle_deg=180.0)
+    p = hpmr_problem(8, drums=180.0, pins=True)
     zr = transfer_boundary_layer(hpmr_assembly_zones(p, per_hex=True), p, q, outer, outer_of)
     assert zn.names == zr.names and len(outer_of) == 24
     o = list(outer_of.values())
@@ -109,8 +110,8 @@ def test_drum_sectors_are_the_same_regions_on_nested_rasters_and_keep_the_absorb
     refine 4 the outer layer swallows the sectors that face away from the core.
     With ``outer_arc_to_sector`` no outer (boundary) zone holds absorber."""
     from garnet.benchmarks.hpmr import DRUM_ABSORBER_INNER, DRUM_RADIUS
-    q = pure_absorber(build_hpmr2d(refine=8, drum_angle_deg=165.0, absorber="polar"))
-    p = pure_absorber(build_hpmr2d_pins(refine=16, drum_angle_deg=165.0, data="placeholder")[0])
+    q = pure_absorber(hpmr_problem(8, drums=165.0, data="placeholder"))
+    p = pure_absorber(hpmr_problem(16, drums=165.0, pins=True, data="placeholder"))
     node_hook, ref_hook, state = sector_zoning_hooks(8, **variant)
     zn, zr = node_hook(None, q), ref_hook(None, p)
     assert zn.names == zr.names and len(zn.names) == 176

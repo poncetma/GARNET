@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from garnet import Material, TriGrid, TriSN2D1DSolver, TriSNTransportSolver
+from garnet.benchmarks import hpmr_core, hpmr_problem
 
 FUEL = Material(name="fuel", diffusion=[1 / 1.2], sigma_a=[0.02], nu_sigma_f=[0.03],
                 sigma_s=[[0.38]], chi=[1.0], total=[0.4])
@@ -85,7 +86,7 @@ def test_the_limits_of_the_hpmr(refine):
     air around the drums only where the mesh resolves it."""
     from garnet.benchmarks import hpmr
     from garnet.benchmarks.hpmr_thermal import hpmr_endfb8_builtin
-    p = hpmr.build_hpmr3d(refine, 10, 0.0, hpmr_endfb8_builtin(True), absorber="polar")
+    p = hpmr_problem(refine, 10, drums=0.0, data="endfb8")
     limit = hpmr.hpmr_axial_diffusion_limit(p, 9.0, 0.7)
     assert limit.shape == (11, *p.grid.shape)
     area = np.sqrt(3) / 4 * p.grid.side ** 2
@@ -102,7 +103,8 @@ def test_the_limits_of_the_hpmr(refine):
     fuel = np.asarray(p.material_map) == hpmr.FUEL
     assert np.isinf(limit[:, fuel]).all()
     with pytest.raises(ValueError, match="published"):
-        hpmr.hpmr_axial_diffusion_limit(hpmr.build_hpmr3d(4, 10, geometry="former"))
+        hpmr.hpmr_axial_diffusion_limit(hpmr_problem(4, 10, data="placeholder", absorber="raster",
+                                                     geometry="former"))
 
 
 def test_the_published_hpmr_carries_its_limits():
@@ -114,7 +116,7 @@ def test_the_published_hpmr_carries_its_limits():
     from garnet import _model_transport as mt
     from garnet.benchmarks import hpmr
     from garnet.benchmarks.hpmr_thermal import hpmr_endfb8_builtin
-    p = hpmr.build_hpmr3d(1, 10, 0.0, hpmr_endfb8_builtin(True), absorber="polar")
+    p = hpmr_problem(1, 10, drums=0.0, data="endfb8")
     p.kinetics = None                                   # the default has two groups
     limit = hpmr.hpmr_axial_diffusion_limit(p)
     core = p.to_model()
@@ -137,9 +139,9 @@ def test_the_published_hpmr_carries_its_limits():
                           "sn-2d1d").axial_diffusion_limit is None
     mt.mesh_solver(fine, "cpu", False, None, None)                        # S_N has no such option
 
-    former = hpmr.build_hpmr3d(4, 10, absorber="polar", geometry="former").to_model()
+    former = hpmr_core(4, 10, data="placeholder", geometry="former")
     assert former.axial_diffusion_limit is None
-    assert hpmr.build_hpmr2d(4, absorber="polar").to_model().axial_diffusion_limit is None
+    assert hpmr_core(4, data="placeholder").axial_diffusion_limit is None
 
 
 def test_every_published_core_has_limits():
@@ -149,7 +151,7 @@ def test_every_published_core_has_limits():
     from garnet.benchmarks import hpmr
     from garnet.benchmarks.hpmr_thermal import hpmr_endfb8_builtin
     for absorber, gaps in (("raster", True), ("smeared", False)):
-        p = hpmr.build_hpmr3d(4, 10, 0.0, hpmr_endfb8_builtin(True), absorber=absorber)
+        p = hpmr_problem(4, 10, drums=0.0, data="endfb8", absorber=absorber)
         limit = p.axial_diffusion_limit
         air = np.asarray(p.material_map) == hpmr.CENTRAL
         np.testing.assert_array_equal(np.isfinite(limit[0]), air)

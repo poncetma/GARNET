@@ -89,13 +89,14 @@ def test_the_volume_mixed_raster_converges_to_it():
 def test_hpmr_problem():
     """The wrapper: twelve arcs of the VTB size at their angles, on the pins' core too."""
     from garnet.benchmarks.hpmr import (DRUM_ABSORBER, DRUM_ABSORBER_INNER, DRUM_RADIUS,
-                                        HPMR_FUEL_SITES, PITCH as CORE_PITCH,
-                                        hpmr_conforming_problem)
-    from garnet.benchmarks.hpmr_core_pins import build_hpmr2d_pins
+                                        HPMR_FUEL_SITES, PITCH as CORE_PITCH)
+    from garnet.benchmarks import hpmr_problem
     angles = 15.0 * np.arange(12)
-    core, _ = build_hpmr2d_pins(4, angles)
-    for q in (hpmr_conforming_problem(4, angles, sectors=48, absorber_rings=2),
-              hpmr_conforming_problem(core=core, sectors=48, absorber_rings=2)):
+    core = hpmr_problem(4, drums=angles, pins=True)
+    for q in (hpmr_problem(4, drums=angles, mesh="conforming", data="placeholder", sectors=48,
+                           absorber_rings=2),
+              hpmr_problem(4, drums=angles, pins=True, mesh="conforming", sectors=48,
+                           absorber_rings=2)):
         arcs = q.mesh.area[q.cell_material == DRUM_ABSORBER].sum()
         assert arcs == pytest.approx(12 * math.pi / 4 * (DRUM_RADIUS ** 2 - DRUM_ABSORBER_INNER ** 2))
         assert q.refine == 4 and len(q.drums) == 12
@@ -109,11 +110,12 @@ def test_hpmr_problem():
 def test_undershoot_in_the_absorber_keeps_the_cmfd():
     """HP-MR, drums out: SCB undershoots zero in the B4C by 1e-8 of the peak flux. 20 outers;
     not converged after 60 when one such cell discarded the whole CMFD (before 2026-12-28)."""
-    from garnet.benchmarks.hpmr import hpmr_conforming_problem
+    from garnet.benchmarks import hpmr_problem
     from garnet.benchmarks.hpmr_core_pins import hpmr_pin_core_materials
     from garnet.mesh_sn import MeshSNTransportSolver
     materials, _ = hpmr_pin_core_materials("g11", "outscatter")
-    q = hpmr_conforming_problem(2, 180.0, materials=materials, sectors=48, absorber_rings=3)
+    q = hpmr_problem(2, drums=180.0, mesh="conforming", data=materials, sectors=48,
+                     absorber_rings=3)
     m = q.to_model()
     s = MeshSNTransportSolver(m.mesh, m._materials, m._cellmat, bc=m._face_bc, n_polar=1,
                               n_azi=12, scheme="scb", device="cpu")

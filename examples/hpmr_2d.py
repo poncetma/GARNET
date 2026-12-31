@@ -12,12 +12,12 @@ refine (default 6) sets triangles per hex (6 refine^2). absorber (default
 by centroid (staircase worth curve); "polar" volume-mixes the exact polar area
 fraction into the drum cells, giving a smooth worth-vs-angle curve that
 converges faster and works below the raster's refine>=4 floor. Cross sections
-are placeholders; swap in SPH-corrected sets via build_hpmr2d(materials=).
+are placeholders; swap in SPH-corrected sets via hpmr_core(data=...).
 """
 
 import sys
 
-from garnet.benchmarks import build_hpmr2d
+from garnet.benchmarks import hpmr_core
 
 refine = int(sys.argv[1]) if len(sys.argv) > 1 else 6
 absorber = sys.argv[2] if len(sys.argv) > 2 else "polar"
@@ -29,7 +29,7 @@ print(f"{'drum angle':>10} {'k_eff':>10} {'reactivity vs 0 (pcm)':>22}")
 
 k0 = None
 for angle in (0, 30, 60, 90, 120, 150, 180):
-    core = build_hpmr2d(refine=refine, drum_angle_deg=float(angle), absorber=absorber).to_model()
+    core = hpmr_core(refine, drums=float(angle), data="placeholder", absorber=absorber)
     res = core.steady(device=device, tol_k=1e-8, tol_source=1e-7)
     if not res.converged:
         raise SystemExit(f"not converged at {angle} deg: {res}")

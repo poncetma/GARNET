@@ -41,7 +41,7 @@ the model to solve, with every field carried over (volume mix, inactive cells,
 edge law, kinetics, raster):
 
 ```python
-core = build_hpmr2d(refine=4, drum_angle_deg=30).to_model()     # TriReactor
+core = hpmr_core(refine=4, drums=30)     # TriReactor; layers=20: the 3-D core
 cart = build_c5g7_2d(refine=8, pin_resolved=True).to_model()  # Model, pin mix
 mesh = lattice.build_mesh(levels=1).to_model()                   # MeshModel, drum mix
 result = core.steady(method="sp3")
@@ -49,7 +49,7 @@ result = core.steady(method="sp3")
 
 | Problem | `to_model()` returns |
 |---|---|
-| `HpmrProblem` (`build_hpmr2d`, `build_hpmr3d`) | `TriReactor` |
+| `HpmrProblem` (`hpmr_problem`; `hpmr_core` gives the model itself) | `TriReactor` |
 | `Vver440Problem` | `TriReactor` at t = 0; pass `at=problem.problem_at` to `transient()` |
 | `C5G7Problem` (pin-resolved: with the volume mix), `C5G73DProblem` | `Model` |
 | `ReflectedSlabProblem` | `Model` |
@@ -851,7 +851,7 @@ Any number of drums may be placed and rotated independently. The absorber's
 per-triangle area fraction is computed exactly, so the mixed absorber area
 equals the analytic sector area at any `refine`. Axial regions painted over a drum site replace
 the absorber blend in those layers. The report's neutron balance accounts for the mixed
-absorber. This reproduces `garnet.benchmarks.build_hpmr2d`'s polar drum model
+absorber. This reproduces `garnet.benchmarks.hpmr_core`'s drum model
 exactly; see `examples/hpmr_hexlattice.py`, which builds the full HP-MR
 microreactor — 55 assemblies and 12 drums — and sweeps the worth curve.
 
@@ -916,7 +916,7 @@ volume-mixed at its exact area fraction (`absorber="centroid"` paints whole
 cells instead), and `levels=0` reproduces the raster solve exactly. The mesh is
 2-D, vacuum-bounded and needs at least one drum. `refine_drum_band` is the
 underlying function for any raster and list of drum specs
-(`lat.drum_specs()`); `garnet.benchmarks.hpmr.hpmr_locally_refined_problem`
+(`lat.drum_specs()`); `garnet.benchmarks.hpmr_problem(mesh="local")`
 is the HP-MR case.
 
 **Use refine ≥ 12 in the drum cells for drum-worth curves and drum
@@ -1296,7 +1296,7 @@ Settings come only as a `garnet.SN` options object (a dict is refused):
 
 ```python
 from garnet import SN
-core = build_hpmr2d(refine=4, drum_angle_deg=30, absorber="polar").to_model()
+core = hpmr_core(refine=4, drums=30, data="placeholder")
 fwd = core.steady("sn", transport=SN(n_polar=2, n_azi=8, scheme="scb"))
 adj = core.steady("sn", adjoint=True, transport=SN(n_polar=2, n_azi=8, scheme="scb"))
 hyb = core.steady("hybrid-sn", transport=SN(n_polar=2, n_azi=8),

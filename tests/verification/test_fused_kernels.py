@@ -539,10 +539,10 @@ def test_tri_sn_sweep_is_unchanged_by_the_fused_contractions(scheme):
     compute the same sums, so a converged S_N solve must agree; this forces the
     fused path on under NumPy, where it is otherwise never taken.
     """
-    from garnet.benchmarks import build_hpmr2d
+    from garnet.benchmarks import hpmr_problem
     from garnet.tri_sn import TriSNTransportSolver
 
-    p = build_hpmr2d(refine=4, drum_angle_deg=0.0, absorber="polar")
+    p = hpmr_problem(4, drums=0.0, data="placeholder")
     kw = dict(active=p.active, bc="vacuum", scheme=scheme, engine="levels",
               device="cpu", n_polar=2, n_azi=12,
               mix_material=p.mix_material, mix_weight=p.mix_weight)
@@ -629,10 +629,10 @@ def test_cmfd_lu_solver_bridges_the_bus_on_a_device_backend():
 
     import scipy.sparse as sp
 
-    from garnet.benchmarks import build_hpmr2d
+    from garnet.benchmarks import hpmr_problem
     from garnet.tri_sn import TriSNTransportSolver
 
-    p = build_hpmr2d(refine=3, drum_angle_deg=0.0, absorber="polar")
+    p = hpmr_problem(3, drums=0.0, data="placeholder")
     s = TriSNTransportSolver(p.grid, p.materials, p.material_map, active=p.active,
                              bc="vacuum", engine="levels", device="cpu",
                              n_polar=2, n_azi=12, mix_material=p.mix_material,

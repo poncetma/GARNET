@@ -110,8 +110,9 @@ import pytest
 
 from garnet import (TriDiffusionEigenSolver, TriSP3UEigenSolver, flux_weighted_homogenize,
                     region_average, sph_correct)
-from garnet.benchmarks.hpmr import (BE_REFLECTOR, CENTRAL, DRUM_ABSORBER, DRUM_BE,
-                                    FUEL, build_hpmr2d, hpmr_material_regions)
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import (BE_REFLECTOR, CENTRAL, DRUM_ABSORBER, DRUM_BE, FUEL,
+                                    hpmr_material_regions)
 
 # corrected regions: everything but the void and the vacuum-facing Be reflector
 INTERIOR = (FUEL, CENTRAL, DRUM_BE, DRUM_ABSORBER)
@@ -209,7 +210,7 @@ def check_sph(run, absorber_thermal, limits=FORMER):
 def test_sph_folds_sp3_self_shielding_into_hpmr_diffusion(refine, angle, absorber_thermal):
     # angle 0: drums inserted, the arc faces the core (maximal self-shielding);
     # angle 180: drums withdrawn, the arc faces the reflector's vacuum boundary.
-    p = build_hpmr2d(refine=refine, drum_angle_deg=angle, absorber="polar")
+    p = hpmr_problem(refine, drums=angle, data="placeholder")
     run = run_sph(p)
     check_sph(run, absorber_thermal, PUBLISHED[refine])
     assert run.out.iterations <= 30

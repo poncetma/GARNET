@@ -33,7 +33,7 @@ import pytest
 
 precice = pytest.importorskip("precice")
 
-from garnet.benchmarks.hpmr import build_hpmr2d
+from garnet.benchmarks import hpmr_problem
 from garnet.benchmarks.hpmr_thermal import build_hpmr_coupling
 from garnet.coupling import CoupledSolver
 
@@ -87,11 +87,9 @@ def run_participants(tmp_path, config="precice-config.xml", extra=(), timeout=90
 
 def internal_run(refine=REFINE, nz=0, **solve_kwargs):
     if nz:
-        from garnet.benchmarks.hpmr import build_hpmr3d
-        p = build_hpmr3d(refine=refine, nz=nz, drum_angle_deg=DRUM_DEG,
-                         absorber="polar")
+        p = hpmr_problem(refine, nz, drums=DRUM_DEG, data="placeholder")
     else:
-        p = build_hpmr2d(refine=refine, drum_angle_deg=DRUM_DEG, absorber="polar")
+        p = hpmr_problem(refine, drums=DRUM_DEG, data="placeholder")
     ctx = build_hpmr_coupling(p, warm_start=False)
     return CoupledSolver(ctx).solve(**solve_kwargs)
 
@@ -226,7 +224,7 @@ def test_the_energy_balance_holds_in_the_external_coupling(constant_relaxation_r
     for row in constant_relaxation_run["thermal"]:
         assert float(row["balance"]) < 1e-10
     last = constant_relaxation_run["thermal"][-1]
-    p = build_hpmr2d(refine=REFINE, drum_angle_deg=DRUM_DEG, absorber="polar")
+    p = hpmr_problem(REFINE, drums=DRUM_DEG, data="placeholder")
     ctx = build_hpmr_coupling(p)
     assert float(last["source_watts"]) == pytest.approx(ctx.total_power, rel=1e-9)
 

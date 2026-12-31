@@ -149,8 +149,9 @@ def test_hpmr_drum_band_rounded_coordinates():
     length 3141 cm instead of 834 cm, k 0.99349 vs 1.00189 (-840 pcm). Break
     checked: _PAIR_RTOL = 1e-12 -> raises "... lie inside the mesh".
     """
-    from garnet.benchmarks.hpmr import hpmr_locally_refined_mesh
-    mesh, cmat, mats, alpha = hpmr_locally_refined_mesh(refine=3)
+    from garnet.benchmarks import hpmr_problem
+    part = hpmr_problem(3, mesh="local", data="placeholder", levels=1, absorber="centroid")
+    mesh, cmat, mats, alpha = part.mesh, part.cell_material, part.materials, part.alpha_boundary
     m1 = assemble_mesh(np.round(mesh.coords, 4), mesh.cells, cmat)
     assert len(m1.faces) == len(mesh.faces)
     assert sum(b[1] for b in m1.bfaces) == pytest.approx(

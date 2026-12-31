@@ -37,8 +37,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 def per_arc_names():
     from sph_hpmr_nodes import split_boundary_layer
 
-    from garnet.benchmarks.hpmr import build_hpmr2d, hpmr_assembly_zones
-    q = build_hpmr2d(refine=8, drum_angle_deg=0.0, absorber="polar")
+    from garnet.benchmarks import hpmr_problem
+    from garnet.benchmarks.hpmr import hpmr_assembly_zones
+    q = hpmr_problem(8, drums=0.0, data="placeholder")
     z, _, _ = split_boundary_layer(hpmr_assembly_zones(q, per_hex=True), q)
     return list(z.names)
 

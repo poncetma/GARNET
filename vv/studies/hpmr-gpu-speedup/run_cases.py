@@ -29,7 +29,8 @@ import vvtools as vv  # noqa: E402
 from garnet import (TriDiffusionEigenSolver, TriSDP1UEigenSolver, TriSDP2EigenSolver,  # noqa: E402
                     TriSN2D1DSolver, TriSNTransportSolver, TriSP3UEigenSolver, TriSP5EigenSolver)
 from garnet.backend import device_name, get_backend, synchronize  # noqa: E402
-from garnet.benchmarks.hpmr import build_hpmr3d, hpmr_axial_diffusion_limit  # noqa: E402
+from garnet.benchmarks import hpmr_problem  # noqa: E402
+from garnet.benchmarks.hpmr import hpmr_axial_diffusion_limit  # noqa: E402
 from garnet.benchmarks.hpmr_thermal import hpmr_endfb8_builtin  # noqa: E402
 
 MOMENT = dict(diffusion=TriDiffusionEigenSolver, sp3=TriSP3UEigenSolver, sp5=TriSP5EigenSolver,
@@ -44,7 +45,7 @@ ANGLES = dict(n_polar=2, n_azi=12)              # per hemisphere x full circle
 
 def build(method, refine, nz, device, dtype="float64", engine=None, polar=2, limit="core"):
     """The problem and its solver."""
-    p = build_hpmr3d(refine, nz, 0.0, hpmr_endfb8_builtin(True), absorber="polar")
+    p = hpmr_problem(refine, nz, drums=0.0, data="endfb8")
     common = dict(active=p.active, mix_material=p.mix_material, mix_weight=p.mix_weight,
                   device=device)
     core = (p.grid, p.materials, p.material_map)

@@ -187,8 +187,9 @@ def formulation():
 def hpmr():
     from garnet import (TriDiffusionEigenSolver, TriSDP1UEigenSolver, TriSDP2EigenSolver,
                         TriSP3UEigenSolver)
+    from garnet.benchmarks import hpmr_problem
     from garnet.benchmarks.hpmr import (CENTRAL, DRUM_ABSORBER, DRUM_BE, FUEL, MATERIAL_NAMES,
-                                        build_hpmr2d, hpmr_material_regions)
+                                        hpmr_material_regions)
     interior = (FUEL, CENTRAL, DRUM_BE, DRUM_ABSORBER)
     tight = dict(tol_k=1e-9, tol_source=1e-8)
     fams = dict(SP3=TriSP3UEigenSolver, SDP1=TriSDP1UEigenSolver, SDP2=TriSDP2EigenSolver)
@@ -198,7 +199,7 @@ def hpmr():
     cases = [(4, 0.0), (4, 180.0)] + [(r, a) for r in (6, 8, 12) for a in (0.0, 180.0)]
     for refine, angle in cases:
         p, region = hpmr_material_regions(
-            build_hpmr2d(refine=refine, drum_angle_deg=angle, absorber="polar"))
+            hpmr_problem(refine, drums=angle, data="placeholder"))
         common = dict(active=p.active, mask_bc=p.mask_bc)
         # exact-area arc: volume-mixed into the drum cells; the mix must reach the solvers, the
         # homogenization and the region averages (as in tests/benchmarks/test_hpmr_sph.py)

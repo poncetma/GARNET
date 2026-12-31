@@ -29,7 +29,7 @@ CACHE = "/data/scratch/shared/poncet_m/garnet-sph-ref-net"
 
 def main(argv):
     from garnet.backend import asnumpy
-    from garnet.benchmarks.hpmr_core_pins import build_hpmr2d_pins
+    from garnet.benchmarks import hpmr_problem
     from garnet.tri_sn import TriSNTransportSolver
 
     warnings.filterwarnings("ignore", category=RuntimeWarning)
@@ -37,7 +37,7 @@ def main(argv):
     out = argv[3] if len(argv) > 3 else "r32_check"
     refine = int(argv[4]) if len(argv) > 4 else 32
     ref = np.load(os.path.join(CACHE, f"sn-p2416_r{refine}_a{angle:g}.npz"))
-    p, _ = build_hpmr2d_pins(refine=refine, drum_angle_deg=angle)
+    p = hpmr_problem(refine, drums=angle, pins=True)
     t0 = time.perf_counter()
     s = TriSNTransportSolver(p.grid, p.materials, p.material_map, active=p.active,
                              mix_material=p.mix_material, mix_weight=p.mix_weight,

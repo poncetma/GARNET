@@ -49,8 +49,8 @@ def _solver(case):
                                engine="levels", device="gpu", sweep="fused",
                                cmfd_solver="mg")
     if kind == "hpmr":
-        from garnet.benchmarks.hpmr_core_pins import build_hpmr3d_pins
-        p, _ = build_hpmr3d_pins(refine=int(a[0]), nz=20, drum_angle_deg=0.0)
+        from garnet.benchmarks import hpmr_problem
+        p = hpmr_problem(int(a[0]), 20, drums=0.0, pins=True)
         return TriSN2D1DSolver(p.grid, p.materials, p.material_map, axial_bc="vacuum",
                                active=p.active, mix_material=p.mix_material,
                                mix_weight=p.mix_weight, n_polar=2, n_azi=16,

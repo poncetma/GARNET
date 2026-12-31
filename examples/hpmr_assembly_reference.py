@@ -42,8 +42,8 @@ import numpy as np
 
 from garnet import TriDiffusionEigenSolver, flux_weighted_homogenize
 from garnet.backend import asnumpy
-from garnet.benchmarks.hpmr import (build_hpmr2d, hpmr_materials_builtin,
-                                   HPMR_FUEL_SITES, PITCH)
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import hpmr_materials_builtin, HPMR_FUEL_SITES, PITCH
 from garnet.benchmarks.hpmr_assembly import (R_FUEL, build_hpmr_assembly2d,
                                             lattice_form_functions,
                                             pin_materials_builtin)
@@ -94,8 +94,7 @@ print(f"  power form function over fuel pins: {own.min():.4f} .. {own.max():.4f}
 
 # --- 3. homogenized full core -------------------------------------------------
 mats = hpmr_materials_builtin(hm[0])
-core = build_hpmr2d(refine=core_refine, drum_angle_deg=drum_deg,
-                    absorber="polar", materials=mats)
+core = hpmr_problem(core_refine, drums=drum_deg, data=mats or "placeholder")
 c = TriDiffusionEigenSolver(core.grid, core.materials, core.material_map,
                             active=core.active, mask_bc=core.mask_bc,
                             mix_material=core.mix_material,

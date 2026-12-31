@@ -22,7 +22,7 @@ import pytest
 
 from garnet import (PWR_TWO_GROUP, CylindricalModel, HexLattice, Kinetics, Material, Model,
                     SN)
-from garnet.benchmarks.hpmr import build_hpmr2d
+from garnet.benchmarks import hpmr_problem
 from garnet.noise import NoiseSolver, NoiseSource
 from garnet.perturbation import first_order_reactivity
 from garnet.pin_power import reconstruct_pin_powers, sample_power_shape
@@ -113,7 +113,7 @@ def test_effective_kinetics_is_the_raw_projection():
 
 
 def test_sn_effective_kinetics_needs_the_kept_solvers():
-    p = build_hpmr2d(refine=2, drum_angle_deg=30.0, absorber="polar")
+    p = hpmr_problem(2, drums=30.0, data="placeholder")
     core = p.to_model().set_kinetics(Kinetics(velocities=[2.0e7, 2.2e5], beta=[0.0065],
                                               decay=[0.08]))
     quad = SN(n_polar=2, n_azi=4, scheme="scb")

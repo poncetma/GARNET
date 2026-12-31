@@ -29,8 +29,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 from garnet.benchmarks.hpmr import hpmr_assembly_zones  # noqa: E402
 from garnet.benchmarks.hpmr_assembly import FUEL as FUEL_COMPACT  # noqa: E402
-from garnet.benchmarks.hpmr_core_pins import (PIN_OFFSET, R_FUEL,  # noqa: E402
-                                              build_hpmr2d_pins)
+from garnet.benchmarks import hpmr_problem  # noqa: E402
+from garnet.benchmarks.hpmr_core_pins import PIN_OFFSET, R_FUEL  # noqa: E402
 from garnet.pin_power import footprint_flux, pin_footprints  # noqa: E402
 from garnet.power import fission_energy_xs  # noqa: E402
 
@@ -50,7 +50,8 @@ geometry = {}
 def edits(refine, angle, flux):
     key = (refine, angle)
     if key not in geometry:
-        p, pins = build_hpmr2d_pins(refine=refine, drum_angle_deg=angle)
+        p = hpmr_problem(refine, drums=angle, pins=True)
+        pins = p.pins
         z = hpmr_assembly_zones(p)
         table, _ = fission_energy_xs(p.materials)
         W = pin_footprints(p.raster, pins.xy[pins.fuel], R_FUEL)

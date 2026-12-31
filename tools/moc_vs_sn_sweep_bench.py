@@ -92,10 +92,10 @@ def _timeit(fn, cp, repeat):
 
 
 def sn_sweeps(o, cp):
-    from garnet.benchmarks.hpmr_core_pins import build_hpmr3d_pins
+    from garnet.benchmarks import hpmr_problem
     from garnet.sn_2d1d import TriSN2D1DSolver
 
-    p, _ = build_hpmr3d_pins(refine=int(o["refine"]), nz=int(o["nz"]))
+    p = hpmr_problem(int(o["refine"]), int(o["nz"]), pins=True)
     rows = []
     for scheme in ("step", "scb"):
         s = TriSN2D1DSolver(p.grid, p.materials, p.material_map, active=p.active,

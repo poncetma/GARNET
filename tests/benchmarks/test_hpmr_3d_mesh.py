@@ -15,9 +15,9 @@ import pytest
 
 from garnet.mesh import assemble_mesh_3d, UnstructuredDiffusionSolver
 from garnet.tri import TriDiffusionEigenSolver
-from garnet.benchmarks.hpmr import (hpmr_locally_refined_mesh, build_hpmr3d, FUEL,
-                                   AXIAL_REFLECTOR, MATERIAL_NAMES, TOTAL_HEIGHT,
-                                   UPPER_REFLECTOR, AXIAL_REFLECTOR_HEIGHT)
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import (FUEL, AXIAL_REFLECTOR, MATERIAL_NAMES, TOTAL_HEIGHT,
+                                    UPPER_REFLECTOR, AXIAL_REFLECTOR_HEIGHT)
 
 TOL = dict(tol_k=1e-7, tol_source=1e-6)
 
@@ -52,13 +52,14 @@ def _extrude_wedges(coords2d, tris, cmat2d, nz, height):
 @pytest.mark.slow
 def test_unstructured_3d_matches_tri_prism_on_hpmr():
     refine, nz, angle = 4, 10, 180.0
-    mesh2d, cmat2d, _, _ = hpmr_locally_refined_mesh(refine=refine, drum_angle_deg=angle,
-                                                     refine_drums=False)
+    part = hpmr_problem(refine, drums=angle, mesh="local", data="placeholder", levels=0,
+                        absorber="centroid")
+    mesh2d, cmat2d = part.mesh, part.cell_material
     coords3d, cells3d, cmat3d = _extrude_wedges(mesh2d.coords, mesh2d.cells, cmat2d,
                                                 nz, TOTAL_HEIGHT)
     mesh3d = assemble_mesh_3d(coords3d, cells3d, cmat3d)
 
-    p = build_hpmr3d(refine=refine, drum_angle_deg=angle, nz=nz)
+    p = hpmr_problem(refine, nz, drums=angle, data="placeholder", absorber="raster")
     ku = UnstructuredDiffusionSolver(mesh3d, p.materials, cmat3d,
                                      alpha_boundary=0.5).solve(**TOL).k_eff
 

@@ -34,8 +34,8 @@ from garnet import asnumpy
 from garnet import (TriDiffusionEigenSolver, TriSDP1UEigenSolver,
                    TriSDP2EigenSolver, TriSP3UEigenSolver,
                    flux_weighted_homogenize, region_average, sph_correct)
-from garnet.benchmarks.hpmr import (CENTRAL, DRUM_ABSORBER, DRUM_BE, FUEL,
-                                    build_hpmr2d, hpmr_material_regions)
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import CENTRAL, DRUM_ABSORBER, DRUM_BE, FUEL, hpmr_material_regions
 from garnet.tri_sn import TriSNTransportSolver
 
 refine = int(sys.argv[1]) if len(sys.argv) > 1 else 4
@@ -81,7 +81,7 @@ def solve_state(angle):
     """Diffusion + SPH-from-each-reference at one drum angle."""
     # one homogenization region per material; the air around a drum counts as its body
     p, region = hpmr_material_regions(
-        build_hpmr2d(refine=refine, drum_angle_deg=angle, absorber="polar"))
+        hpmr_problem(refine, drums=angle, data="placeholder"))
     dV = p.grid.cell_volume
     common = dict(active=p.active, mask_bc=p.mask_bc,
                   mix_material=p.mix_material, mix_weight=p.mix_weight)

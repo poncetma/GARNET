@@ -281,17 +281,16 @@ def test_tabulated_feedback_reproduces_the_library_at_its_nodes():
     numbers at the tabulation points -- if it does not, the interpolation is
     reading the wrong axis or the wrong node."""
     from garnet import TriDiffusionEigenSolver
-    from garnet.benchmarks.hpmr import (_ASSEMBLY_VOLUME_FRACTIONS,
-                                       _XS_FUEL_COMPACT, build_hpmr2d,
-                                       hpmr_materials_builtin)
+    from garnet.benchmarks import hpmr_problem
+    from garnet.benchmarks.hpmr import (_ASSEMBLY_VOLUME_FRACTIONS, _XS_FUEL_COMPACT,
+                                        hpmr_materials_builtin)
     from garnet.benchmarks.hpmr_assembly import PIN_XS_IDS, pin_materials_builtin
     from garnet.benchmarks.hpmr_thermal import (hpmr_endfb8_builtin,
                                                hpmr_tabulated_feedback)
     from garnet.griffin_xs import volume_homogenize
 
     fb = hpmr_tabulated_feedback()
-    p = build_hpmr2d(refine=2, drum_angle_deg=180.0, absorber="polar",
-                     materials=hpmr_endfb8_builtin())
+    p = hpmr_problem(2, drums=180.0, data="endfb8")
     common = dict(bc=p.bc, active=p.active, mask_bc=p.mask_bc,
                   mix_material=p.mix_material, mix_weight=p.mix_weight,
                   device="cpu")
@@ -310,13 +309,12 @@ def test_tabulated_feedback_reproduces_the_library_at_its_nodes():
 
 def test_tabulated_feedback_is_monotonic_and_negative():
     from garnet import TriDiffusionEigenSolver
-    from garnet.benchmarks.hpmr import build_hpmr2d
+    from garnet.benchmarks import hpmr_problem
     from garnet.benchmarks.hpmr_thermal import (hpmr_endfb8_builtin,
                                                hpmr_tabulated_feedback)
 
     fb = hpmr_tabulated_feedback()
-    p = build_hpmr2d(refine=2, drum_angle_deg=180.0, absorber="polar",
-                     materials=hpmr_endfb8_builtin())
+    p = hpmr_problem(2, drums=180.0, data="endfb8")
     ks = []
     for T in fb.temperatures:
         r = TriDiffusionEigenSolver(
@@ -363,7 +361,8 @@ def test_tabulated_feedback_extrapolates_outside_the_evaluated_range():
     import warnings
 
     from garnet.backend import get_backend
-    from garnet.benchmarks.hpmr import FUEL, build_hpmr2d
+    from garnet.benchmarks import hpmr_problem
+    from garnet.benchmarks.hpmr import FUEL
     from garnet.benchmarks.hpmr_thermal import (hpmr_endfb8_builtin,
                                                hpmr_tabulated_feedback)
     from garnet.feedback import EXTRAPOLATION
@@ -374,8 +373,7 @@ def test_tabulated_feedback_extrapolates_outside_the_evaluated_range():
             "diffusion": "sqrt(T) of 1/x", "sigma_s": "T"}
     assert EXTRAPOLATION == laws
     fb = hpmr_tabulated_feedback()
-    p = build_hpmr2d(refine=2, drum_angle_deg=180.0, absorber="polar",
-                     materials=hpmr_endfb8_builtin())
+    p = hpmr_problem(2, drums=180.0, data="endfb8")
     xp = get_backend("cpu")
     nodes = np.asarray(fb.temperatures, float)
     ref = int(fb.reference)
@@ -457,10 +455,10 @@ def test_tabulated_feedback_extrapolates_outside_the_evaluated_range():
 
 
 def test_hook_is_inherited_by_the_triangular_and_sp3_solvers():
-    from garnet.benchmarks.hpmr import build_hpmr2d
+    from garnet.benchmarks import hpmr_problem
     from garnet import TriDiffusionEigenSolver, TriSP3UEigenSolver
 
-    p = build_hpmr2d(refine=2, drum_angle_deg=180.0, absorber="polar")
+    p = hpmr_problem(2, drums=180.0, data="placeholder")
     fb = ThermalFeedback(t_ref=[T_REF] * len(p.materials),
                          doppler=[0.0, 5e-3] + [0.0] * (len(p.materials) - 2))
     hook = uniform(fb, p.grid.shape, 1400.0)
@@ -497,11 +495,11 @@ def test_hpmr_expansion_coefficient_reproduces_the_requested_pcm_per_K():
     """The conversion is first order, so on the core whose worth it quotes the
     measured coefficient must land on the request."""
     from garnet import TriDiffusionEigenSolver
-    from garnet.benchmarks.hpmr import build_hpmr2d
+    from garnet.benchmarks import hpmr_problem
     from garnet.benchmarks.hpmr_thermal import (FUEL_DENSITY_WORTH_PCM,
                                                hpmr_feedback)
 
-    p = build_hpmr2d(refine=3, drum_angle_deg=180.0, absorber="polar")
+    p = hpmr_problem(3, drums=180.0, data="placeholder")
     fb = hpmr_feedback(len(p.materials), doppler_amplitude=0.0,
                        expansion_pcm_per_K=-1.5,
                        fuel_density_worth_pcm=FUEL_DENSITY_WORTH_PCM["2-group"])

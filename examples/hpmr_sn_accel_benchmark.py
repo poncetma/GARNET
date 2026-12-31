@@ -27,7 +27,7 @@ import time
 
 import numpy as np
 
-from garnet.benchmarks import build_hpmr2d, hpmr_transport_mask
+from garnet.benchmarks import hpmr_transport_mask, hpmr_problem
 from garnet.hybrid_tri_sn import HybridTriSNDiffusionSolver
 from garnet.tri import TriDiffusionEigenSolver
 from garnet.tri_sn import TriSNTransportSolver
@@ -47,7 +47,7 @@ CONFIGS = {
 def run_config(name, cfg):
     out = {}
     for angle in (0.0, 180.0):
-        p = build_hpmr2d(refine=refine, drum_angle_deg=angle, absorber="polar")
+        p = hpmr_problem(refine, drums=angle, data="placeholder")
         mix = dict(mix_material=p.mix_material, mix_weight=p.mix_weight)
         kd = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map,
                                      device="cpu", active=p.active,

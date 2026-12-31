@@ -19,7 +19,8 @@ import pytest
 from garnet import HexLattice
 from garnet.benchmarks import hpmr as H
 from garnet.benchmarks.hpmr_assembly import _PIN_LAYERS, pin_materials_builtin
-from garnet.benchmarks.hpmr_core_pins import build_hpmr3d_pins, hpmr_pin_core_materials
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr_core_pins import hpmr_pin_core_materials
 from garnet.drum_mesh import DrumRims, pure_absorber
 from garnet.materials import Material
 
@@ -85,25 +86,26 @@ def _same(found, expected, atol=1e-8 * 12 * HEX):
 @pytest.mark.parametrize("refine, angle", [(3, 0.0), (3, 37.0), (8, 37.0)])
 def test_the_drum_hexagons_hold_the_published_areas(refine, angle):
     m = _tracers()
-    _same(_raster_areas(H.build_hpmr2d(refine, angle, m, absorber="polar")), PUBLISHED)
-    _same(_raster_areas(H.build_hpmr2d(refine, angle, m, absorber="polar", geometry="former")),
+    _same(_raster_areas(hpmr_problem(refine, drums=angle, data=m or "placeholder")), PUBLISHED)
+    _same(_raster_areas(hpmr_problem(refine, drums=angle, data=m or "placeholder",
+                                     geometry="former")),
           FORMER)
-    _same(_raster_areas(H.build_hpmr3d(refine, 10, angle, _tracers(7), absorber="polar"), 0),
+    _same(_raster_areas(hpmr_problem(refine, 10, drums=angle, data=_tracers(7)), 0),
           PUBLISHED)
 
 
 @pytest.mark.parametrize("angle", [0.0, 37.0])
 def test_so_do_the_refined_and_the_conforming_mesh(angle):
-    _same(_mesh_areas(H.hpmr_locally_refined_problem(3, angle, 1, materials=_tracers())), PUBLISHED)
-    conforming = H.hpmr_conforming_problem(3, 7.5 * round(angle / 7.5), _tracers())
+    _same(_mesh_areas(hpmr_problem(3, drums=angle, mesh="local", data=_tracers(), levels=1)), PUBLISHED)
+    conforming = hpmr_problem(3, drums=7.5 * round(angle / 7.5), mesh="conforming", data=_tracers())
     assert conforming.mix_material is None and len(conforming.materials) == 6
     _same(_mesh_areas(conforming), PUBLISHED, atol=1e-6 * 12 * HEX)     # nodes rounded to 1e-6 cm
 
 
 def test_the_smeared_and_the_painted_drum():
     m = _tracers()
-    _same(_raster_areas(H.build_hpmr2d(4, 0.0, m, absorber="smeared")), PUBLISHED)
-    p = H.build_hpmr2d(24, 0.0, m)
+    _same(_raster_areas(hpmr_problem(4, drums=0.0, data=m or "placeholder", absorber="smeared")), PUBLISHED)
+    p = hpmr_problem(24, drums=0.0, data=m or "placeholder", absorber="raster")
     in_drums = H.hpmr_raster(24, np.zeros(12), paint_absorber=False).material_map == H.DRUM_BE
     air = (p.material_map[in_drums] == H.CENTRAL).mean() * 12 * HEX
     assert air == pytest.approx(PUBLISHED[H.CENTRAL], rel=0.05)          # by centroid: a staircase
@@ -111,7 +113,7 @@ def test_the_smeared_and_the_painted_drum():
 
 def test_a_lattice_with_a_material_around_its_drums_is_the_same_core():
     for angle in (0.0, 37.0):
-        ours = H.build_hpmr2d(3, angle, _tracers(), absorber="polar")
+        ours = hpmr_problem(3, drums=angle, data=_tracers())
         model = _lattice(angle).build()
         share = [np.array([np.asarray(m.sigma_t) for m in x.materials]) for x in (ours, model)]
         cell = [(1 - x.mix_weight[..., None]) * s[x.material_map]
@@ -124,7 +126,7 @@ def test_a_lattice_with_a_material_around_its_drums_is_the_same_core():
 
 def test_materials_and_map_do_not_depend_on_the_drum_angle():
     """A drum transient keeps both and moves the weights alone."""
-    a, b = (H.build_hpmr2d(4, x, absorber="polar") for x in (0.0, 131.0))
+    a, b = (hpmr_problem(4, drums=x, data="placeholder") for x in (0.0, 131.0))
     np.testing.assert_array_equal(a.material_map, b.material_map)
     assert [m.name for m in a.materials] == [m.name for m in b.materials]
     for x, y in zip(a.materials, b.materials):
@@ -140,13 +142,13 @@ def test_an_uncorrected_absorber_weight_is_seen(monkeypatch):
         i, m, _ = real(self, V, centre, radius, body, absorber, weight)
         return i, m, weight if m >= 0 else 0.0
     monkeypatch.setattr(DrumRims, "cell", broken)
-    found = _raster_areas(H.build_hpmr2d(3, 0.0, _tracers(), absorber="polar"))
+    found = _raster_areas(hpmr_problem(3, drums=0.0, data=_tracers()))
     assert abs(found[H.DRUM_ABSORBER] / PUBLISHED[H.DRUM_ABSORBER] - 1) > 0.01
 
 
 def test_the_axial_reflectors():
     r, m = 4, _tracers(8)
-    new, old = (H.build_hpmr3d(r, 10, 180.0, m[:n], absorber="polar", geometry=g)
+    new, old = (hpmr_problem(r, 10, drums=180.0, data=m[:n], geometry=g)
                 for n, g in ((8, "published"), (7, "former")))
     centre, fuel = (new.raster.material_map == i for i in (H.CENTRAL, H.FUEL))
     assert np.all(new.material_map[centre] == H.CENTRAL)
@@ -160,8 +162,7 @@ def test_the_axial_reflectors():
 def test_every_material_has_its_own_name(geometry):
     """Named regions, thermal and feedback mappings go by name. The upper
     reflector was a second "axial_reflector" when only seven materials came."""
-    names = [m.name for m in H.build_hpmr3d(3, 10, 30.0, absorber="polar",
-                                            geometry=geometry).materials]
+    names = [m.name for m in hpmr_problem(3, 10, drums=30.0, data="placeholder", geometry=geometry).materials]
     assert len(set(names)) == len(names)
     assert any("upper_reflector" in n for n in names) == (geometry == "published")
 
@@ -174,7 +175,7 @@ def test_heat_pipes_go_through_the_upper_reflector():
         t[{4: 6, 5: 7}.get(i, H.FUEL)] += 1.0
         pins.append(Material(name=f"p{i}", diffusion=1 / (3 * t), sigma_a=t, nu_sigma_f=t,
                              sigma_s=np.zeros((8, 8)), total=t))
-    p, _ = build_hpmr3d_pins(6, 10, 0.0, core_materials=core, pin_materials=pins)
+    p = hpmr_problem(6, 10, drums=0.0, pins=True, core_materials=core, pin_materials=pins)
     share = np.array([np.asarray(m.sigma_t) - 1e-3 for m in p.materials])
     fuel = p.raster.material_map == H.FUEL
     area = math.sqrt(3) / 4 * p.raster.side ** 2
@@ -200,7 +201,7 @@ def test_the_builtin_materials():
 
 def test_the_zones_put_the_air_around_a_drum_in_its_zone():
     from garnet.benchmarks.hpmr import hpmr_assembly_zones, hpmr_drum_sector_zones
-    p, q = (H.build_hpmr2d(8, 0.0, absorber="polar", geometry=g) for g in H.GEOMETRIES)
+    p, q = (hpmr_problem(8, drums=0.0, data="placeholder", geometry=g) for g in H.GEOMETRIES)
     for kw in ({}, dict(merge_drum=True), dict(per_hex=True), dict(merge_drum=True, per_hex=True)):
         a, b = hpmr_assembly_zones(p, **kw), hpmr_assembly_zones(q, **kw)
         assert a.names == b.names
@@ -226,8 +227,8 @@ def test_node_and_reference_zones_have_the_same_volumes(angle):
     from garnet.pin_power import tri_cell_centroids
 
     def worst(view):
-        q = view(H.hpmr_locally_refined_problem(4, angle, 1))
-        p = view(H.build_hpmr2d(16, angle, absorber="polar"))
+        q = view(hpmr_problem(4, drums=angle, mesh="local", data="placeholder", levels=1))
+        p = view(hpmr_problem(16, drums=angle, data="placeholder"))
         zones, cells, _, _ = H.hpmr_drum_sector_zones(q)
         slot = p.material_slot
         fine = inherit_zones(zones, cells, tri_cell_centroids(p.raster), p.active.shape, p.active,
@@ -239,7 +240,7 @@ def test_node_and_reference_zones_have_the_same_volumes(angle):
 
 
 def test_the_pure_absorber_is_the_same_core():
-    p = H.build_hpmr2d(6, 100.0, _tracers(), absorber="polar")
+    p = hpmr_problem(6, drums=100.0, data=_tracers())
     lattice = _lattice(100.0, 6).build()
     for problem in (p, lattice):
         pure = pure_absorber(problem)
@@ -251,16 +252,16 @@ def test_the_pure_absorber_is_the_same_core():
         np.testing.assert_allclose(*cell, atol=1e-10)
         area = (pure.mix_weight * problem.grid.cell_volume).sum()
         assert area == pytest.approx(12 * ARC, rel=1e-10)
-    former = H.build_hpmr2d(6, 100.0, absorber="polar", geometry="former")
+    former = hpmr_problem(6, drums=100.0, data="placeholder", geometry="former")
     assert pure_absorber(former) is former
 
 
 def test_refusals():
     with pytest.raises(ValueError, match="geometry must be"):
-        H.build_hpmr2d(6, geometry="vtb")
-    core = H.build_hpmr2d(3, absorber="polar", geometry="former")
+        hpmr_problem(6, data="placeholder", absorber="raster", geometry="vtb")
+    core = hpmr_problem(3, data="placeholder", geometry="former")
     with pytest.raises(ValueError, match="geometry"):
-        H.hpmr_conforming_problem(core=core)
+        H._conforming_problem(core=core)
 
 
 def test_every_builder_defaults_to_the_published_geometry():
@@ -268,7 +269,9 @@ def test_every_builder_defaults_to_the_published_geometry():
     import inspect
 
     from garnet.benchmarks import hpmr, hpmr_core_pins, hpmr_thermal
-    found = {}
+    from garnet.benchmarks.hpmr_core import hpmr_core, hpmr_problem
+    found = {f.__name__: inspect.signature(f).parameters["geometry"].default
+             for f in (hpmr_core, hpmr_problem)}
     for module in (hpmr, hpmr_core_pins, hpmr_thermal):
         for name, function in inspect.getmembers(module, inspect.isfunction):
             parameter = inspect.signature(function).parameters.get("geometry")
@@ -280,9 +283,9 @@ def test_every_builder_defaults_to_the_published_geometry():
 
 
 def test_the_pin_resolved_core_has_the_limits_of_the_homogenized_one():
-    from garnet.benchmarks.hpmr import build_hpmr3d
-    from garnet.benchmarks.hpmr_core_pins import build_hpmr3d_pins
-    core, pins = build_hpmr3d(4, 10, 30.0, absorber="polar"), build_hpmr3d_pins(4, 10, 30.0)[0]
+    from garnet.benchmarks import hpmr_problem
+    core, pins = hpmr_problem(4, 10, drums=30.0, data="placeholder"), hpmr_problem(4, 10, drums=30.0,
+                                                                           pins=True)
     limited = [np.isfinite(p.axial_diffusion_limit[0]) & p.active for p in (core, pins)]
     assert limited[0].any() and np.array_equal(*limited)
 
@@ -299,11 +302,13 @@ def test_no_3d_script_solves_diffusion_without_the_axial_limits():
     for folder in ("examples", "tools", "garnet/benchmarks", "vv"):
         for path in sorted((root / folder).rglob("*.py")):
             text = path.read_text(encoding="utf-8")
-            if "build_hpmr3d" not in text:
+            if "hpmr_problem" not in text and "_extruded_problem" not in text:
                 continue
             calls = [(getattr(node.func, "id", getattr(node.func, "attr", "")), node)
                      for node in ast.walk(ast.parse(text)) if isinstance(node, ast.Call)]
-            if not any(name.startswith("build_hpmr3d") for name, _ in calls):
+            if not any(name.startswith("_extruded") or name == "hpmr_problem"
+                       and (len(n.args) > 1 or any(k.arg == "layers" for k in n.keywords))
+                       for name, n in calls):
                 continue
             for name, node in calls:
                 if solver.fullmatch(name):

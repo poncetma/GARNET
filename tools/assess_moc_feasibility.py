@@ -22,7 +22,7 @@ import subprocess
 import numpy as np
 import scipy
 
-from garnet.benchmarks import build_hpmr2d, build_hpmr3d
+from garnet.benchmarks import hpmr_problem
 from garnet.tri_sn import TriSNTransportSolver
 
 
@@ -41,9 +41,7 @@ def payload_bytes(value):
 
 
 def inventory(nz, scheme):
-    builder = build_hpmr3d if nz else build_hpmr2d
-    kwargs = {"nz": nz} if nz else {}
-    p = builder(refine=2, absorber="polar", **kwargs)
+    p = hpmr_problem(2, nz or None, data="placeholder")
     solver = TriSNTransportSolver(
         p.grid, p.materials, p.material_map, active=p.active,
         mix_material=p.mix_material, mix_weight=p.mix_weight,

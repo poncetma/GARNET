@@ -23,7 +23,8 @@ import pytest
 
 from garnet import (Detector, FeedbackSpec, HexLattice, Kinetics, Material, Model,
                     PWR_TWO_GROUP, ThermalMaterial, TriReactor, sph_bcf_correct)
-from garnet.benchmarks.hpmr import build_hpmr2d, hpmr_assembly_zones
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import hpmr_assembly_zones
 from garnet.noise import NoiseSolver, NoiseSource
 from garnet.solver import SP3UEigenSolver
 from garnet.tri import TriDiffusionEigenSolver, TriSP3UEigenSolver, tri_boundary_leakage
@@ -104,7 +105,7 @@ def sphdf_case():
     """HP-MR 2-D (refine 4, drums at 30 deg, polar absorber): the reference and
     a coarse zone model on the same raster, hexes on the boundary split into
     an inner and an outer zone (the outer zones carry the boundary factors)."""
-    q = build_hpmr2d(refine=4, drum_angle_deg=30.0, absorber="polar")
+    q = hpmr_problem(4, drums=30.0, data="placeholder")
     zones, _, outer_of = split_boundary_layer(hpmr_assembly_zones(q, per_hex=True), q)
     # zone numbers that own active cells, renumbered 0..R-1 (the split leaves
     # the replaced hex zones and the void zone without cells)
@@ -274,7 +275,7 @@ def test_spn_transport_region_is_the_hybrid_mask():
 
 
 def test_tri_spn_transport_region_is_the_hybrid_mask():
-    p = build_hpmr2d(refine=2, drum_angle_deg=30.0, absorber="polar")
+    p = hpmr_problem(2, drums=30.0, data="placeholder")
     core = p.to_model()
     names = [m.name for m in p.materials]
     region = "hpmr-drum_be (placeholder)"

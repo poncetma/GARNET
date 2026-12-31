@@ -96,17 +96,18 @@ def test_unstructured_matches_tri_on_hpmr_staircase():
     # the SAME triangles with the same centroid-painted absorber, so they must
     # produce the same k. This ties the general-geometry solver to the fast
     # structured one on the geometry that actually matters, drums in and out.
-    from garnet.benchmarks.hpmr import build_hpmr2d, hpmr_locally_refined_mesh
+    from garnet.benchmarks import hpmr_problem
     from garnet.tri import TriDiffusionEigenSolver
 
     for angle in (0.0, 120.0):
-        p = build_hpmr2d(refine=4, drum_angle_deg=angle, absorber="raster")
+        p = hpmr_problem(4, drums=angle, data="placeholder", absorber="raster")
         k_tri = TriDiffusionEigenSolver(
             p.grid, p.materials, p.material_map, active=p.active, mask_bc=p.mask_bc
         ).solve(tol_k=1e-9, tol_source=1e-8).k_eff
 
-        mesh, cm, mats, alpha = hpmr_locally_refined_mesh(
-            refine=4, drum_angle_deg=angle, refine_drums=False)
+        part = hpmr_problem(4, drums=angle, mesh="local", data="placeholder", levels=0,
+                            absorber="centroid")
+        mesh, cm, mats, alpha = part.mesh, part.cell_material, part.materials, part.alpha_boundary
         k_mesh = UnstructuredDiffusionSolver(mesh, mats, cm, alpha).solve(tol_k=1e-9).k_eff
 
         assert k_tri == pytest.approx(k_mesh, abs=1e-6), (angle, k_tri, k_mesh)
@@ -147,9 +148,10 @@ def test_matrix_free_apply_equals_assembled_operator():
     # must equal an explicitly assembled dense operator built from the same
     # face/boundary weights -- this pins the gather independent of the eigensolve.
     # A locally-refined mesh exercises the 2:1 hanging-node faces too.
-    from garnet.benchmarks.hpmr import hpmr_locally_refined_mesh
-    mesh, cm, mats, alpha = hpmr_locally_refined_mesh(
-        refine=3, drum_angle_deg=90.0, refine_drums=True)
+    from garnet.benchmarks import hpmr_problem
+    part = hpmr_problem(3, drums=90.0, mesh="local", data="placeholder", levels=1,
+                        absorber="centroid")
+    mesh, cm, mats, alpha = part.mesh, part.cell_material, part.materials, part.alpha_boundary
     _assert_apply_matches_dense(mesh, cm, mats, alpha)
 
 

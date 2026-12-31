@@ -54,7 +54,8 @@ import numpy as np
 import pytest
 
 from garnet import TriSDP1UEigenSolver, TriSDP2EigenSolver, TriSP3UEigenSolver
-from garnet.benchmarks.hpmr import DRUM_ABSORBER, build_hpmr2d
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import DRUM_ABSORBER
 from test_hpmr_sph import check_sph, run_sph
 
 # The three matched-DoF transport references SPH can fold into diffusion.
@@ -77,8 +78,8 @@ def sph_runs():
     def get(family, state):
         if (family, state) not in runs:
             if state not in problems:
-                problems[state] = build_hpmr2d(refine=4, drum_angle_deg=STATES[state],
-                                               absorber="polar", geometry="former")
+                problems[state] = hpmr_problem(4, drums=STATES[state], data="placeholder",
+                                               geometry="former")
             runs[family, state] = run_sph(problems[state], REFERENCE_FAMILIES[family])
         return runs[family, state]
     return get

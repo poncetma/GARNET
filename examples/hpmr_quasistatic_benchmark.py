@@ -34,7 +34,8 @@ from pathlib import Path
 
 import numpy as np
 
-from garnet.benchmarks.hpmr import HPMR_KINETICS, build_hpmr2d
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import HPMR_KINETICS
 from garnet.benchmarks.hpmr_thermal import (build_hpmr_coupling,
                                            hpmr_endfb8_builtin)
 from garnet.coupling import coupled_transient
@@ -90,9 +91,7 @@ def cached_drum_ramp(problem, case, refine, materials, samples=10):
     for fraction in fractions:
         angles = (case.angle_from
                   + fraction * (case.angle_to - case.angle_from))
-        frame = build_hpmr2d(
-            refine=refine, drum_angle_deg=angles, absorber="polar",
-            materials=materials, samples=samples)
+        frame = hpmr_problem(refine, drums=angles, data=materials or "placeholder")
         frames.append((frame.mix_material, frame.mix_weight))
     fixed = problem.materials, problem.material_map
 
@@ -352,14 +351,10 @@ def main():
           f"groups={args.groups}")
     for case in cases:
         print(f"\n[{case.label}] building {case.n_frames} cached drum frames")
-        problem = build_hpmr2d(
-            refine=args.refine, drum_angle_deg=case.angle_from,
-            absorber="polar", materials=materials)
+        problem = hpmr_problem(args.refine, drums=case.angle_from, data=materials or "placeholder")
         problem_at = cached_drum_ramp(
             problem, case, args.refine, materials)
-        endpoint = build_hpmr2d(
-            refine=args.refine, drum_angle_deg=case.angle_to,
-            absorber="polar", materials=materials)
+        endpoint = hpmr_problem(args.refine, drums=case.angle_to, data=materials or "placeholder")
         k_from, k_to = solve_static(problem), solve_static(endpoint)
         worth_pcm = 1e5 * (1.0 / k_from - 1.0 / k_to)
         dollars = worth_pcm / (1e5 * float(HPMR_KINETICS.beta.sum()))

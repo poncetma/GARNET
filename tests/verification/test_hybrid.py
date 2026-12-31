@@ -22,7 +22,8 @@ import pytest
 from garnet import (DiffusionEigenSolver, Grid, SDP1UEigenSolver, SDP2EigenSolver,
                     SDP3EigenSolver, SP3UEigenSolver, TriDiffusionEigenSolver,
                     TriSP3UEigenSolver)
-from garnet.benchmarks.hpmr import build_hpmr2d, hpmr_transport_mask
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import hpmr_transport_mask
 from garnet.materials import Material
 
 TIGHT = dict(tol_k=1e-9, tol_source=1e-8)
@@ -114,7 +115,7 @@ def test_sdp3_hybrid_rejects_congruence_path():
 
 
 def test_tri_all_true_mask_reproduces_full_sp3():
-    p = build_hpmr2d(refine=4, drum_angle_deg=90.0, absorber="polar")
+    p = hpmr_problem(4, drums=90.0, data="placeholder")
     kw = dict(active=p.active, mask_bc=p.mask_bc, mix_material=p.mix_material,
               mix_weight=p.mix_weight, device="cpu")
     # a hybrid mask takes the per-moment vacuum term (no coupled Marshak)
@@ -127,7 +128,7 @@ def test_tri_all_true_mask_reproduces_full_sp3():
 
 
 def _hpmr_k(solver_cls, angle, **extra):
-    p = build_hpmr2d(refine=4, drum_angle_deg=angle, absorber="polar")
+    p = hpmr_problem(4, drums=angle, data="placeholder")
     kw = dict(active=p.active, mask_bc=p.mask_bc, mix_material=p.mix_material,
               mix_weight=p.mix_weight, device="cpu")
     if extra.get("hybrid_mask") == "drum":

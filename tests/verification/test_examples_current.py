@@ -84,13 +84,13 @@ def test_hpmr_drum_trajectories_build_on_the_published_core():
 
     import numpy as np
 
-    from garnet.benchmarks.hpmr import build_hpmr2d
+    from garnet.benchmarks import hpmr_problem
     sys.path.insert(0, str(EXAMPLES))
     try:
         from hpmr_bdf_cpu_benchmark import _trajectory_frames
     finally:
         sys.path.remove(str(EXAMPLES))
-    core = build_hpmr2d(refine=2, drum_angle_deg=150.0, absorber="polar", samples=6)
+    core = hpmr_problem(2, drums=150.0, data="placeholder")
     frames = _trajectory_frames(core, 2, 3)
     assert np.array_equal(frames[0][0], core.mix_material)
     assert np.allclose(frames[0][1], core.mix_weight) and not np.allclose(frames[2][1], core.mix_weight)

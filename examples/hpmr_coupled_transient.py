@@ -50,7 +50,8 @@ from pathlib import Path
 import numpy as np
 
 from garnet import TransientSolver
-from garnet.benchmarks.hpmr import HPMR_KINETICS, build_hpmr2d, build_hpmr3d
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import HPMR_KINETICS
 from garnet.benchmarks.hpmr_thermal import (RATED_POWER_W,
                                            hpmr_angle_for_dollars,
                                            build_hpmr_coupling,
@@ -136,12 +137,9 @@ elif args.unguarded_iqs and any(value is not None for value in (
 
 three_d = args.nz > 0
 mats = hpmr_endfb8_builtin(three_d=three_d) if args.groups == "11" else None
-build = ((lambda a: build_hpmr3d(refine=args.refine, nz=args.nz,
-                                 drum_angle_deg=a, absorber="polar",
-                                 materials=mats))
+build = ((lambda a: hpmr_problem(args.refine, args.nz, drums=a, data=mats or "placeholder"))
          if three_d else
-         (lambda a: build_hpmr2d(refine=args.refine, drum_angle_deg=a,
-                                 absorber="polar", materials=mats)))
+         (lambda a: hpmr_problem(args.refine, drums=a, data=mats or "placeholder")))
 
 t_build = time.perf_counter()
 if args.drum_to is None:

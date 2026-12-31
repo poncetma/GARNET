@@ -186,7 +186,7 @@ table above for thinner layers).
 
 ## HP-MR: 2D/1D against full 3D S_N
 
-Pin-resolved HP-MR core (`build_hpmr3d_pins`: 11-group ENDF/B-8 pin
+Pin-resolved HP-MR core (`hpmr_core(layers=..., pins=True)`: 11-group ENDF/B-8 pin
 constants with P0–P5 moments, net absorption, exact pin-layer blends, B4C arc
 volume-mixed; 160 cm fuel, 20 cm Be axial reflectors, vacuum ends), P2
 scattering with the true total, planar `n_polar=2, n_azi=16` (32 directions)
@@ -1378,10 +1378,10 @@ still resolves), plus Anderson's restart on a growing source change:
 ## Use
 
 ```python
-from garnet.benchmarks.hpmr_core_pins import build_hpmr3d_pins
+from garnet.benchmarks import hpmr_problem
 from garnet.sn_2d1d import TriSN2D1DSolver
 
-p, pins = build_hpmr3d_pins(refine=8, nz=20, drum_angle_deg=0.0)
+p = hpmr_problem(8, layers=20, drums=0.0, pins=True)
 solver = TriSN2D1DSolver(p.grid, p.materials, p.material_map, active=p.active,
                          mix_material=p.mix_material, mix_weight=p.mix_weight,
                          axial_bc="vacuum", n_polar=2, n_azi=16, scheme="step",

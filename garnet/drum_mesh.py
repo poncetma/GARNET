@@ -17,7 +17,7 @@ multiple of ``2**levels``, so equivalence zones defined on this mesh carry
 over exactly to such a reference (:func:`garnet.equivalence.inherit_zones`).
 
 :meth:`garnet.HexLattice.build_mesh` builds one from a lattice;
-:func:`garnet.benchmarks.hpmr.hpmr_locally_refined_problem` is the HP-MR case.
+:func:`garnet.benchmarks.hpmr_core.hpmr_problem` is the HP-MR case.
 """
 
 from __future__ import annotations

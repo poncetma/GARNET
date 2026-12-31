@@ -10,9 +10,9 @@ import numpy as np
 import pytest
 
 from garnet import flux_weighted_homogenize
-from garnet.benchmarks.hpmr import (BE_REFLECTOR, CENTRAL, DRUM_ABSORBER, DRUM_BE,
-                                    FUEL, HPMR_BE_SITES, HPMR_DRUM_SITES,
-                                    HPMR_FUEL_SITES, PITCH, build_hpmr2d,
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import (BE_REFLECTOR, CENTRAL, DRUM_ABSORBER, DRUM_BE, FUEL,
+                                    HPMR_BE_SITES, HPMR_DRUM_SITES, HPMR_FUEL_SITES, PITCH,
                                     hpmr_assembly_zones)
 from garnet.drum_mesh import pure_absorber
 from garnet.hexraster import cell_sites
@@ -20,7 +20,7 @@ from garnet.hexraster import cell_sites
 
 @pytest.mark.parametrize("refine", [1, 2, 4])
 def test_cell_sites_recover_the_painted_site_of_every_cell(refine):
-    p = build_hpmr2d(refine=refine, absorber="polar")
+    p = hpmr_problem(refine, data="placeholder")
     rows, cols = cell_sites(p.raster, PITCH)
     mmap = p.raster.material_map                        # the painted sites
     expected = {FUEL: set(HPMR_FUEL_SITES), CENTRAL: {(0, 0)},
@@ -32,7 +32,7 @@ def test_cell_sites_recover_the_painted_site_of_every_cell(refine):
 
 
 def test_raster_absorber_cells_sit_in_drum_sites():
-    p = build_hpmr2d(refine=4, absorber="raster")
+    p = hpmr_problem(4, data="placeholder", absorber="raster")
     rows, cols = cell_sites(p.raster, PITCH)
     cells = p.material_map == DRUM_ABSORBER
     assert cells.any()
@@ -41,7 +41,7 @@ def test_raster_absorber_cells_sit_in_drum_sites():
 
 @pytest.mark.parametrize("refine", [1, 2, 4])
 def test_each_fuel_zone_is_one_whole_assembly(refine):
-    p = build_hpmr2d(refine=refine, absorber="polar")
+    p = hpmr_problem(refine, data="placeholder")
     z = hpmr_assembly_zones(p)
     counts = np.bincount(z.region_map.ravel(), minlength=len(z.names))
     assert len(z.names) == 5 + len(HPMR_FUEL_SITES)
@@ -58,14 +58,14 @@ def test_zone_volumes_agree_between_rasters():
     # volumes, which the SPH comparison of zone-average fluxes relies on.
     volumes = []
     for refine in (2, 4):
-        p = pure_absorber(build_hpmr2d(refine=refine, drum_angle_deg=30.0, absorber="polar"))
+        p = pure_absorber(hpmr_problem(refine, drums=30.0, data="placeholder"))
         z = hpmr_assembly_zones(p)
         _, _, vol = flux_weighted_homogenize(
             np.ones((2,) + p.material_map.shape), p.materials, p.material_map,
             z.region_map, cell_volume=p.grid.cell_volume, mix_material=p.mix_material,
             mix_weight=p.mix_weight, mix_region_map=z.mix_region_map)
         volumes.append(vol)
-    names = hpmr_assembly_zones(build_hpmr2d(refine=1, absorber="polar")).names
+    names = hpmr_assembly_zones(hpmr_problem(1, data="placeholder")).names
     keep = [i for i, n in enumerate(names) if n != "void"]
     np.testing.assert_allclose(volumes[0][keep], volumes[1][keep], rtol=1e-10)
     hex_area = np.sqrt(3.0) / 2.0 * PITCH ** 2
@@ -76,7 +76,7 @@ def test_per_hex_zones_split_the_outer_ring_and_keep_the_fuel():
     # One zone per Be reflector hex and per drum body and arc (Laboure et al.
     # 2019: one equivalence region per hexagon); the fuel zones are those of
     # the pooled map, shifted past the 36 outer-ring zones.
-    p = pure_absorber(build_hpmr2d(refine=4, drum_angle_deg=30.0, absorber="polar"))
+    p = pure_absorber(hpmr_problem(4, drums=30.0, data="placeholder"))
     pooled = hpmr_assembly_zones(p)
     z = hpmr_assembly_zones(p, per_hex=True)
     assert len(z.names) == 2 + 12 + 12 + 12 + 30

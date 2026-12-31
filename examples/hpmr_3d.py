@@ -9,14 +9,14 @@ reflectors, drums and their B4C arcs running the full height, vacuum z faces).
 absorber (default "polar") selects the drum B4C-arc treatment: "polar"
 volume-mixes the exact polar area fraction (smooth, mesh-convergent worth) and
 "raster" stamps whole cells. Cross sections are placeholders; swap in
-SPH-corrected FEMFFUSION sets via garnet.femffusion + build_hpmr3d(materials=...).
+SPH-corrected FEMFFUSION sets via garnet.femffusion + hpmr_core(layers=..., data=...).
 """
 
 import sys
 
 import numpy as np
 
-from garnet.benchmarks import build_hpmr3d
+from garnet.benchmarks import hpmr_problem
 from garnet.benchmarks.hpmr import FUEL
 from garnet.tri import TriDiffusionEigenSolver
 
@@ -27,7 +27,7 @@ device = sys.argv[4] if len(sys.argv) > 4 else "cpu"
 
 
 def solve(angle):
-    p = build_hpmr3d(refine=refine, nz=nz, drum_angle_deg=angle, absorber=absorber)
+    p = hpmr_problem(refine, nz, drums=angle, data="placeholder", absorber=absorber)
     res = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map,
                                   active=p.active, mask_bc=p.mask_bc, bc=p.bc,
                                   mix_material=p.mix_material,

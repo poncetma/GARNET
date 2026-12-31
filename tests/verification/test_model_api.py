@@ -297,12 +297,11 @@ def test_hexlattice_builds_the_hpmr_core():
 def test_hexlattice_drum_arc_matches_polar_benchmark():
     # set_drum's rotatable, volume-mixed B4C arc must reproduce build_hpmr2d's
     # polar absorber exactly, and give a monotone drum-worth curve.
-    from garnet.benchmarks.hpmr import (_placeholder_materials, _FUEL_SITES,
-                                       _BE_SITES, _DRUM_SITES, PITCH,
-                                       DRUM_ABSORBER_INNER, DRUM_RADIUS,
-                                       DRUM_ARC_HALF_DEG, CENTRAL, FUEL,
-                                       BE_REFLECTOR, DRUM_BE, DRUM_ABSORBER,
-                                       build_hpmr2d)
+    from garnet.benchmarks import hpmr_problem
+    from garnet.benchmarks.hpmr import (_placeholder_materials, _FUEL_SITES, _BE_SITES,
+                                        _DRUM_SITES, PITCH, DRUM_ABSORBER_INNER, DRUM_RADIUS,
+                                        DRUM_ARC_HALF_DEG, CENTRAL, FUEL, BE_REFLECTOR, DRUM_BE,
+                                        DRUM_ABSORBER)
     from garnet.tri import TriDiffusionEigenSolver
     m = _placeholder_materials()
 
@@ -320,7 +319,7 @@ def test_hexlattice_drum_arc_matches_polar_benchmark():
         return lat.steady(tol_k=1e-9, tol_source=1e-8).k_eff
 
     def ref_k(angle):
-        p = build_hpmr2d(refine=4, drum_angle_deg=angle, absorber="polar", samples=10)
+        p = hpmr_problem(4, drums=angle, data="placeholder")
         return TriDiffusionEigenSolver(p.grid, p.materials, p.material_map, active=p.active,
                                        mask_bc=p.mask_bc, mix_material=p.mix_material,
                                        mix_weight=p.mix_weight).solve(tol_k=1e-9, tol_source=1e-8).k_eff

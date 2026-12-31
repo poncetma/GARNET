@@ -30,7 +30,8 @@ import time
 import numpy as np
 
 from garnet import Material, TriDiffusionEigenSolver
-from garnet.benchmarks.hpmr import HPMR_KINETICS, build_hpmr2d, build_hpmr3d
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import HPMR_KINETICS
 from garnet.benchmarks.hpmr_thermal import (RATED_POWER_W, build_hpmr_coupling,
                                            hpmr_endfb8_builtin,
                                            hpmr_kinetics_11g, sink_coefficient)
@@ -57,10 +58,8 @@ DTYPE = np.float32 if args.dtype == "float32" else np.float64
 
 def build(materials, angle=150.0):
     if three_d:
-        return build_hpmr3d(refine=args.refine, nz=args.nz, drum_angle_deg=angle,
-                            absorber="polar", materials=materials)
-    return build_hpmr2d(refine=args.refine, drum_angle_deg=angle,
-                        absorber="polar", materials=materials)
+        return hpmr_problem(args.refine, args.nz, drums=angle, data=materials or "placeholder")
+    return hpmr_problem(args.refine, drums=angle, data=materials or "placeholder")
 
 
 def scale_absorption(materials, factor):

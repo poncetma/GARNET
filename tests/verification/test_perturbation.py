@@ -17,7 +17,8 @@ import pytest
 
 from garnet import (DiffusionEigenSolver, Grid, Material, PWR_TWO_GROUP,
                    SP3UEigenSolver, first_order_reactivity)
-from garnet.benchmarks.hpmr import build_hpmr2d, _placeholder_materials
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import _placeholder_materials
 from garnet.tri import TriDiffusionEigenSolver
 
 TIGHT = dict(tol_k=1e-10, tol_source=1e-9)
@@ -86,7 +87,7 @@ def test_block_solvers_are_rejected_clearly():
 
 
 def _tri_hpmr(angle, materials=None):
-    p = build_hpmr2d(refine=3, drum_angle_deg=angle, absorber="polar", materials=materials)
+    p = hpmr_problem(3, drums=angle, data=materials or "placeholder")
     return TriDiffusionEigenSolver(p.grid, p.materials, p.material_map, active=p.active,
                                    mask_bc=p.mask_bc, mix_material=p.mix_material,
                                    mix_weight=p.mix_weight)

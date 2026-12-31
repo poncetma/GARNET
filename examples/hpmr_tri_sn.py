@@ -33,7 +33,7 @@ import time
 import numpy as np
 
 from garnet import SN
-from garnet.benchmarks import build_hpmr2d
+from garnet.benchmarks import hpmr_problem
 
 refines = [int(a) for a in sys.argv[1:]] or [4, 6, 8]
 
@@ -44,7 +44,7 @@ def worths(refine):
     K = {}
     n_cell = 0
     for a in (0.0, 180.0):
-        p = build_hpmr2d(refine=refine, drum_angle_deg=a, absorber="raster")
+        p = hpmr_problem(refine, drums=a, data="placeholder", absorber="raster")
         core = p.to_model()
         kd = core.steady(device="cpu", tol_k=1e-8, tol_source=1e-7).k_eff
         ks = core.steady("sp3", device="cpu", tol_k=1e-8, tol_source=1e-7).k_eff

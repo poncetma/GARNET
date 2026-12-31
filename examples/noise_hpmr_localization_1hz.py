@@ -31,9 +31,8 @@ import sys
 import numpy as np
 
 from garnet import NoiseSolver
-from garnet.benchmarks.hpmr import (build_hpmr2d, PITCH, FUEL,
-                                   HPMR_FUEL_SITES, HPMR_BE_SITES,
-                                   HPMR_DRUM_SITES)
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import PITCH, FUEL, HPMR_FUEL_SITES, HPMR_BE_SITES, HPMR_DRUM_SITES
 from garnet.hexraster import rasterize_hex_sites, hex_site_xy
 
 f_hz = float(sys.argv[1]) if len(sys.argv) > 1 else 1.0
@@ -43,7 +42,7 @@ THERMAL = 1
 NOISE = 0.10
 w = 2.0 * np.pi * f_hz
 
-p = build_hpmr2d(refine=refine, drum_angle_deg=180.0)
+p = hpmr_problem(refine, drums=180.0, data="placeholder", absorber="raster")
 mmap = np.asarray(p.material_map)
 N, D = len(HPMR_FUEL_SITES), len(HPMR_BE_SITES)
 allsites = ({(0, 0)} | set(HPMR_FUEL_SITES) | set(HPMR_BE_SITES)

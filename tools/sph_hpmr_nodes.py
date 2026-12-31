@@ -30,8 +30,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 from garnet import TriDiffusionEigenSolver, region_average  # noqa: E402
 from garnet.backend import asnumpy  # noqa: E402
-from garnet.benchmarks.hpmr import (build_hpmr2d, hpmr_assembly_zones,  # noqa: E402
-                                    hpmr_locally_refined_problem, hpmr_mesh_zones)
+from garnet.benchmarks import hpmr_problem  # noqa: E402
+from garnet.benchmarks.hpmr import hpmr_assembly_zones, hpmr_mesh_zones  # noqa: E402
 from garnet.drum_mesh import pure_absorber  # noqa: E402
 from garnet.mesh import UnstructuredDiffusionSolver  # noqa: E402
 from garnet.pin_power import mesh_pin_footprints, pin_footprints  # noqa: E402
@@ -71,7 +71,7 @@ def node_model(spec: str, angle: float, device: str = "auto", pin_xy=None,
     kind, *rest = spec.split(":")
     last = {"state": None, "k": 1.0}          # warm start for the next solve
     if kind in ("raster", "smeared"):
-        q = build_hpmr2d(refine=int(rest[0]), drum_angle_deg=angle,
+        q = hpmr_problem(int(rest[0]), drums=angle, data="placeholder",
                          absorber="polar" if kind == "raster" else "smeared")
         q = pure_absorber(q)              # zone weights that add up between meshes
         z = hpmr_assembly_zones(q, merge_drum=(kind == "smeared"), per_hex=per_hex)
@@ -129,8 +129,8 @@ def node_model(spec: str, angle: float, device: str = "auto", pin_xy=None,
         solve_bcf = solve_bcf_full = None
     if kind == "local":
         r, levels, mode = int(rest[0]), int(rest[1]), rest[2]
-        q = hpmr_locally_refined_problem(refine=r, drum_angle_deg=angle,
-                                         levels=levels, absorber=mode)
+        q = hpmr_problem(r, drums=angle, mesh="local", data="placeholder", levels=levels,
+                         absorber=mode)
         q = pure_absorber(q)
         z = hpmr_mesh_zones(q, per_hex=per_hex)
         if zones_hook is not None:
@@ -206,15 +206,16 @@ def pin_reference(refine: int, method: str, angle: float, merge: bool = False,
 
     from garnet import flux_weighted_homogenize
     from garnet.benchmarks.hpmr_assembly import FUEL as FUEL_COMPACT
-    from garnet.benchmarks.hpmr_core_pins import PIN_OFFSET, R_FUEL, build_hpmr2d_pins
+    from garnet.benchmarks import hpmr_problem
+    from garnet.benchmarks.hpmr_core_pins import PIN_OFFSET, R_FUEL
     from garnet.pin_power import footprint_flux
     from garnet.power import fission_energy_xs
 
     _, solve_tc, order, _ = parse(method)
     if homogenize_tc == "auto":
         homogenize_tc = solve_tc or ("outscatter" if order > 0 else None)
-    p, pins = build_hpmr2d_pins(refine=refine, drum_angle_deg=angle,
-                                transport_correction=solve_tc)
+    p = hpmr_problem(refine, drums=angle, pins=True, transport_correction=solve_tc)
+    pins = p.pins
     r = load_or_solve(refine, angle, method, device, cache or DEFAULT_CACHE, p)
     if not bool(r["converged"]):
         raise RuntimeError(f"cached {method} reference at refine {refine}, "
@@ -223,8 +224,7 @@ def pin_reference(refine: int, method: str, angle: float, merge: bool = False,
         import warnings
         with warnings.catch_warnings():       # clipped within-group P0 is reported
             warnings.simplefilter("ignore", RuntimeWarning)   # by the solve tools
-            p, _ = build_hpmr2d_pins(refine=refine, drum_angle_deg=angle,
-                                     transport_correction=homogenize_tc)
+            p = hpmr_problem(refine, drums=angle, pins=True, transport_correction=homogenize_tc)
     flux, p = np.asarray(r["flux"]), pure_absorber(p)
     z = hpmr_assembly_zones(p, merge_drum=merge, per_hex=per_hex)
     if zones_hook is not None:

@@ -40,8 +40,8 @@ import numpy as np
 from garnet import (TriDiffusionEigenSolver, TriSDP1UEigenSolver,
                    TriSDP2EigenSolver, TriSP3UEigenSolver,
                    flux_weighted_homogenize, region_average, sph_correct)
-from garnet.benchmarks.hpmr import (CENTRAL, DRUM_ABSORBER, DRUM_BE, FUEL,
-                                    build_hpmr2d, hpmr_material_regions)
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import CENTRAL, DRUM_ABSORBER, DRUM_BE, FUEL, hpmr_material_regions
 
 refine = int(sys.argv[1]) if len(sys.argv) > 1 else 4
 device = sys.argv[2] if len(sys.argv) > 2 else "cpu"
@@ -66,7 +66,7 @@ def solve_state(angle):
     """
     # one homogenization region per material; the air around a drum counts as its body
     p, region = hpmr_material_regions(
-        build_hpmr2d(refine=refine, drum_angle_deg=angle, absorber="raster"))
+        hpmr_problem(refine, drums=angle, data="placeholder", absorber="raster"))
     dV = p.grid.cell_volume
     common = dict(active=p.active, mask_bc=p.mask_bc, device=device)
 

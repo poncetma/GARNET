@@ -42,9 +42,9 @@ import sys
 import numpy as np
 
 from garnet import NoiseSolver, NoiseSource
-from garnet.benchmarks.hpmr import (build_hpmr2d, hpmr_raster, PITCH, FUEL,
-                                   HPMR_FUEL_SITES, HPMR_BE_SITES,
-                                   HPMR_DRUM_SITES)
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import (hpmr_raster, PITCH, FUEL, HPMR_FUEL_SITES, HPMR_BE_SITES,
+                                    HPMR_DRUM_SITES)
 from garnet.hexraster import rasterize_hex_sites
 
 refine = int(sys.argv[1]) if len(sys.argv) > 1 else 4
@@ -58,7 +58,7 @@ SEED = 12345
 
 # --- geometry: the core and a fuel-assembly id map aligned to its cells -------
 angle = 0.0                      # drums withdrawn
-p = build_hpmr2d(refine=refine, drum_angle_deg=angle)
+p = hpmr_problem(refine, drums=angle, data="placeholder", absorber="raster")
 mmap = np.asarray(p.material_map)
 fuel = mmap == FUEL
 act = np.asarray(p.active)

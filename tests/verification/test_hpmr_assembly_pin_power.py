@@ -27,8 +27,8 @@ import pytest
 
 from garnet.drum_mesh import pure_absorber
 from garnet.benchmarks.hpmr import FUEL as CORE_FUEL
-from garnet.benchmarks.hpmr import (PITCH, _FUEL_SITES, build_hpmr2d,
-                                   hpmr_materials_builtin)
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import PITCH, _FUEL_SITES, hpmr_materials_builtin
 from garnet.benchmarks.hpmr_assembly import (FUEL, HEATPIPE, HP_SHELL, MOD_SHELL,
                                             MODERATOR, N_FUEL, N_HP, N_MOD,
                                             PIN_MATERIAL_NAMES, PIN_PITCH,
@@ -211,14 +211,14 @@ def test_form_functions_are_normalized_and_power_is_fuel_only():
 def test_cell_centroids_match_the_rasters_own_frame():
     """A generic tri-lattice convention is rotated relative to the raster's;
     using it would silently sample the core flux from the wrong cells."""
-    p = build_hpmr2d(refine=4, drum_angle_deg=180.0, absorber="polar")
+    p = hpmr_problem(4, drums=180.0, data="placeholder")
     cen = tri_cell_centroids(p.raster)
     for (a, b, t) in [(3, 5, 0), (10, 12, 1), (20, 7, 0), (30, 30, 1)]:
         assert cen[a, b, t] == pytest.approx(p.raster.cell_centroid(a, b, t))
 
 
 def test_every_pin_lands_in_its_own_fuel_assembly():
-    p = build_hpmr2d(refine=6, drum_angle_deg=180.0, absorber="polar")
+    p = hpmr_problem(6, drums=180.0, data="placeholder")
     cen = tri_cell_centroids(p.raster).reshape(-1, 2)
     mm = np.asarray(p.material_map).reshape(-1)
     sites = np.array([hex_site_xy(R, C, PITCH) for R, C in _FUEL_SITES])
@@ -250,9 +250,8 @@ def test_reconstruction_is_shape_times_form():
     from garnet.benchmarks.hpmr_core_pins import hpmr_pin_core_materials
 
     flat_mix = hpmr_pin_core_materials(absorption="library")[0][CORE_FUEL]
-    core = build_hpmr2d(refine=4, drum_angle_deg=180.0, absorber="polar",
-                        materials=hpmr_materials_builtin(flat_mix, transport_correction=None,
-                                                         absorption="library"))
+    core = hpmr_problem(4, drums=180.0,
+                        data=hpmr_materials_builtin(flat_mix, transport_correction=None, absorption="library"))
     r = TriDiffusionEigenSolver(core.grid, core.materials, core.material_map,
                                 active=core.active, mask_bc=core.mask_bc,
                                 mix_material=core.mix_material,
@@ -415,9 +414,8 @@ def _homogenized_core_flux(angle):
     from garnet.benchmarks.hpmr_core_pins import hpmr_pin_core_materials
 
     flat_mix = hpmr_pin_core_materials(absorption="library")[0][CORE_FUEL]
-    core = build_hpmr2d(refine=4, drum_angle_deg=angle, absorber="polar",
-                        materials=hpmr_materials_builtin(flat_mix, transport_correction=None,
-                                                         absorption="library"))
+    core = hpmr_problem(4, drums=angle,
+                        data=hpmr_materials_builtin(flat_mix, transport_correction=None, absorption="library"))
     r = TriDiffusionEigenSolver(core.grid, core.materials, core.material_map,
                                 active=core.active, mask_bc=core.mask_bc,
                                 mix_material=core.mix_material,
@@ -713,7 +711,7 @@ def _kumar_state(angle, frame_shift=None):
     ref = hpmr_pin_power_reference(angle, absorption="net")
     zd = ref.zones
     # zone constants: the rim cells of a drum count as its body (pure_absorber)
-    core = pure_absorber(build_hpmr2d(refine=4, drum_angle_deg=angle, absorber="polar"))
+    core = pure_absorber(hpmr_problem(4, drums=angle, data="placeholder"))
     zones = hpmr_assembly_zones(core)
     assert tuple(zones.names) == zd["names"]
     corrected = apply_sph_factors(zd["materials"], zd["sph_factors"])
@@ -1010,9 +1008,8 @@ def _kumar_asym_pins(s180, mirror_generation=False, mirror_application=False):
 
     key = "_asym_node"
     if key not in s180:
-        core = pure_absorber(build_hpmr2d(
-            refine=4, drum_angle_deg=np.array(HPMR_DRUM_STATES[ASYM_STATE]),
-            absorber="polar"))
+        core = pure_absorber(hpmr_problem(4, drums=np.array(HPMR_DRUM_STATES[ASYM_STATE]),
+                                          data="placeholder"))
         zones = hpmr_assembly_zones(core)
         flux, _ = _zone_solve(core, zones, s180["corrected"])
         s180[key] = (core, zones, flux)

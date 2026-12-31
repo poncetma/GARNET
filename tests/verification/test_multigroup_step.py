@@ -400,15 +400,14 @@ def test_11_group_hpmr_driver_path_matches_fixed_point():
 def test_11_group_monolithic_path_survives_moving_drum_rebuilds():
     """Every control frame replaces blend fields/operators, not equations."""
     from garnet import TransientSolver, TriDiffusionEigenSolver
-    from garnet.benchmarks.hpmr import build_hpmr2d
+    from garnet.benchmarks import hpmr_problem
     from garnet.benchmarks.hpmr_thermal import (hpmr_drum_ramp,
                                                hpmr_endfb8_builtin,
                                                hpmr_kinetics_11g)
     from garnet.tri import TriGroupOperator
 
     materials = hpmr_endfb8_builtin()
-    p = build_hpmr2d(refine=1, drum_angle_deg=150.0, absorber="polar",
-                     materials=materials)
+    p = hpmr_problem(1, drums=150.0, data=materials or "placeholder")
     problem_at = hpmr_drum_ramp(
         p, angle_from=150.0, angle_to=154.0, t_start=0.0, t_ramp=0.2,
         n_angles=5, refine=1, materials=materials)

@@ -28,7 +28,7 @@ import sys
 
 import numpy as np
 
-from garnet.benchmarks.hpmr import build_hpmr2d, build_hpmr3d
+from garnet.benchmarks import hpmr_problem
 from garnet.benchmarks.hpmr_thermal import (AMBIENT_K, RATED_POWER_W,
                                            SINK_TEMPERATURE_K,
                                            build_hpmr_coupling,
@@ -43,11 +43,9 @@ nz = int(sys.argv[5]) if len(sys.argv) > 5 else 0
 
 mats = hpmr_endfb8_builtin(three_d=nz > 0) if groups == "11" else None
 if nz > 0:
-    problem = build_hpmr3d(refine=refine, nz=nz, drum_angle_deg=drum_deg,
-                           absorber="polar", materials=mats)
+    problem = hpmr_problem(refine, nz, drums=drum_deg, data=mats or "placeholder")
 else:
-    problem = build_hpmr2d(refine=refine, drum_angle_deg=drum_deg,
-                           absorber="polar", materials=mats)
+    problem = hpmr_problem(refine, drums=drum_deg, data=mats or "placeholder")
 ctx = build_hpmr_coupling(problem, device=device)
 
 n_cells = int(np.count_nonzero(problem.active))

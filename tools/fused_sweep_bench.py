@@ -90,8 +90,8 @@ def main(argv):
     rows = []
     for case in cases:
         if case == "r32":
-            from garnet.benchmarks.hpmr_core_pins import build_hpmr2d_pins
-            p, _ = build_hpmr2d_pins(refine=32, drum_angle_deg=0.0)
+            from garnet.benchmarks import hpmr_problem
+            p = hpmr_problem(32, drums=0.0, pins=True)
 
             def make(sweep, p=p):
                 return TriSNTransportSolver(
@@ -101,8 +101,8 @@ def main(argv):
                     scattering_order=2, sweep=sweep, lu_cache="group")
             rows += _pair(make, cp, repeat, "r32-2d-scb-P2", True)
         elif case == "3d":
-            from garnet.benchmarks.hpmr_core_pins import build_hpmr3d_pins
-            p, _ = build_hpmr3d_pins(refine=8, nz=20)
+            from garnet.benchmarks import hpmr_problem
+            p = hpmr_problem(8, 20, pins=True)
 
             def make(sweep, p=p):
                 return TriSNTransportSolver(
@@ -113,9 +113,9 @@ def main(argv):
                     lu_cache="group")
             rows += _pair(make, cp, repeat, "r8-nz20-3d-scb6-P2", True)
         elif case == "planes":
-            from garnet.benchmarks.hpmr_core_pins import build_hpmr3d_pins
+            from garnet.benchmarks import hpmr_problem
             from garnet.sn_2d1d import TriSN2D1DSolver
-            p, _ = build_hpmr3d_pins(refine=8, nz=20)
+            p = hpmr_problem(8, 20, pins=True)
             for scheme in ("step", "scb"):
                 def make(sweep, p=p, scheme=scheme):
                     return TriSN2D1DSolver(

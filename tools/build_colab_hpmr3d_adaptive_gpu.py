@@ -65,7 +65,7 @@ cells = [
     import cupy as cp
 
     from garnet import BDF, kernels
-    from garnet.benchmarks.hpmr import build_hpmr3d
+    from garnet.benchmarks import hpmr_problem
     from garnet.benchmarks.hpmr_thermal import (
         build_hpmr_coupling, hpmr_endfb8_builtin)
     from garnet.coupling import CoupledSolver, coupled_transient
@@ -169,7 +169,7 @@ cells = [
     cell("code", r"""
     QUICK = True
     REFINE = 2 if QUICK else 4
-    NZ = 10 if QUICK else 20          # build_hpmr3d requires a multiple of 10
+    NZ = 10 if QUICK else 20          # a multiple of 10
     DURATION = 0.08 if QUICK else 0.40
     CONTROL_INTERVALS = 4 if QUICK else 8
     REFERENCE_STEPS = 32 if QUICK else 128
@@ -183,15 +183,11 @@ cells = [
     TEMPERATURE_ERROR_LIMIT_K = 2e-2
 
     materials = hpmr_endfb8_builtin(three_d=True)
-    problem = build_hpmr3d(
-        refine=REFINE, nz=NZ, drum_angle_deg=DRUM_FROM,
-        absorber="polar", materials=materials, samples=POLAR_SAMPLES)
+    problem = hpmr_problem(REFINE, NZ, DRUM_FROM, data=materials)
 
     frames = []
     for angle in np.linspace(DRUM_FROM, DRUM_TO, CONTROL_INTERVALS + 1):
-        frame = build_hpmr3d(
-            refine=REFINE, nz=NZ, drum_angle_deg=float(angle),
-            absorber="polar", materials=materials, samples=POLAR_SAMPLES)
+        frame = hpmr_problem(REFINE, NZ, float(angle), data=materials)
         frames.append((frame.mix_material, frame.mix_weight))
     assert all(np.array_equal(frames[0][0], frame[0]) for frame in frames[1:])
     assert any(np.any(frame[1] != frames[0][1]) for frame in frames[1:]), (

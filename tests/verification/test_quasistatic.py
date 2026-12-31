@@ -274,12 +274,11 @@ def test_quasistatic_verbose_reports_periodic_progress(capsys):
 
 def test_adiabatic_quasistatic_tracks_reduced_hpmr_drum_ramp():
     """The intended use case: cached drum frames plus coupled feedback."""
-    from garnet.benchmarks.hpmr import build_hpmr2d
+    from garnet.benchmarks import hpmr_problem
     from garnet.benchmarks.hpmr_thermal import (build_hpmr_coupling,
                                                hpmr_drum_ramp)
 
-    problem = build_hpmr2d(
-        refine=2, drum_angle_deg=150.0, absorber="polar")
+    problem = hpmr_problem(2, drums=150.0, data="placeholder")
     problem_at = hpmr_drum_ramp(
         problem, angle_from=150.0, angle_to=154.0,
         t_start=0.1, t_ramp=0.2, n_angles=5, refine=2)
@@ -317,12 +316,11 @@ def test_iqs_keeps_accepted_precursor_history_across_shape_corrections():
     well under 0.1% here, and a predictor tolerance below that rejects and
     halves the offending intervals instead of accepting them.
     """
-    from garnet.benchmarks.hpmr import build_hpmr2d
+    from garnet.benchmarks import hpmr_problem
     from garnet.benchmarks.hpmr_thermal import (build_hpmr_coupling,
                                                hpmr_drum_ramp)
 
-    problem = build_hpmr2d(
-        refine=2, drum_angle_deg=90.0, absorber="polar")
+    problem = hpmr_problem(2, drums=90.0, data="placeholder")
     problem_at = hpmr_drum_ramp(
         problem, angle_from=90.0, angle_to=95.0,
         t_start=0.0, t_ramp=0.5, n_angles=6, refine=2)

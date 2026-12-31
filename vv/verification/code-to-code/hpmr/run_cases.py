@@ -29,12 +29,11 @@ sys.path.insert(0, str(HERE.parents[3]))
 import vvtools as vv  # noqa: E402
 
 from garnet import k_infinite  # noqa: E402
-from garnet.benchmarks.hpmr import (DRUM_ABSORBER, DRUM_ABSORBER_INNER, DRUM_ARC_HALF_DEG,  # noqa: E402
-                                    DRUM_RADIUS, FUEL, PITCH, _FUEL_SITES,
+from garnet.benchmarks import hpmr_problem  # noqa: E402
+from garnet.benchmarks.hpmr import (DRUM_ABSORBER, DRUM_ABSORBER_INNER,  # noqa: E402
+                                    DRUM_ARC_HALF_DEG, DRUM_RADIUS, FUEL, PITCH, _FUEL_SITES,
                                     _placeholder_materials, absorber_fraction_map,
-                                    build_hpmr2d, build_hpmr3d, hpmr_locally_refined_mesh,
-                                    hpmr_locally_refined_problem, hpmr_materials_builtin,
-                                    hpmr_raster)
+                                    hpmr_materials_builtin, hpmr_raster)
 from garnet.drum_mesh import pure_absorber  # noqa: E402
 from garnet.mesh import UnstructuredDiffusionSolver  # noqa: E402
 from garnet.tri import TriDiffusionEigenSolver  # noqa: E402
@@ -57,7 +56,7 @@ def solve(p, tol=TOL, **kw):
 
 
 def k2d(refine, angle, absorber="raster"):
-    p = build_hpmr2d(refine=refine, drum_angle_deg=angle, absorber=absorber)
+    p = hpmr_problem(refine, drums=angle, data="placeholder", absorber=absorber)
     r, s = solve(p)
     return r.k_eff, s, int(p.active.sum())
 
@@ -146,7 +145,7 @@ def threed():
                                  ("polar", 6, 10), ("polar", 6, 20), ("polar", 8, 20)):
         res = {}
         for ang in (180.0, 0.0):
-            p = build_hpmr3d(refine=refine, nz=nz, drum_angle_deg=ang, absorber=absorber)
+            p = hpmr_problem(refine, nz, drums=ang, data="placeholder", absorber=absorber)
             r, s = solve(p, TOL3)
             res[ang] = (p, r, s)
         p, r, _ = res[180.0]
@@ -179,11 +178,12 @@ def unstructured3d():
     from garnet.pin_power import tri_cell_centroids
     from scipy.spatial import cKDTree
     refine, nz, angle = 4, 10, 180.0
-    mesh2d, cmat2d, _, _ = hpmr_locally_refined_mesh(refine=refine, drum_angle_deg=angle,
-                                                     refine_drums=False)
+    part = hpmr_problem(refine, drums=angle, mesh="local", data="placeholder", levels=0,
+                        absorber="centroid")
+    mesh2d, cmat2d = part.mesh, part.cell_material
     c3, cells3, cm3 = _extrude_wedges(mesh2d.coords, mesh2d.cells, cmat2d, nz, TOTAL_HEIGHT)
     mesh3d = assemble_mesh_3d(c3, cells3, cm3)
-    p = build_hpmr3d(refine=refine, drum_angle_deg=angle, nz=nz)
+    p = hpmr_problem(refine, nz, drums=angle, data="placeholder", absorber="raster")
     # the core's axial limits, from the raster cell with the same centre; the
     # wedges of a triangle follow each other from the bottom up
     centres = tri_cell_centroids(p.raster).reshape(-1, 2)
@@ -209,15 +209,17 @@ def localrefine():
     kinf = k_infinite(fuel)
     cons = []
     for refine_drums in (False, True):
-        mesh, cm, mats, _ = hpmr_locally_refined_mesh(refine=3, drum_angle_deg=90.0,
-                                                      refine_drums=refine_drums, materials=homog)
+        part = hpmr_problem(3, drums=90.0, mesh="local", data=homog or "placeholder",
+                            levels=1 if refine_drums else 0, absorber="centroid")
+        mesh, cm, mats = part.mesh, part.cell_material, part.materials
         k = UnstructuredDiffusionSolver(mesh, mats, cm, alpha_boundary=0.0, device="cpu").solve(
             tol_k=1e-10).k_eff
         cons.append(dict(refined=refine_drums, cells=int(mesh.n_cells), k=k, kinf=kinf))
 
     def kh(refine, refine_drums):
-        mesh, cm, mats, alpha = hpmr_locally_refined_mesh(refine=refine, drum_angle_deg=90.0,
-                                                          refine_drums=refine_drums, materials=homog)
+        part = hpmr_problem(refine, drums=90.0, mesh="local", data=homog or "placeholder",
+                            levels=1 if refine_drums else 0, absorber="centroid")
+        mesh, cm, mats, alpha = part.mesh, part.cell_material, part.materials, part.alpha_boundary
         with vv.Timer() as t:
             k = UnstructuredDiffusionSolver(mesh, mats, cm, alpha, device="cpu").solve(
                 tol_k=1e-10).k_eff
@@ -237,8 +239,9 @@ def localrefine():
         for rd in (False, True):
             ks = {}
             for ang in (0.0, 180.0):
-                mesh, cm, mats, alpha = hpmr_locally_refined_mesh(refine=refine, drum_angle_deg=ang,
-                                                                  refine_drums=rd)
+                part = hpmr_problem(refine, drums=ang, mesh="local", data="placeholder",
+                                    levels=1 if rd else 0, absorber="centroid")
+                mesh, cm, mats, alpha = part.mesh, part.cell_material, part.materials, part.alpha_boundary
                 ks[ang] = UnstructuredDiffusionSolver(mesh, mats, cm, alpha, device="cpu").solve(
                     tol_k=1e-9).k_eff
             wr.append(dict(refine=refine, refined=rd, cells=int(mesh.n_cells), k_out=ks[180.0],
@@ -246,8 +249,8 @@ def localrefine():
             print(f"  local worth r={refine} refined={rd}: {wr[-1]['worth_pcm']:.1f}", flush=True)
     area = []
     for refine, levels, angle in ((3, 1, 0.0), (3, 2, 37.0), (4, 2, 37.0), (6, 1, 120.0)):
-        p = pure_absorber(hpmr_locally_refined_problem(refine=refine, drum_angle_deg=angle,
-                                                       levels=levels, absorber="polar"))
+        p = pure_absorber(hpmr_problem(refine, drums=angle, mesh="local", data="placeholder",
+                                       levels=levels))
         a = float((p.mix_weight * p.mesh.area).sum())
         area.append(dict(refine=refine, levels=levels, angle=angle, area=a, exact=12 * SECTOR,
                          cells=int(p.mesh.n_cells)))
@@ -290,7 +293,7 @@ def powermap():
     from garnet.pin_power import reconstruct_pin_powers
     maps = {}
     for ang in (180.0, 0.0):
-        p = build_hpmr2d(refine=8, drum_angle_deg=ang, absorber="polar")
+        p = hpmr_problem(8, drums=ang, data="placeholder")
         r, s = solve(p)
         nsf = np.array([m.nu_sigma_f for m in p.materials])            # (M, G)
         fis = sum(nsf[p.material_map, g] * r.flux_numpy[g] for g in range(nsf.shape[1]))
@@ -308,9 +311,8 @@ def powermap():
     # absorption) as the fuel, as in test_hpmr_assembly_pin_power.py; before
     # 2026-12-04 this map filled every fuel hexagon with the bare fuel compact
     flat_mix = hpmr_pin_core_materials(absorption="library")[0][FUEL]
-    core = build_hpmr2d(refine=6, drum_angle_deg=180.0, absorber="polar",
-                        materials=hpmr_materials_builtin(flat_mix, transport_correction=None,
-                                                         absorption="library"))
+    core = hpmr_problem(6, drums=180.0,
+                        data=hpmr_materials_builtin(flat_mix, transport_correction=None, absorption="library"))
     r, s = solve(core)
     sites = np.array([hex_site_xy(Rr, C, PITCH) for Rr, C in _FUEL_SITES])
     centres, kinds = vtb_pin_lattice()
@@ -358,9 +360,8 @@ def pinref():
         with vv.Timer() as t:
             core, flux = tp._homogenized_core_flux(angle)
         flat_s = t.s
-        bare = build_hpmr2d(refine=4, drum_angle_deg=angle, absorber="polar",
-                            materials=hpmr_materials_builtin(compact, transport_correction=None,
-                                                             absorption="library"))
+        bare = hpmr_problem(4, drums=angle,
+                            data=hpmr_materials_builtin(compact, transport_correction=None, absorption="library"))
         rb, bare_s = solve(bare, dict(tol_k=1e-6, tol_source=1e-5))
         k_flat = float(np.asarray(solve(core, dict(tol_k=1e-6, tol_source=1e-5))[0].k_eff))
         models = {}

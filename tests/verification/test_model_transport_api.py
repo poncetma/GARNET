@@ -27,7 +27,7 @@ import pytest
 import garnet
 from garnet import PWR_TWO_GROUP, SN, HexLattice, Material, Model
 from garnet.backend import asnumpy
-from garnet.benchmarks.hpmr import build_hpmr2d
+from garnet.benchmarks import hpmr_problem
 from garnet.hybrid_sn import HybridSNDiffusionSolver
 from garnet.hybrid_tri_sn import HybridTriSNDiffusionSolver
 from garnet.sn import SNTransportSolver
@@ -70,7 +70,7 @@ def _same(result, raw, shape):
 
 @pytest.fixture(scope="module")
 def hpmr():
-    return build_hpmr2d(refine=2, drum_angle_deg=30.0, absorber="polar")
+    return hpmr_problem(2, drums=30.0, data="placeholder")
 
 
 # ------------------------------------------------------------- TriReactor, S_N

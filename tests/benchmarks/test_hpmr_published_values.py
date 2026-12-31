@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from garnet import TriSNTransportSolver
-from garnet.benchmarks.hpmr_core_pins import build_hpmr3d_pins
+from garnet.benchmarks import hpmr_problem
 
 GRIFFIN = np.array([0.940171, 1.044869])       # drums in, out
 K_LIMIT_PCM, WORTH_LIMIT = 500.0, 0.03         # the maintainer's, 2026-12-30
@@ -53,7 +53,7 @@ def test_pin_resolved_sn_reproduces_griffin():
     for refine in (8, 12):
         k[refine] = []
         for angle in (0.0, 180.0):
-            p, _ = build_hpmr3d_pins(refine, 20, angle, transport_correction="outscatter")
+            p = hpmr_problem(refine, 20, drums=angle, pins=True, transport_correction="outscatter")
             r = TriSNTransportSolver(
                 p.grid, p.materials, p.material_map, n_polar=2, n_azi=12, active=p.active,
                 mix_material=p.mix_material, mix_weight=p.mix_weight,

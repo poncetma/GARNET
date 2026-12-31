@@ -29,9 +29,9 @@ from itertools import combinations
 import numpy as np
 
 from garnet import NoiseSolver
-from garnet.benchmarks.hpmr import (build_hpmr3d, PITCH, FUEL, BE_REFLECTOR,
-                                   HPMR_FUEL_SITES, HPMR_BE_SITES,
-                                   HPMR_DRUM_SITES)
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import (PITCH, FUEL, BE_REFLECTOR, HPMR_FUEL_SITES, HPMR_BE_SITES,
+                                    HPMR_DRUM_SITES)
 from garnet.hexraster import rasterize_hex_sites, hex_site_xy
 
 f_hz = float(sys.argv[1]) if len(sys.argv) > 1 else 100.0
@@ -40,7 +40,7 @@ refine, nz = 3, 10
 THERMAL = 1
 w = 2.0 * np.pi * f_hz
 
-p = build_hpmr3d(refine=refine, nz=nz, absorber="polar", drum_angle_deg=180.0)
+p = hpmr_problem(refine, nz, drums=180.0, data="placeholder")
 mmap = np.asarray(p.material_map)
 nzt = mmap.shape[3]
 TOPLAYER = nzt - 1

@@ -20,7 +20,8 @@ import time
 
 import numpy as np
 
-from garnet.benchmarks.hpmr import MATERIAL_NAMES, build_hpmr2d
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import MATERIAL_NAMES
 from garnet.benchmarks.hpmr_transient_bench import build_case
 from garnet.transient import TransientSolver
 from garnet.tri import TriDiffusionEigenSolver, TriGroupOperator
@@ -36,10 +37,7 @@ def _trajectory_frames(problem, refine, frame_count, asymmetric=False,
             angles[:3] = moving
         else:
             angles = moving
-        frame = build_hpmr2d(
-            refine=refine, drum_angle_deg=angles, absorber="polar",
-            # without the drum-rim blends, which the builder adds again
-            materials=problem.materials[:len(MATERIAL_NAMES)], samples=samples)
+        frame = hpmr_problem(refine, drums=angles, data=problem.materials[:len(MATERIAL_NAMES)])
         frames.append((frame.mix_material, frame.mix_weight))
     return frames
 

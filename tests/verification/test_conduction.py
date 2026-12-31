@@ -162,9 +162,9 @@ def test_hpmr_core_energy_balance_closes():
     """The real body-fitted triangular core, drum arcs volume-mixed: the
     balance identity must hold on the jagged active mask too, where no closed
     form exists."""
-    from garnet.benchmarks.hpmr import build_hpmr2d
+    from garnet.benchmarks import hpmr_problem
 
-    p = build_hpmr2d(refine=4, drum_angle_deg=90.0, absorber="polar")
+    p = hpmr_problem(4, drums=90.0, data="placeholder")
     listed = [ThermalMaterial(conductivity=1e-6),                       # void
           ThermalMaterial(0.25, sink_coeff=H, sink_temperature=T_SINK),  # fuel
           ThermalMaterial(0.30), ThermalMaterial(0.90),

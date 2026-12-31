@@ -37,7 +37,9 @@ Engineering (2024), doi:10.1080/00295639.2024.2375175.
 
 from __future__ import annotations
 
+import functools
 import math
+import warnings
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -516,6 +518,16 @@ class HpmrMeshProblem(TriMeshProblem):
     """
 
     drum_angle_deg: np.ndarray = None
+    kinetics: object = None
+    pins: object = None
+
+    #: No axial leakage in a plane.
+    axial_diffusion_limit = None
+
+    def to_model(self):
+        """As :meth:`garnet.drum_mesh.TriMeshProblem.to_model`, with the kinetics."""
+        out = super().to_model()
+        return out if self.kinetics is None else out.set_kinetics(self.kinetics)
 
 
 def hpmr_drum_specs(drum_angle_deg, geometry: str = DEFAULT_GEOMETRY) -> list:
@@ -531,7 +543,7 @@ def hpmr_drum_specs(drum_angle_deg, geometry: str = DEFAULT_GEOMETRY) -> list:
             for (x, y), az, rc in zip(drum_xy, arc_az, _DRUM_SITES)]
 
 
-def hpmr_locally_refined_problem(refine: int = 3, drum_angle_deg=0.0, levels: int = 1,
+def _local_problem(refine: int = 3, drum_angle_deg=0.0, levels: int = 1,
                                  band_margin: float = 1.5, absorber: str = "polar",
                                  materials=None,
                                  geometry: str = DEFAULT_GEOMETRY) -> HpmrMeshProblem:
@@ -562,7 +574,7 @@ def hpmr_locally_refined_problem(refine: int = 3, drum_angle_deg=0.0, levels: in
                            drum_angle_deg=np.array(angles))
 
 
-def hpmr_conforming_problem(refine: int = 8, drum_angle_deg=0.0, materials=None,
+def _conforming_problem(refine: int = 8, drum_angle_deg=0.0, materials=None,
                             core=None, geometry: str = DEFAULT_GEOMETRY,
                             **drum_mesh) -> HpmrMeshProblem:
     """2-D HP-MR whose drum hexagons are meshed along the B4C arc: every cell is
@@ -598,7 +610,7 @@ def hpmr_conforming_problem(refine: int = 8, drum_angle_deg=0.0, materials=None,
                            drum_angle_deg=np.array(angles))
 
 
-def hpmr_locally_refined_mesh(refine: int = 3, drum_angle_deg=0.0,
+def _local_mesh(refine: int = 3, drum_angle_deg=0.0,
                               refine_drums: bool = True, band_margin: float = 1.5,
                               materials=None, geometry: str = DEFAULT_GEOMETRY):
     """Locally-refined 2D HP-MR triangular finite-volume mesh.
@@ -620,10 +632,9 @@ def hpmr_locally_refined_mesh(refine: int = 3, drum_angle_deg=0.0,
     (staircase) absorber; that function also offers more levels and the
     volume-mixed absorber.
     """
-    p = hpmr_locally_refined_problem(refine, drum_angle_deg,
-                                     levels=1 if refine_drums else 0,
-                                     band_margin=band_margin, absorber="centroid",
-                                     materials=materials, geometry=geometry)
+    p = _local_problem(refine, drum_angle_deg, levels=1 if refine_drums else 0,
+                       band_margin=band_margin, absorber="centroid", materials=materials,
+                       geometry=geometry)
     return p.mesh, p.cell_material, p.materials, p.alpha_boundary
 
 
@@ -650,6 +661,7 @@ class HpmrProblem:
     #: where each stands for itself.
     material_slot: object = None
     drum_rims: object = None             # the garnet.drum_mesh.DrumRims, if any
+    pins: object = None                  # the PinLayout of a pin-resolved core
 
     @property
     def axial_diffusion_limit(self):
@@ -705,7 +717,7 @@ def _radial_core(refine, angles, mats, absorber, geometry):
     return raster, raster.material_map, mats, mix_material, frac, None
 
 
-def build_hpmr2d(refine: int = 4, drum_angle_deg=0.0,
+def _plane_problem(refine: int = 4, drum_angle_deg=0.0,
                  materials: list | None = None,
                  absorber: str = "raster", samples: int = 10,
                  geometry: str = DEFAULT_GEOMETRY) -> HpmrProblem:
@@ -961,7 +973,7 @@ def hpmr_sphdf_geometry(refine: int = 4, levels: int = 1, absorber: str = "polar
     tables made with the earlier default. So must ``geometry``: a table made
     before 2026-12-30 needs ``"former"``."""
     def problem(angle):
-        return hpmr_locally_refined_problem(refine=refine, levels=levels,
+        return _local_problem(refine=refine, levels=levels,
                                             drum_angle_deg=float(angle), absorber=absorber,
                                             geometry=geometry)
 
@@ -1006,7 +1018,7 @@ def hpmr_transport_mask(problem: HpmrProblem, region: str = "drum") -> np.ndarra
     return mask & (mmap > 0)                        # never mark excised void cells
 
 
-def build_hpmr3d(refine: int = 4, nz: int = 20, drum_angle_deg=0.0,
+def _extruded_problem(refine: int = 4, nz: int = 20, drum_angle_deg=0.0,
                  materials: list | None = None,
                  absorber: str = "raster", samples: int = 10,
                  geometry: str = DEFAULT_GEOMETRY) -> HpmrProblem:
@@ -1233,3 +1245,24 @@ def hpmr_sn_homogenization(refine: int = 6, n_polar: int = 2, n_azi: int = 12,
 
     return dict(k_inf=float(r.k_eff), pin_materials=pins, assembly=whole[0],
                 region_flux=rflux, region_volume=rvol, problem=asm, flux=flux)
+
+
+def former_builder(function, name, instead):
+    """``function`` under its former public ``name``, with a DeprecationWarning."""
+    @functools.wraps(function)
+    def builder(*args, **kwargs):
+        warnings.warn(f"{name} is deprecated: use garnet.benchmarks.{instead}",
+                      DeprecationWarning, stacklevel=2)
+        return function(*args, **kwargs)
+    builder.__name__ = builder.__qualname__ = name
+    return builder
+
+
+build_hpmr2d = former_builder(_plane_problem, "build_hpmr2d", "hpmr_problem(refine, drums=...)")
+build_hpmr3d = former_builder(_extruded_problem, "build_hpmr3d", "hpmr_problem(refine, layers, drums=...)")
+hpmr_locally_refined_problem = former_builder(
+    _local_problem, "hpmr_locally_refined_problem", 'hpmr_problem(mesh="local", levels=...)')
+hpmr_locally_refined_mesh = former_builder(
+    _local_mesh, "hpmr_locally_refined_mesh", 'hpmr_problem(mesh="local", absorber="centroid")')
+hpmr_conforming_problem = former_builder(
+    _conforming_problem, "hpmr_conforming_problem", 'hpmr_problem(mesh="conforming")')

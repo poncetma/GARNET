@@ -17,7 +17,8 @@ import numpy as np
 import pytest
 
 from garnet import TriDiffusionEigenSolver, TriGrid, TriSP3UEigenSolver, k_infinite
-from garnet.benchmarks.hpmr import build_hpmr2d, _placeholder_materials
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import _placeholder_materials
 
 TIGHT = dict(tol_k=1e-9, tol_source=1e-8)
 
@@ -36,7 +37,7 @@ def test_tri_sp3_reflective_is_kinf():
 
 
 def _hpmr_k(solver_cls, angle):
-    p = build_hpmr2d(refine=4, drum_angle_deg=angle, absorber="polar")
+    p = hpmr_problem(4, drums=angle, data="placeholder")
     res = solver_cls(p.grid, p.materials, p.material_map, active=p.active,
                      mask_bc=p.mask_bc, mix_material=p.mix_material,
                      mix_weight=p.mix_weight).solve(**TIGHT)

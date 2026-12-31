@@ -27,7 +27,7 @@ import pytest
 
 from garnet import (PWR_TWO_GROUP, SN, Grid, HexLattice, Kinetics, Material, Model, QuasiStatic,
                     TimeControl, TriReactor, assemble_mesh)
-from garnet.benchmarks.hpmr import build_hpmr2d, build_hpmr3d
+from garnet.benchmarks import hpmr_problem
 from garnet.model import CylindricalModel, MeshModel
 from garnet.tri import TriDiffusionEigenSolver, TriGrid
 
@@ -216,8 +216,8 @@ def test_hpmr_to_model_keeps_its_k():
     0.9953267841449873 (3-D, nz 10), the hand-built solver with the former
     bc bit for bit (the core's geometry of then, "former"). Breaks checked on 2026-12-15: with the old to_model both
     cases raise "gives in-plane faces 'reflective'"."""
-    for p, before in ((build_hpmr2d(refine=1, absorber="polar", geometry="former"), 1.0039478732475815),
-                      (build_hpmr3d(refine=1, nz=10, absorber="polar", geometry="former"),
+    for p, before in ((hpmr_problem(1, data="placeholder", geometry="former"), 1.0039478732475815),
+                      (hpmr_problem(1, 10, data="placeholder", geometry="former"),
                        0.9953267841449873)):
         k = p.to_model().steady(device="cpu", **TOL).k_eff
         raw = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map, active=p.active,

@@ -14,7 +14,7 @@ the real body-fitted core.
   counts where the drift-matrix sparse LU is O(N^2)/O(N^4/3) fill and blows up.
 
 Cross sections are illustrative placeholders (swap SPH-corrected FEMFFUSION sets
-via build_hpmr3d(materials=...)); report drum WORTH, not absolute k.
+via hpmr_core(layers=..., data=...)); report drum WORTH, not absolute k.
 """
 
 import sys
@@ -22,7 +22,7 @@ import time
 
 import numpy as np
 
-from garnet.benchmarks import build_hpmr3d
+from garnet.benchmarks import hpmr_problem
 from garnet.tri import TriDiffusionEigenSolver
 from garnet.tri_sn import TriSNTransportSolver
 
@@ -38,7 +38,7 @@ TOL = dict(tol_k=5e-6, tol_source=5e-5, max_outer=100)
 
 
 def solve_sn(angle):
-    p = build_hpmr3d(refine=refine, nz=nz, drum_angle_deg=angle, absorber="polar")
+    p = hpmr_problem(refine, nz, drums=angle, data="placeholder")
     # bc="vacuum": the physical boundary is the excised void border + vacuum z
     # faces (the reflective grid edge in p.bc is never reached).
     s = TriSNTransportSolver(

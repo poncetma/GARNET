@@ -19,7 +19,8 @@ import numpy as np
 import pytest
 
 from garnet import TriReactor
-from garnet.benchmarks.hpmr import HPMR_KINETICS, build_hpmr2d
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import HPMR_KINETICS
 
 REFINE = 2
 BETA = float(HPMR_KINETICS.beta.sum())
@@ -27,7 +28,7 @@ LAM = float(HPMR_KINETICS.decay[0])
 
 
 def _problem(angle):
-    p = build_hpmr2d(refine=REFINE, drum_angle_deg=float(angle), absorber="polar")
+    p = hpmr_problem(REFINE, drums=float(angle), data="placeholder")
     # p.bc is the z law only; in-plane, every exposed face takes mask_bc
     return TriReactor(p.grid, p.materials, p.material_map,
                       bc=(p.mask_bc, p.mask_bc, p.bc), active=p.active,

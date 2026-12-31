@@ -21,7 +21,7 @@ Cross sections are placeholders; worths are illustrative, not predictive.
 import sys
 import time
 
-from garnet.benchmarks import build_hpmr2d, hpmr_transport_mask
+from garnet.benchmarks import hpmr_transport_mask, hpmr_problem
 from garnet.tri import TriDiffusionEigenSolver, TriSP3UEigenSolver
 
 refine = int(sys.argv[1]) if len(sys.argv) > 1 else 6
@@ -32,7 +32,7 @@ TOL = dict(tol_k=1e-8, tol_source=1e-7)
 
 
 def run(cls, angle, **extra):
-    p = build_hpmr2d(refine=refine, drum_angle_deg=float(angle), absorber="polar")
+    p = hpmr_problem(refine, drums=float(angle), data="placeholder")
     common = dict(active=p.active, mask_bc=p.mask_bc, mix_material=p.mix_material,
                   mix_weight=p.mix_weight, device=device)
     if extra.get("hybrid_mask") == "drum":

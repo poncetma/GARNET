@@ -71,8 +71,8 @@ import hpmr_pin_reference as ref  # noqa: E402  (tools/hpmr_pin_reference.py)
 
 from garnet.benchmarks.hpmr import hpmr_assembly_zones  # noqa: E402
 from garnet.benchmarks.hpmr_assembly import FUEL as FUEL_COMPACT  # noqa: E402
-from garnet.benchmarks.hpmr_core_pins import (PIN_OFFSET, R_FUEL,  # noqa: E402
-                                              build_hpmr2d_pins)
+from garnet.benchmarks import hpmr_problem  # noqa: E402
+from garnet.benchmarks.hpmr_core_pins import PIN_OFFSET, R_FUEL  # noqa: E402
 from garnet.pin_power import footprint_flux, pin_footprints  # noqa: E402
 from garnet.power import fission_energy_xs  # noqa: E402
 
@@ -160,8 +160,9 @@ def main():
     ks = []
     for angle, drums in states:
         t0 = time.perf_counter()
-        p, pins = build_hpmr2d_pins(refine=a.refine, drum_angle_deg=drums,
-                                    transport_correction=tc, absorption=a.absorption)
+        p = hpmr_problem(a.refine, drums=drums, pins=True, transport_correction=tc,
+                         absorption=a.absorption)
+        pins = p.pins
         build_s = time.perf_counter() - t0
         r = ref.load_or_solve(a.refine, angle, a.method, a.device, cache, problem=p)
         e = pin_edits(p, pins, r["flux"])

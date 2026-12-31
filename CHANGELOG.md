@@ -8,6 +8,11 @@ The work plan and its rationale are in
 
 ### Added
 
+- **`garnet.benchmarks.hpmr_core`:** one function for every HP-MR core (2-D or 3-D, homogenized or
+  pin-resolved, uniform, locally refined or arc-conforming mesh, 11-group library or
+  placeholder data), which returns a model with matching kinetics and, in 3-D, the axial
+  diffusion limits. `hpmr_problem` takes the same arguments and returns the parts.
+  Defaults: exact drum arcs, ENDF/B-VIII, published geometry.
 - **Warning when single precision limits an eigenvalue solve:** on fine meshes
   with near-void the inner solves stop at the rounding of the operator, and k is
   off although the outer iteration converged (3-D HP-MR, float32 at refine 12:
@@ -937,6 +942,11 @@ The work plan and its rationale are in
 
 ### Deprecated (warn now, removed in a later release)
 
+- `build_hpmr2d`, `build_hpmr3d`, `build_hpmr2d_pins`, `build_hpmr3d_pins`,
+  `hpmr_locally_refined_problem`, `hpmr_locally_refined_mesh` and
+  `hpmr_conforming_problem`: use `garnet.benchmarks.hpmr_core` or `hpmr_problem`, whose
+  problems are the same bit for bit. Note the other defaults: the former ones are
+  `data="placeholder"` and `absorber="raster"`.
 - `phi0=` (S_N solvers) and `flux0=` (Gmsh-mesh diffusion) in `solve()`: use
   `initial_flux=`.
 - **The hybrid S_N/diffusion solvers** (`HybridSNDiffusionSolver`,

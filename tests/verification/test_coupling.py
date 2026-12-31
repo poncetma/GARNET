@@ -9,7 +9,7 @@ must hold whatever the cross sections are.
 import numpy as np
 import pytest
 
-from garnet.benchmarks.hpmr import build_hpmr2d
+from garnet.benchmarks import hpmr_problem
 from garnet.benchmarks.hpmr_thermal import (AMBIENT_K, build_hpmr_coupling,
                                            hpmr_feedback)
 from garnet.coupling import (CoupledSolver, coupled_map, neutronics_step,
@@ -18,7 +18,7 @@ from garnet.feedback import ThermalFeedback
 
 
 def _problem(refine=3, angle=180.0):
-    return build_hpmr2d(refine=refine, drum_angle_deg=angle, absorber="polar")
+    return hpmr_problem(refine, drums=angle, data="placeholder")
 
 
 def _ctx(problem, **kw):

@@ -48,8 +48,7 @@ make PYTHON=python                     # figures fields_* and the PDF, from data
 DIR holds the solutions, which are not in the repository (365 MB): for METHOD
 `sn`, `sn-2d1d`, `diffusion` and ANGLE 0, 180 (`sn` also 90) the files
 METHOD-ANGLE.vtu, METHOD-ANGLE.json and, for `sn`, METHOD-ANGLE-angular.vtu.
-To redo them: `build_hpmr3d(6, 40, ANGLE, hpmr_endfb8_builtin(True),
-absorber="polar")`, `.to_model().steady(METHOD, tol_k=1e-7, tol_source=1e-6)` on
+To redo them: `hpmr_core(6, layers=40, drums=ANGLE)`, `.steady(METHOD, tol_k=1e-7, tol_source=1e-6)` on
 a GPU (S_N and 2D/1D with `n_polar=2` and the azimuths of the run; diffusion
 takes the core's axial limits by itself), then `steady_view(result).to_vtk(...,
 fields=["flux", "power", "material", "absorber"], total_power=2e6)`,

@@ -38,7 +38,7 @@ import numpy as np
 from .. import kernels
 from ..tri import TriDiffusionEigenSolver, TriGroupOperator
 from ..transient import TransientSolver
-from .hpmr import HPMR_KINETICS, build_hpmr2d, build_hpmr3d
+from .hpmr import HPMR_KINETICS, _extruded_problem, _plane_problem
 from .hpmr_thermal import hpmr_endfb8_builtin, hpmr_kinetics_11g
 
 # Uniform Sigma_a multiplier worth about +0.5 $ on the 11-group core at
@@ -104,10 +104,10 @@ def build_case(refine: int, nz: int = 0, groups: str = "11"):
     """The problem and its perturbed twin, for the given size and library."""
     three_d = nz > 0
     mats0 = hpmr_endfb8_builtin(three_d=three_d) if groups == "11" else None
-    build = ((lambda m: build_hpmr3d(refine=refine, nz=nz, drum_angle_deg=150.0,
+    build = ((lambda m: _extruded_problem(refine=refine, nz=nz, drum_angle_deg=150.0,
                                      absorber="polar", materials=m))
              if three_d else
-             (lambda m: build_hpmr2d(refine=refine, drum_angle_deg=150.0,
+             (lambda m: _plane_problem(refine=refine, drum_angle_deg=150.0,
                                      absorber="polar", materials=m)))
     p = build(mats0)
     kin = hpmr_kinetics_11g() if groups == "11" else HPMR_KINETICS

@@ -18,17 +18,17 @@ HP-MR core they are generated from.
 import numpy as np
 import pytest
 
-from garnet.benchmarks.hpmr import (FUEL, HPMR_FUEL_SITES, PITCH, build_hpmr2d,
-                                    hpmr_assembly_zones)
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import FUEL, HPMR_FUEL_SITES, PITCH, hpmr_assembly_zones
 from garnet.benchmarks.hpmr_assembly import FUEL as FUEL_COMPACT
-from garnet.benchmarks.hpmr_core_pins import (PIN_OFFSET, R_FUEL, build_hpmr2d_pins,
-                                              hpmr_pin_layout)
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr_core_pins import PIN_OFFSET, R_FUEL, hpmr_pin_layout
 from garnet.pin_power import (footprint_flux, group_form_functions, pin_footprints,
                               reconstruct_group_form_functions, tri_cell_vertices)
 
 
 def test_cell_vertices_match_the_raster_method():
-    p = build_hpmr2d(refine=2, absorber="polar")
+    p = hpmr_problem(2, data="placeholder")
     V = tri_cell_vertices(p.raster)
     for a, b, t in ((3, 4, 0), (10, 7, 1), (V.shape[0] - 2, 5, 1)):
         np.testing.assert_allclose(V[a, b, t], p.raster.cell_vertices(a, b, t),
@@ -37,7 +37,7 @@ def test_cell_vertices_match_the_raster_method():
 
 @pytest.mark.parametrize("refine", [1, 3])
 def test_footprints_are_exact_disk_areas_inside_their_assembly(refine):
-    p = build_hpmr2d(refine=refine, absorber="polar")
+    p = hpmr_problem(refine, data="placeholder")
     pins = hpmr_pin_layout()
     W = pin_footprints(p.raster, pins.xy[pins.fuel], R_FUEL)
     np.testing.assert_allclose(np.asarray(W.sum(axis=1)).ravel(), np.pi * R_FUEL ** 2,
@@ -49,7 +49,7 @@ def test_footprints_are_exact_disk_areas_inside_their_assembly(refine):
 
 
 def test_footprint_flux_of_a_uniform_flux_is_flux_times_area():
-    p = build_hpmr2d(refine=2, absorber="polar")
+    p = hpmr_problem(2, data="placeholder")
     pins = hpmr_pin_layout()
     W = pin_footprints(p.raster, pins.xy[:50], pins.radius[:50])
     flux = np.stack([np.full(p.material_map.shape, 2.0),
@@ -76,7 +76,8 @@ def test_form_functions_reproduce_the_reference_at_the_generation_state():
 
 
 def test_pin_resolved_core_puts_the_lattice_in_every_fuel_assembly():
-    p, pins = build_hpmr2d_pins(refine=8, data="placeholder", mixing="two")
+    p = hpmr_problem(8, pins=True, data="placeholder", mixing="two")
+    pins = p.pins
     assert len(pins.kind) == 127 * len(HPMR_FUEL_SITES)
     assert int(pins.fuel.sum()) == 63 * len(HPMR_FUEL_SITES)
     z = hpmr_assembly_zones(p)
@@ -114,7 +115,7 @@ def test_exact_mixing_keeps_every_pin_layer_at_its_documented_volume():
     from garnet.benchmarks.hpmr_assembly import PIN_XS_IDS
     from garnet.blend import blend_materials
 
-    p, _ = build_hpmr2d_pins(refine=8, drum_angle_deg=0.0)
+    p = hpmr_problem(8, drums=0.0, pins=True)
     z = hpmr_assembly_zones(p)
     G = p.materials[0].n_groups
     assert G == 11

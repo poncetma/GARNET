@@ -32,7 +32,8 @@ from hpmr_pin_reference import DEFAULT_CACHE, TOL_SN, parse, problem_for  # noqa
 from garnet import TransientSNSolver  # noqa: E402
 from garnet.backend import asnumpy  # noqa: E402
 from garnet.benchmarks.hpmr_assembly import FUEL as FUEL_COMPACT  # noqa: E402
-from garnet.benchmarks.hpmr_core_pins import PIN_OFFSET, R_FUEL, build_hpmr2d_pins  # noqa: E402
+from garnet.benchmarks import hpmr_problem  # noqa: E402
+from garnet.benchmarks.hpmr_core_pins import PIN_OFFSET, R_FUEL  # noqa: E402
 from garnet.pin_power import footprint_flux, pin_footprints  # noqa: E402
 from garnet.power import fission_energy_xs  # noqa: E402
 from garnet.benchmarks.hpmr_thermal import hpmr_kinetics_11g  # noqa: E402
@@ -69,7 +70,8 @@ def main(case, refine=32, t_end=None, dt=None, device="gpu", mode="rebalance"):
     t0 = time.perf_counter()
     # pin powers (kappaSigma_f over the fuel-compact footprints) at every step,
     # their level carried by the solver power (pin sum / production ratio)
-    pp, pins = build_hpmr2d_pins(refine=refine, drum_angle_deg=theta(0.0))
+    pp = hpmr_problem(refine, drums=theta(0.0), pins=True)
+    pins = pp.pins
     kf = fission_energy_xs(pp.materials)[0][PIN_OFFSET + FUEL_COMPACT]
     W = pin_footprints(pp.raster, pins.xy[pins.fuel], R_FUEL)
     rec = dict(t=[], pins=[], ratio=[], power=[])

@@ -63,11 +63,10 @@ def problem(size, *, cube=False):
 
 def factory(kind, size, device, hpmr_refine):
     if kind == "hpmr_thermal":
-        from garnet.benchmarks.hpmr import build_hpmr2d
+        from garnet.benchmarks import hpmr_problem
         from garnet.benchmarks.hpmr_thermal import build_hpmr_coupling
         from garnet.coupling import CoupledSolver
-        p = build_hpmr2d(refine=hpmr_refine, drum_angle_deg=120,
-                         absorber="polar", samples=6)
+        p = hpmr_problem(hpmr_refine, drums=120, data="placeholder")
         ctx = build_hpmr_coupling(p, device=device, eigen_kwargs=EIGEN_KW)
         return lambda: CoupledSolver(ctx).solve(tol=2e-6, max_iter=30,
                                                 anderson_depth=4)

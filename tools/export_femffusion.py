@@ -24,7 +24,7 @@ Writes, into OUT_DIR:
   ``<Composition>``; FEMFFUSION's identity map then gives mix id
   ``plane * 55 + hex - 1``, the user index of an extruded cell). Fuel (former
   geometry: and the central cell) becomes axial reflector in the 20 cm end planes, as in
-  :func:`garnet.benchmarks.hpmr.build_hpmr3d`. The drums are withdrawn: every
+  :func:`garnet.benchmarks.hpmr_core.hpmr_problem`. The drums are withdrawn: every
   drum hexagon is the library's drum beryllium, no B4C. (Smeared over the
   hexagon by area, :func:`garnet.benchmarks.hpmr.smeared_drum_material`, the
   arc makes the hexagon black to thermal neutrons -- Sigma_a ~ 10 /cm, a
@@ -56,12 +56,11 @@ import json
 import math
 import os
 
-from garnet.benchmarks.hpmr import (AXIAL_REFLECTOR, AXIAL_REFLECTOR_HEIGHT, BE_REFLECTOR,
-                                   CENTRAL, DRUM_ARC_AREA_FRACTION, DRUM_BE,
-                                   DRUM_OUTSIDE_AREA_FRACTION, FUEL,
-                                   HPMR_BE_SITES, HPMR_DRUM_SITES, HPMR_FUEL_SITES, PITCH,
-                                   TOTAL_HEIGHT, UPPER_REFLECTOR, build_hpmr3d,
-                                   smeared_drum_material)
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import (AXIAL_REFLECTOR, AXIAL_REFLECTOR_HEIGHT, BE_REFLECTOR, CENTRAL,
+                                    DRUM_ARC_AREA_FRACTION, DRUM_BE, DRUM_OUTSIDE_AREA_FRACTION,
+                                    FUEL, HPMR_BE_SITES, HPMR_DRUM_SITES, HPMR_FUEL_SITES, PITCH,
+                                    TOTAL_HEIGHT, UPPER_REFLECTOR, smeared_drum_material)
 from garnet.benchmarks.hpmr_thermal import hpmr_endfb8_builtin, hpmr_kinetics_11g
 from garnet.femffusion import write_material_xml
 from garnet.hexraster import hex_site_xy
@@ -154,12 +153,11 @@ def hpmr_materials(drum_fraction=BENCHMARK_DRUM_FRACTION, geometry="published"):
 
 
 def hpmr_core(refine, nz, geometry="published", drum_fraction=BENCHMARK_DRUM_FRACTION):
-    """GARNET's side of the comparison: :func:`garnet.benchmarks.hpmr.build_hpmr3d` with
+    """GARNET's side of the comparison: :func:`garnet.benchmarks.hpmr_core.hpmr_problem` with
     the materials of :func:`hpmr_materials`. Its ``axial_diffusion_limit`` is not
     for this comparison (see the module docstring)."""
     # absorber="smeared" paints each drum hexagon as one material, the DRUM_BE slot
-    core = build_hpmr3d(refine=refine, nz=nz, absorber="smeared", geometry=geometry,
-                        materials=hpmr_endfb8_builtin(three_d=True, geometry=geometry))
+    core = hpmr_problem(refine, nz, data="endfb8", absorber="smeared", geometry=geometry)
     core.materials = hpmr_materials(drum_fraction, geometry)
     return core
 

@@ -19,15 +19,14 @@ import numpy as np
 import pytest
 
 from garnet import kernels
-from garnet.benchmarks.hpmr import build_hpmr2d
+from garnet.benchmarks import hpmr_problem
 from garnet.benchmarks.hpmr_thermal import hpmr_endfb8_builtin
 from garnet.solver import Fields, scatter_stack
 
 
 @pytest.fixture(scope="module")
 def fields():
-    p = build_hpmr2d(refine=2, drum_angle_deg=150.0, absorber="polar",
-                     materials=hpmr_endfb8_builtin())
+    p = hpmr_problem(2, drums=150.0, data="endfb8")
     return Fields(np, p.grid, p.materials, p.material_map, np.float64,
                   mix_material=p.mix_material, mix_weight=p.mix_weight)
 

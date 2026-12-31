@@ -5,7 +5,7 @@
 Plan step 4 of the SPH audit (docs/qa/sph_audit_2026-11-13.md, Sec. 9.3):
 
 * reference: the pin-resolved core of
-  :func:`garnet.benchmarks.hpmr_core_pins.build_hpmr2d_pins` (``ref_refine``;
+  :func:`garnet.benchmarks.hpmr_core.hpmr_problem` (``ref_refine``;
   11-group data, every pin layer at its exact area) solved by ``ref_method``
   (a method of tools/hpmr_pin_reference.py, default ``sn-p2:4:16``:
   anisotropic tri-S_N with P2 scattering; the isotropic ``sn:NP:NA`` used

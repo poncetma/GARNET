@@ -81,8 +81,8 @@ def test_hpmr_drum_worth_example_reproduces_its_record(monkeypatch):
     assert out["worth_pcm"][180.0] > 2000                      # 2649 pcm all drums out
     # Broken on purpose: the centroid-raster absorber instead of the polar mix
     # (record: drums-in k 1.01004 against 1.00179 at refine 4, 825 pcm).
-    real = ex.build_hpmr2d
-    monkeypatch.setattr(ex, "build_hpmr2d", lambda **kw: real(**{**kw, "absorber": "raster"}))
+    real = ex.hpmr_core
+    monkeypatch.setattr(ex, "hpmr_core", lambda *a, **kw: real(*a, **{**kw, "absorber": "raster"}))
     broken = ex.run(4, angles=(0.0,))
     assert abs(broken["k"][0.0] - curve["k"][0]) > 1e-4
 

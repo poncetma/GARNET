@@ -11,13 +11,14 @@ sys.path.insert(0, "<repo>")
 import garnet.sph as S                                           # noqa: E402
 from garnet import (TriDiffusionEigenSolver, TriSP3EigenSolver,   # noqa: E402
                     flux_weighted_homogenize, region_average, sph_correct)
-from garnet.benchmarks.hpmr import build_hpmr2d, MATERIAL_NAMES  # noqa: E402
+from garnet.benchmarks import hpmr_problem  # noqa: E402
+from garnet.benchmarks.hpmr import MATERIAL_NAMES  # noqa: E402
 
 TIGHT = dict(tol_k=1e-9, tol_source=1e-8)
 refine = int(sys.argv[1]) if len(sys.argv) > 1 else 4
 angle = float(sys.argv[2]) if len(sys.argv) > 2 else 0.0
 
-p = build_hpmr2d(refine=refine, drum_angle_deg=angle, absorber="raster")
+p = hpmr_problem(refine, drums=angle, data="placeholder", absorber="raster")
 dV = p.grid.cell_volume
 common = dict(active=p.active, mask_bc=p.mask_bc, device="cpu")
 region = p.material_map

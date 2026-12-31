@@ -42,7 +42,8 @@ from sph_hpmr_nodes import describe, merge_drum, node_model, pin_reference  # no
 
 from garnet import (TriSP3UEigenSolver, apply_sph_factors,  # noqa: E402
                     flux_weighted_homogenize, sph_correct)
-from garnet.benchmarks.hpmr import build_hpmr2d, hpmr_assembly_zones  # noqa: E402
+from garnet.benchmarks import hpmr_problem  # noqa: E402
+from garnet.benchmarks.hpmr import hpmr_assembly_zones  # noqa: E402
 from garnet.drum_mesh import pure_absorber  # noqa: E402
 from garnet.materials import Material  # noqa: E402
 from garnet.power import fission_energy_xs  # noqa: E402
@@ -64,7 +65,7 @@ MERGE = merge_drum(node_spec)
 def reference(angle):
     if PIN_REF:
         return pin_reference(ref_refine, ref_method, angle, MERGE, device)
-    p = pure_absorber(build_hpmr2d(refine=ref_refine, drum_angle_deg=angle, absorber="polar"))
+    p = pure_absorber(hpmr_problem(ref_refine, drums=angle, data="placeholder"))
     z = hpmr_assembly_zones(p, merge_drum=MERGE)
     r = TriSP3UEigenSolver(p.grid, p.materials, p.material_map, active=p.active,
                            mask_bc=p.mask_bc, mix_material=p.mix_material,

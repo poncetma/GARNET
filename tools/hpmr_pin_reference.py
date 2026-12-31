@@ -25,7 +25,7 @@
               /data/scratch/shared/poncet_m/garnet-sph-ref.
 
 The core is the faithful configuration of
-:func:`garnet.benchmarks.hpmr_core_pins.build_hpmr2d_pins`: vendored 11-group
+:func:`garnet.benchmarks.hpmr_core.hpmr_problem`: vendored 11-group
 ENDF/B-8 data with their P0-P5 scattering moments and the net absorption that
 keeps the Be (n,2n) gain, every pin layer blended at its exact area,
 volume-mixed drum arc. In ``sn-tco`` the out-scatter correction exceeds the
@@ -50,7 +50,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 from garnet import TriDiffusionEigenSolver, TriSP3UEigenSolver  # noqa: E402
 from garnet.backend import asnumpy  # noqa: E402
-from garnet.benchmarks.hpmr_core_pins import build_hpmr2d_pins  # noqa: E402
+from garnet.benchmarks import hpmr_problem  # noqa: E402
 from garnet.tri_sn import TriSNTransportSolver  # noqa: E402
 
 DEFAULT_CACHE = "/data/scratch/shared/poncet_m/garnet-sph-ref-net"
@@ -92,8 +92,7 @@ def parse(method: str):
 def problem_for(method: str, refine: int, angle: float, absorption: str = "net"):
     """The pin-resolved core with the data the method needs."""
     _, tc, _, _ = parse(method)
-    p, _ = build_hpmr2d_pins(refine=refine, drum_angle_deg=angle,
-                             transport_correction=tc, absorption=absorption)
+    p = hpmr_problem(refine, drums=angle, pins=True, transport_correction=tc, absorption=absorption)
     return p
 
 

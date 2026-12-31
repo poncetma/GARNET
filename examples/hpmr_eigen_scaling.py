@@ -8,7 +8,7 @@ import platform
 import time
 
 from garnet.backend import device_name, get_backend, synchronize
-from garnet.benchmarks import build_hpmr2d
+from garnet.benchmarks import hpmr_problem
 from garnet.tri import TriDiffusionEigenSolver
 
 
@@ -28,8 +28,7 @@ print(f"backend={device_name(xp)} host={platform.node()} refine={args.refine}",
       flush=True)
 
 started = time.perf_counter()
-problem = build_hpmr2d(refine=args.refine, drum_angle_deg=args.angle,
-                       absorber="polar")
+problem = hpmr_problem(args.refine, drums=args.angle, data="placeholder")
 build_seconds = time.perf_counter() - started
 active_cells = int(problem.active.sum())
 solver = TriDiffusionEigenSolver(

@@ -22,7 +22,7 @@ sys.path.insert(0, str(HERE.parents[2] / "common"))
 sys.path.insert(0, str(HERE.parents[3]))
 import vvtools as vv  # noqa: E402
 
-from garnet.benchmarks.hpmr import build_hpmr2d  # noqa: E402
+from garnet.benchmarks import hpmr_problem  # noqa: E402
 from garnet.benchmarks.hpmr_thermal import (AMBIENT_K, SINK_TEMPERATURE_K,  # noqa: E402
                                            build_hpmr_coupling, hpmr_drum_ramp)
 from garnet.coupling import (CoupledSolver, coupled_map, coupled_transient,  # noqa: E402

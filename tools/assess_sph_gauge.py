@@ -430,13 +430,13 @@ def part_f(marshak):
 def part_g(marshak):
     """HP-MR 2-D formulations (slow: two full-core TriSP3 solves)."""
     from garnet import TriDiffusionEigenSolver, TriSP3UEigenSolver
-    from garnet.benchmarks.hpmr import (BE_REFLECTOR, CENTRAL, DRUM_ABSORBER,
-                                        DRUM_BE, FUEL, build_hpmr2d)
+    from garnet.benchmarks import hpmr_problem
+    from garnet.benchmarks.hpmr import BE_REFLECTOR, CENTRAL, DRUM_ABSORBER, DRUM_BE, FUEL
     print("\n=== G. HP-MR 2-D, refine 4, raster absorber, TriSP3 reference, one "
           "region per material ===")
     tight = dict(tol_k=1e-9, tol_source=1e-8)
     for angle in (0.0, 180.0):
-        p = build_hpmr2d(refine=4, drum_angle_deg=angle, absorber="raster")
+        p = hpmr_problem(4, drums=angle, data="placeholder", absorber="raster")
         common = dict(active=p.active, mask_bc=p.mask_bc)
         region = p.material_map
         ref = TriSP3UEigenSolver(p.grid, p.materials, region, marshak_vacuum=marshak,
