@@ -206,6 +206,16 @@ def _single_precision_hint(dtype):
             "dtype=float64, or a looser tol_step")
 
 
+def _start_tolerance(dtype, moving_fuel=False):
+    """The default tolerances of the steady state a transient starts from. In
+    single precision 1e-8 / 1e-7 is below what the outer iteration resolves:
+    SP3 on the 3-D HP-MR ran all 2000 outers and failed, where 1e-7 / 1e-6
+    takes 23 (2026-12-31)."""
+    if np.finfo(dtype).eps > np.finfo(np.float64).eps:
+        return dict(tol_k=1e-7, tol_source=1e-6)
+    return DRIFT_STEADY_TOLERANCE if moving_fuel else dict(tol_k=1e-8, tol_source=1e-7)
+
+
 def _warn_of_step_rounding(run, dtype, product, source, t):
     """Once per run: single precision limits the power of a monolithic step.
     eps ||diag(A) x|| / ||b||, ``product`` over ``source``, is the relative
@@ -1395,8 +1405,7 @@ class TransientSolver:
                     eig.fields.chi, delayed_emission)
             if initial_steady is None:
                 steady = eig.solve(
-                    **(steady_kwargs or (DRIFT_STEADY_TOLERANCE if drift_at_start
-                                         else dict(tol_k=1e-8, tol_source=1e-7))))
+                    **(steady_kwargs or _start_tolerance(self.dtype, drift_at_start)))
             else:
                 if not isinstance(initial_steady, Result):
                     raise TypeError("initial_steady must be a solver Result")

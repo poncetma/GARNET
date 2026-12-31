@@ -176,15 +176,24 @@ def unstructured3d():
     from test_hpmr_3d_mesh import _extrude_wedges  # noqa: E402
     from garnet.benchmarks.hpmr import TOTAL_HEIGHT
     from garnet.mesh import assemble_mesh_3d
+    from garnet.pin_power import tri_cell_centroids
+    from scipy.spatial import cKDTree
     refine, nz, angle = 4, 10, 180.0
     mesh2d, cmat2d, _, _ = hpmr_locally_refined_mesh(refine=refine, drum_angle_deg=angle,
                                                      refine_drums=False)
     c3, cells3, cm3 = _extrude_wedges(mesh2d.coords, mesh2d.cells, cmat2d, nz, TOTAL_HEIGHT)
     mesh3d = assemble_mesh_3d(c3, cells3, cm3)
     p = build_hpmr3d(refine=refine, drum_angle_deg=angle, nz=nz)
+    # the core's axial limits, from the raster cell with the same centre; the
+    # wedges of a triangle follow each other from the bottom up
+    centres = tri_cell_centroids(p.raster).reshape(-1, 2)
+    distance, at = cKDTree(centres).query(np.asarray(mesh2d.centroid)[:, :2])
+    assert distance.max() < 1e-6 and np.unique(at).size == mesh2d.n_cells
+    limit = p.axial_diffusion_limit
+    limit = limit.reshape(len(limit), -1, nz)[:, at].reshape(len(limit), -1)
     with vv.Timer() as tu:
         ku = UnstructuredDiffusionSolver(mesh3d, p.materials, cm3, alpha_boundary=0.5,
-                                         device="cpu").solve(**TOL3).k_eff
+                                         axial_diffusion_limit=limit, device="cpu").solve(**TOL3).k_eff
     r, ss = solve(p, TOL3)
     out = dict(refine=refine, nz=nz, cells_unstructured=int(mesh3d.n_cells),
                cells_structured=int(p.active.sum()), k_unstructured=ku, k_structured=r.k_eff,

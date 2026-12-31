@@ -48,7 +48,16 @@ fin = pol[-1]
 R.number("polFinestRefine", fin["refine"])
 R.number("polFinestWorth", f"{fin['worth_pcm']:.0f}")
 R.number("polFinestKout", f"{fin['k_out']:.5f}")
+R.number("polPrevRefine", pol[-2]["refine"])
+R.number("polPrevWorth", f"{pol[-2]['worth_pcm']:.0f}")
+top = max(pol, key=lambda r: r["worth_pcm"])
+R.number("polTopRefine", top["refine"])
+R.number("polTopWorth", f"{top['worth_pcm']:.0f}")
+R.number("polMaxDev", f"{max(abs(r['worth_pcm'] - fin['worth_pcm']) for r in pol if r['refine'] >= 4):.0f}")
+R.number("polKoutStep", f"{(pol[-2]['k_out'] - fin['k_out']) * 1e5:.0f}")
 ras = [r for r in L if r["absorber"] == "raster"]
+R.number("rasterDeficit", f"{fin['worth_pcm'] - ras[0]['worth_pcm']:.0f}")
+R.number("rasterPolarDiff", f"{max(abs(r['worth_pcm'] - p['worth_pcm']) for r in ras for p in pol if r['refine'] == p['refine'] >= 6):.0f}")
 R.number("rasterCoarseWorth", f"{ras[0]['worth_pcm']:.0f}")
 R.number("polCoarseWorth", f"{[r for r in pol if r['refine'] == 4][0]['worth_pcm']:.0f}")
 R.number("koutSpread", f"{(max(r['k_out'] for r in L if r['absorber'] != 'smeared' and r['refine'] >= 4) - min(r['k_out'] for r in L if r['absorber'] != 'smeared' and r['refine'] >= 4)) * 1e5:.0f}")
@@ -122,6 +131,9 @@ for r in T["rows"]:
 R.table("threed.tex", "|l|r|r|r|r|r|r|r|r|r|", ["absorber", "refine", "$n_z$", "cells", "$k$ out", "$k$ in",
                                                "worth", "$k_{3D}-k_{2D}$", "axial asym.", "CPU (s)"], rows,
         size="\\small")
+R.number("threeWorth", f"{T['rows'][-1]['worth_pcm']:.0f}")
+R.number("threeRefine", T["rows"][-1]["refine"])
+R.number("twoWorthSame", f"{next(r for r in pol if r['refine'] == T['rows'][-1]['refine'])['worth_pcm']:.0f}")
 if T.get("profile"):
     P = T["profile"]
     fig, ax = plt.subplots(figsize=(4.6, 3.2))
@@ -260,6 +272,7 @@ if "pinref" in J:
     R.table("pinref.tex", "|l|r|r|r|r|r|r|r|r|",
             ["model (refine 4, diffusion, no SPH)", "RMS", "max", "peak", "asm.",
              "RMS", "max", "peak", "asm."], rows, size="\\footnotesize")
+    R.number("prWorth", f"{1e5 * (1 / PR['angles']['0']['k_ref'] - 1 / PR['angles']['180']['k_ref']):.0f}")
     for a, tag in (("180", "Out"), ("0", "In")):
         A = PR["angles"][a]
         m = A["models"]["flat_lattice"]
@@ -388,6 +401,12 @@ if "kumarasym" in J:
             size="\\footnotesize")
     R.number("kaRms", f"{100 * KA['cases']['model']['rms']:.2f}")
     R.number("kaK", f"{KA['k_ref']:.5f}")
+
+# ---------------------------------------------------------------- flux and power of the 3-D core
+# from data/fields* (make_fields.py reduces finished solutions)
+import make_fields  # noqa: E402
+
+make_fields.draw(R)
 
 prov = J["ladder2d"]["provenance"]
 R.number("runDate", prov["date"][:10])

@@ -1,9 +1,9 @@
 {
  "provenance": {
-  "date": "2026-12-30T19:23:56",
-  "commit": "fed2c8e",
+  "date": "2026-12-31T13:16:37",
+  "commit": "47eba0a",
   "branch": "staged",
-  "host": "cn001",
+  "host": "cn009",
   "cpu": "x86_64",
   "python": "3.12.16",
   "numpy": "2.5.5",
@@ -14,8 +14,8 @@
  "nz": 10,
  "cells_unstructured": 52800,
  "cells_structured": 52800,
- "k_unstructured": 1.012650097438836,
- "k_structured": 1.0126500929485005,
- "seconds_unstructured": 3.0452352203428745,
- "seconds_structured": 4.664629130624235
+ "k_unstructured": 1.016922620003242,
+ "k_structured": 1.0169226235023232,
+ "seconds_unstructured": 2.861839756835252,
+ "seconds_structured": 5.242301062680781
 }

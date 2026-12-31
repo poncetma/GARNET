@@ -123,6 +123,11 @@ Literature fetches stay local (never on the cluster). These sites answered autom
 
 ## hpmr, hpmr-sph
 
+Since 2026-12-30 the core has the published geometry (air in the centre and around
+the drums). HP-MR numbers in rows dated before that belong to the former geometry. Open
+since then: the 2-D polar worth is not mesh-converged (2771 / 2754 / 2732 / 2684 pcm at
+refine 8 / 12 / 16 / 24), and the unit test's 2732 pcm is the refine-16 value.
+
 | P | Item | Issue | Suggested action |
 |---|---|---|---|
 | ~~H~~ **resolved 2026-12-04** | Fix: worth tests use the polar (exact-area) absorber and assert 2-D worth at refine 6 = 2705.3 pcm against a stored 2714.0 ± 50 pcm (refine-16 polar; same code, finer mesh). New negative control: refine-4 raster must miss by > 500 pcm (misses by 761). 3-D: cheap guard refine 4 (2658, bound ±100) + slow refine-6 check (2716, ±50). SPH tests moved to polar; all thresholds hold (diffusion gap 41–44 pcm, other-factor max 0.088 vs 0.1 — thin, as before). Broken on purpose: raster and polar-r4 fail; arc area ×0.9 or Σ ×0.8 still pass (worth of a near-black arc moves < 50 pcm), so arc data stays pinned by `test_drum_absorber.py`. Default `test_hpmr.py` 58 s under load (27 s before). | Consider an independent worth reference (S_N or Monte Carlo). |

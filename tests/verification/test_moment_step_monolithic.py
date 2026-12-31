@@ -176,3 +176,14 @@ def test_single_precision_steps_say_when_rounding_limits_them(order):
         assert not silent and len(said) == limited, (off, said)
         assert all("this transient" in s for s in said)
         assert (off > 3e-4) if limited else (off < 1e-4)
+
+
+@pytest.mark.parametrize("order", [None, 3])
+def test_a_single_precision_transient_starts_with_tolerances_it_can_reach(order):
+    """The published 3-D HP-MR, 2 groups, one step: before 2026-12-31 the steady
+    state at 1e-8 / 1e-7 ran through its 2000 outers and the transient failed."""
+    from garnet.benchmarks.hpmr import build_hpmr3d
+    model = build_hpmr3d(2, 10, 0.0, absorber="polar").to_model()
+    r = model.transient(1e-3, 1e-3, method="diffusion" if order is None else "sp3", device="cpu",
+                        solver_kwargs=dict(dtype=np.float32))
+    assert abs(np.asarray(r.power)[-1] - 1.0) < 1e-5

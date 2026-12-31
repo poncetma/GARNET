@@ -413,10 +413,9 @@ class SDPNTransientStepper(KineticsStepper):
         if self.initial_steady is not None:
             eig, steady = self._adopt_steady(eig, self.initial_steady)
         else:
-            from .precursor_drift import DRIFT_STEADY_TOLERANCE
-            moving = drift is not None and drift.moving(0.0)
-            steady = eig.solve(**(self.steady_kwargs or (
-                DRIFT_STEADY_TOLERANCE if moving else dict(tol_k=1e-8, tol_source=1e-7))))
+            from .transient import _start_tolerance
+            steady = eig.solve(**(self.steady_kwargs or _start_tolerance(
+                eig.dtype, drift is not None and drift.moving(0.0))))
         if not steady.converged:
             raise RuntimeError(f"initial steady state did not converge: {steady}")
         self._seed(eig, prob, [x.copy() for x in eig.state], steady.k_eff, steady, dt)

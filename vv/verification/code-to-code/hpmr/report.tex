@@ -2,11 +2,16 @@
 \usepackage{../../../common/garnetvv}
 \vvheader{GARNET verification}{HP-MR microreactor: behavioural checks}
 \input{tables/numbers}
+% as \fig, but kept beside its paragraph
+\makeatletter
+\newcommand{\fighere}[4]{\begin{center}\def\@captype{figure}%
+  \includegraphics[width=#2\textwidth]{#1}\caption{#3}\label{#4}\end{center}}
+\makeatother
 
 \title{\textbf{HP-MR Microreactor Core: Geometry, Drum Worth and Mesh Behaviour}\\
 \large Behavioural verification of the 2-D and 3-D triangular models}
 \author{\garnet{} V\&V report}
-\date{4 December 2026}
+\date{31 December 2026}
 
 \begin{document}
 \sloppy
@@ -17,10 +22,12 @@
 
 The HP-MR model (\code{garnet.benchmarks.hpmr}: 30 fuel assemblies, a central
 cell, a Be ring and 12 control drums with a $\pm45^\circ$ B$_4$C arc, 26.752~cm
-pitch) uses two-group \emph{placeholder} cross sections, so these checks pin
+pitch; since 30 December 2026 the published geometry, with air in the central
+cell and around the drums, before that graphite and beryllium) uses two-group \emph{placeholder} cross sections, so these checks pin
 behaviour (geometry, symmetry, orderings, mesh convergence), not absolute
 reactivity. The pin-power map and the S$_N$ pin-power comparison use the
-vendored 11-group library.
+vendored 11-group library, as do the 3-D flux and power distributions. Numbers
+marked ``former geometry'' were not recomputed.
 
 \begin{itemize}
 \item \textbf{Absorber area.} The polar (volume-mixed) arc reproduces the
@@ -28,12 +35,19 @@ vendored 11-group library.
   refinement and angle; the centroid raster is off by up to \rasterAreaMax\pct.
 \item \textbf{Drum worth.} With the polar arc the all-drum worth is
   \polCoarseWorth~pcm already at refine 4 and \polFinestWorth~pcm at refine
-  \polFinestRefine; the raster gives \rasterCoarseWorth~pcm at refine 4 and
-  converges to the same value only from refine 6.
-\item \textbf{Symmetry.} Each single withdrawn drum gives the same $k$ to
-  solver tolerance; scalar and per-drum angle inputs are identical.
-\item \textbf{3-D.} Midplane symmetric axial profile; the unstructured wedge
+  \polFinestRefine, but not converged: it peaks at \polTopWorth~pcm (refine
+  \polTopRefine) and still falls from \polPrevWorth~pcm at refine \polPrevRefine.
+  The raster gives \rasterCoarseWorth~pcm at refine 4 and is within
+  \rasterPolarDiff~pcm of the polar arc from refine 6.
+\item \textbf{Symmetry.} Within each of the two classes of drum sites, every
+  single withdrawn drum gives the same $k$ to solver tolerance; scalar and per-drum angle inputs are identical.
+\item \textbf{3-D.} Midplane symmetric axial profile with the placeholder data;
+  the drums are worth \threeWorth~pcm, against \twoWorthSame~pcm in 2-D (refine
+  \threeRefine); the unstructured wedge
   solver reproduces the structured tri-prism $k$ to \uDiff.
+\item \textbf{Flux and power (provisional).} Against 3-D S$_N$ the assembly
+  powers of 2D/1D are within 0.6\pct; those of diffusion are up to
+  \flInDiffHi\pct{} off with the drums in and \flOutDiffHi\pct{} with them out.
 \item \textbf{Local refinement.} 2:1 hanging-node meshes conserve neutrons
   ($k=k_\infty$ to round-off) and converge at second order.
 \item \textbf{Pin powers against S$_N$.} Against a pin-resolved 11-group
@@ -43,7 +57,7 @@ vendored 11-group library.
   drums out and \prInRms\pct{} RMS (worst \prInMax\pct) with them in; no SPH.
   On a drum state without symmetry (\code{asym1}, its own S$_N$ reference)
   the reconstruction is \orAsymRms\pct{} RMS off, and mirrored or reversed pin
-  maps fail by a wide margin.
+  maps exceed the test bounds by factors of 2.8 to 12.
 \item \textbf{Per-group form functions with SPH.} Against the net-absorption
   S$_N$ reference the Kumar et al.\ workflow (fixed-$k$ fuel-zone SPH, not
   SPH-DF) reproduces the reference exactly
@@ -70,9 +84,17 @@ over the hex, so angle-independent: its two $k$ columns are the same state).
 \tablefile{ladder2d.tex}
 
 \fig{ladder2d.pdf}{0.95}{Left: drums-out $k$ of each absorber model relative to
-its own finest mesh. Right: all-drum worth. The polar worth is within
-65~pcm of its refine-24 value (2712~pcm; 2714 at refine 16) from refine 4; the raster staircase is 760~pcm
+its own finest mesh. Right: all-drum worth. From refine 4 the polar worth is within
+\polMaxDev~pcm of its refine-\polFinestRefine{} value (\polFinestWorth~pcm), but it is not converged:
+\polPrevWorth~pcm at refine \polPrevRefine. The raster staircase is \rasterDeficit~pcm
 low at refine 4.}{fig:ladder}
+
+Neither $k$ nor the worth is mesh-converged at refine \polFinestRefine: with the drums out
+$k$ still falls by \polKoutStep~pcm from refine \polPrevRefine. In the former geometry, without
+air around the drums, the worth changed by 2~pcm in the same step, and the
+smeared drums, which have no such air either, change by less than 1~pcm from
+refine 8 to 16. This points to the narrow air gaps; it is an inference, not a
+separate test. These 2-D runs have no limit on the diffusion coefficient in air.
 
 \subsection*{Worth against drum angle}
 Steps of 10$^\circ$; ``roughness'' is the mean absolute second difference of
@@ -80,7 +102,8 @@ the per-step worth (pcm), zero for a smooth curve sampled this finely.
 \tablefile{worth.tex}
 \fig{worth_curve.pdf}{0.95}{Integral and differential worth of the 12 drums
 rotated together. The raster's differential worth has dead steps (0~pcm) where
-no cell flips. The polar arc removes the dead steps but its differential worth
+no cell flips; the right panel shows magnitudes, and its first raster step at
+refine 4 is a loss of 177~pcm (polar: a loss of 9~pcm). The polar arc removes the dead steps but its differential worth
 still ripples by about $\pm$70~pcm per step at refine 4, halving at refine 8:
 the exact arc area is volume-mixed into cells it covers only partly, and how
 much of a near-black absorber sits in which cell changes with angle.}{fig:worth}
@@ -91,28 +114,103 @@ sites form two classes under the core's 6-fold symmetry (sites 1--6 and
 7--12); within a class $k$ must be identical:
 \tablefile{symmetry.tex}
 The unit test (\code{test\_single\_drum\_symmetry\_classes}) checks all 12
-cores at refine 4: spread below $10^{-13}$ within each class (measured
-$4\times10^{-16}$), corner drums worth more than mid-edge ones. With the arc
+cores at refine 4: spread below $10^{-8}$, the solver tolerance, within each class
+(measured $1.1\times10^{-15}$ and $7.2\times10^{-10}$), corner drums worth more than mid-edge ones. With the arc
 azimuth computed from atan2$(x,y)$ instead of atan2$(y,x)$ (a transposed frame
-that keeps the point symmetry) the classes spread by $1.7$--$4.8\times10^{-3}$,
-while drum 1 and drum 4, the former check, still agree exactly.
+that keeps the point symmetry) the classes spread by $1.7$--$4.8\times10^{-3}$
+(former geometry), while drum 1 and drum 4, the former check, still agree exactly.
 
 \section{3-D core}
 
-Extrusion to 200~cm (160~cm fuel, 20~cm Be axial reflectors, vacuum
-top and bottom), tolerance $10^{-7}$; ``axial asym.'' is the largest
+Extrusion to 200~cm (160~cm fuel, 20~cm Be axial reflectors, the upper one with
+the heat pipes in the 11-group data, vacuum top and bottom), placeholder data,
+tolerance $10^{-7}$; ``axial asym.'' is the largest
 difference between the fuel thermal-flux profile and its mirror image,
 relative to its peak.
 \tablefile{threed.tex}
 
-\fig{axial_profile.pdf}{0.5}{Axial flux in the fuel cells; dotted lines mark the
-fuel/axial-reflector interfaces.}{fig:axial}
+The drums are worth more in 3-D than in 2-D (\threeWorth{} against
+\twoWorthSame~pcm at refine \threeRefine); in the
+former geometry the two agreed within 11~pcm.
+
+\textbf{Axial diffusion limits.} In the air of the central cell and around the
+drums the axial diffusion coefficient has an upper limit
+(\code{hpmr\_axial\_diffusion\_limit}), here as in every 3-D run of this core. Without
+it, at refine 4 with 10 layers and the polar arc, $k$ is 1.014571 (out) and 0.984075
+(in), 208 and 366~pcm lower, and the worth 3054 instead of 2879~pcm.
 
 \textbf{Unstructured 3-D mesh.} The 2-D refine-4 triangulation extruded into
 \uCells{} wedges (10 layers) and solved with
 \code{UnstructuredDiffusionSolver}: $k = \uKu$ against \uKs{} for the
 structured tri-prism solver ($|\Delta k|$ = \uDiff; \uSecU~s against \uSecS~s
-on one CPU thread).
+on one CPU thread). Both have the axial
+limits; leaving them out of the wedge solver alone moves its $k$ by 427~pcm.
+
+\clearpage
+\section{Flux and power distributions}\label{sec:fields}
+
+\begin{center}\fbox{\begin{minipage}{0.94\textwidth}\textbf{Provisional (31 December
+2026): homogenized assemblies, 2.6 cm cells, axial diffusion limits as of this
+date; to be redone if these change.}\end{minipage}}\end{center}
+
+3-D core with the 11-group library at 2~MW: S$_N$ is the reference, 2D/1D and
+diffusion are compared with it. Diffusion is \flDiffWorth\pct{} off in drum worth and 2D/1D
+\flTwoWorth\pct. Separate runs on refine 8 to 16 gave diffusion 7 to 10\pct{}
+below S$_N$ and 2D/1D within 1\pct. With all drums at 90$^\circ$ S$_N$ gives
+$k = \flKHalf$, \flWorthHalf~pcm above the drums-in state.
+\tablefile{fields.tex}
+Peaks are relative to the mean over the fuel; ``cell'' is one mesh cell of the
+homogenized fuel, not a pin.
+
+\fighere{fields_3d.pdf}{0.78}{Power density of the S$_N$ solutions, on one colour
+scale. A 60$^\circ$ sector of the fuel and the drum in it are left out. Dark: mesh
+cells with B$_4$C; light grey: the lowest 5~cm of the core. The fuel starts 20~cm
+above the bottom.}{fig:fields3d}
+
+\textbf{Figure~\ref{fig:fields3d}.} With the drums in, the power is concentrated around the central
+cell: the assembly powers run from \flInAsmMin{} to \flInAsmMax{} of the mean and the peak is
+\flPeakIn~W\,cm$^{-3}$ at a radius of \flPeakRadIn~cm. With the drums out they run from \flOutAsmMin{} to
+\flOutAsmMax{} only, and the peak of \flPeakOut~W\,cm$^{-3}$ is at the edge of the fuel, at \flPeakRadOut~cm.
+
+\fighere{fields_radial.pdf}{0.97}{S$_N$ at mid-height (100 to 105~cm): flux of the
+fastest and the slowest of the 11 groups per fission neutron produced in the core, and
+power density. One scale per column. Black: the B$_4$C arcs; grey: no fuel.}{fig:fieldsradial}
+
+\textbf{Figure~\ref{fig:fieldsradial}.} Turning the drums out raises the slowest-group flux in the Be
+hexagons from \flInRefl{} to \flOutRefl{} of its mean in the fuel; its maximum then lies in the
+drums, \flOutSlowPeak{} times the highest value in the fuel, and the power rises towards them.
+In the air of the central cell the flux is nearly flat and a little below that of the six assemblies
+around it: \flInCentreFast{} (in) and \flOutCentreFast{} (out) for the fastest group, \flInCentreSlow{} and
+\flOutCentreSlow{} for the slowest. The gaps around the drums cannot be judged here: at this
+mesh no cell lies wholly in them, their air is mixed into the cells on the drums' rims.
+
+\fighere{fields_axial.pdf}{0.97}{S$_N$ in the plane $y=0$, through the central cell and
+two drums. Arrows: net current of the same group, averaged over 10~cm by 10~cm, one length
+scale per column. Thin lines: hexagon edges and the ends of the fuel; black: the B$_4$C
+arcs.}{fig:fieldsaxial}
+
+\textbf{Figure~\ref{fig:fieldsaxial}.} Fast neutrons stream along the empty central cell: in the lowest 5~cm
+the fastest-group flux is still \flInEndCentre\pct{} of its mid-height value there, against
+\flInEndBeside\pct{} in the six columns beside it, and the net current out of the bottom
+is \flInEndCurrent{} times (drums in) and \flOutEndCurrent{} times (out) theirs. The core is not
+symmetric about its midplane: the lowest fuel layer has \flInBottom{} (in) and \flOutBottom{} (out)
+times the power of the highest, and the slowest-group flux peaks \flInLowUp{} and \flOutLowUp{} times
+higher in the lower reflector than in the upper one. The heat pipes in the upper
+reflector are the only difference between the two ends of the model, so we infer that they
+cause it.
+
+\fighere{fields_differences.pdf}{0.97}{Differences from S$_N$ at the same drum angle. Left and
+middle: assembly power, each solution relative to its own mean. Right: power of the 5~cm layers of the fuel, also
+relative to their mean.}{fig:fieldsdiff}
+
+\textbf{Figure~\ref{fig:fieldsdiff}.} The assembly powers of 2D/1D are within \flInTwoLo{} to
+\flInTwoHi\pct{} (in) and \flOutTwoLo{} to \flOutTwoHi\pct{} (out). Diffusion gives the
+twelve outer assemblies next to the drums \flInDiffHi\pct{} too much power with the drums in and
+\flOutDiffHi\pct{} with them out, and the inner six \flInDiffLo{} and \flOutDiffLo\pct. Along
+the axis both are within about 1\pct{} over most of the fuel but too low at its ends: in the lowest layer
+2D/1D by \flInTwoAxBottom{} and \flOutTwoAxBottom\pct, diffusion by \flInDiffAxBottom{} and
+\flOutDiffAxBottom\pct{} (in and out). The data do not show why, nor how much of this is
+the S$_N$ solution's own error on 5~cm layers.
 
 \section{Local refinement with hanging nodes}
 
@@ -121,7 +219,7 @@ on one CPU thread).
 Homogeneous core (fuel everywhere), vacuum boundary, against a uniform
 refine-8 reference:
 \begin{center}
-\begin{minipage}{0.48\textwidth}\centering\input{tables/lr_hanging.tex}\end{minipage}\hfill
+\begin{minipage}{0.48\textwidth}\centering\resizebox{\textwidth}{!}{\input{tables/lr_hanging.tex}}\end{minipage}\hfill
 \begin{minipage}{0.48\textwidth}\centering\includegraphics[width=\textwidth]{hanging.pdf}\end{minipage}
 \end{center}
 
@@ -140,10 +238,10 @@ heat-pipe shell next to a fuel compact needs \pinMinAllowed~cm.
 
 \section{Power maps}
 
-\fig{power_cells.pdf}{0.95}{Cell fission rate, 2-group placeholder data,
+\fighere{power_cells.pdf}{0.95}{Cell fission rate, 2-group placeholder data,
 refine 8, polar arcs. Grey: non-fissile cells.}{fig:pcell}
 
-\fig{power_pins.pdf}{0.6}{Fuel-pin powers reconstructed from the 11-group core
+\fighere{power_pins.pdf}{0.6}{Fuel-pin powers reconstructed from the 11-group core
 solution (refine 6, drums out, $k = \pinK$) with a flat intra-assembly form
 function: the flux is sampled at every pin. The fuel is the homogenized
 assembly (flat-flux mix of the six pin materials, library absorption; before
@@ -154,14 +252,14 @@ drums, where the thermal flux rises steeply into the Be.}{fig:ppin}
 
 \section{Pin powers against a pin-resolved S$_N$ reference}\label{sec:pinref}
 
-\textbf{Reference.} \code{hpmr\_pin\_power\_reference} (vendored,
-\code{garnet/benchmarks/data/hpmr\_pin\_power\_sn\_r16.npz}): the pin-resolved
+\textbf{Reference.} The vendored \code{hpmr\_pin\_power\_reference}
+(file \code{hpmr\_pin\_power\_sn\_r16.npz} in \code{garnet/benchmarks/data}): the pin-resolved
 core of \code{build\_hpmr2d\_pins} (refine 16, 0.97~cm triangles, every pin
 layer at its exact area, volume-mixed B$_4$C arc) with the vendored 11-group
 ENDF/B-8 data and the \emph{library} absorption, the convention of the
 homogenized model; anisotropic tri-S$_N$, P$_2$ scattering, $4\times16$
-angles, SCB, on a GH200 (Slurm job 535031, 2026-12-04). $k = \prOutKref$
-(drums out) and \prInKref{} (in), worth 8085~pcm. Pin power is
+angles, SCB, on a GH200 (Slurm job 1506847, 2026-12-30). $k = \prOutKref$
+(drums out) and \prInKref{} (in), worth \prWorth~pcm. Pin power is
 $\kappa\Sigma_f\phi$ over each fuel compact's exact footprint, mean 1 over the
 1890 fuel pins: \prOutRefMin--\prOutRefPeak{} with the drums out,
 \prInRefMin--\prInRefPeak{} with them in.
@@ -184,14 +282,14 @@ last row is the bound \code{test\_pin\_powers\_against\_sn\_reference} asserts.
 of the tested reconstruction (colour scale clipped at $\pm15$\pct{} drums
 out, $\pm60$\pct{} drums in); the circle marks the reference's peak pin.}{fig:pinref}
 
-With the drums out the reconstruction is good to a few per cent and gets the
-peak pin right (\prOutPeak\pct); the lattice form function brings the RMS from
+With the drums out the reconstruction is \prOutRms\pct{} RMS off (worst pin
+\prOutMax\pct) and the peak pin \prOutPeak\pct; the lattice form function brings the RMS from
 \prOutUnityRms\pct{} (unity form) to \prOutRms\pct{} and the peak-pin error from
 \prOutUnityPeak\pct{} to \prOutPeak\pct. With the drums in, the pins facing the
 absorber arcs are over-predicted by up to \prInMax\pct{} and the RMS is
 \prInRms\pct: diffusion on assembly constants without SPH next to a black
 absorber, as in the SPH audit (23.6\pct{} RMS / 142\pct{} worst for a refine-4
-node model with zone constants, net absorption). A form function cannot fix
+node model with zone constants, net absorption; former geometry). A form function cannot fix
 that; SPH is not in this path (Section~\ref{sec:kumar} tests the SPH and
 per-group form-function workflow, whose form functions are built from the
 reference itself and reproduce it exactly at the generation state).
@@ -213,8 +311,9 @@ uses those.
 Negative controls (in the test): a unity form function, the
 \code{pin\_powers} form function, pins permuted within each assembly, the
 core flux of the other drum state, and one flux value per assembly instead of
-one per pin each exceed a bound by a factor 7.6 to 81. Against these two
-states the form function's pin order reversed (1.15$\times$ a bound) and a
+one per pin each exceed a bound by a factor 1.9 to 19 (7.6 to 81 in the former
+geometry, whose drums-out peak pin happened to agree to 0.2\pct). Against these two
+states the form function's pin order reversed (1.12$\times$ a bound, not counted as detected) and a
 mirrored sampling frame ($x\to-x$) are not detected: both cores are
 mirror-symmetric. Section~\ref{sec:orient} checks them on a state without
 symmetry.
@@ -225,7 +324,7 @@ State \code{asym1} (\code{HPMR\_DRUM\_STATES}): drum 1 inserted (0$^\circ$),
 drum 7 at 90$^\circ$, the other ten withdrawn; no mirror or rotation of the
 core maps it onto itself. Reference: the pin-resolved refine-16 S$_N$ solve
 of this state, the same core and solver as at 0/180$^\circ$ (library
-absorption, GH200 job 638296, 7 December 2026, $k = \orAsymK$;
+absorption, GH200 job 1506847, 30 December 2026, $k = \orAsymK$;
 \code{hpmr\_pin\_power\_reference("asym1")}). The tested reconstruction is
 \orAsymRms\pct{} RMS off it (worst pin \orAsymMax\pct, worst assembly
 \orAsymAsm\pct). As at 0$^\circ$, the error comes from diffusion on assembly
@@ -237,26 +336,25 @@ Until 7 December the reference was the same pin-resolved core solved by
 \code{method="diffusion"}). It differs from S$_N$ by \orOutDiffRms\pct{} /
 \orInDiffRms\pct{} / \orAsymDiffRms\pct{} RMS at 180$^\circ$ / 0$^\circ$ /
 \code{asym1} (worst \orOutDiffMax\pct{} / \orInDiffMax\pct{} /
-\orAsymDiffMax\pct, next to the inserted drums), and against it the tested
-reconstruction was \orAsymDiffModelRms\pct{} RMS off (worst
-\orAsymDiffModelMax\pct); its bounds measured agreement with another
+\orAsymDiffMax\pct; at 0$^\circ$ and \code{asym1} next to an inserted drum). The tested
+reconstruction, itself diffusion, is closer to it, \orAsymDiffModelRms\pct{} RMS (worst
+\orAsymDiffModelMax\pct), than to S$_N$: bounds against it measured agreement with another
 approximate model, not with transport.
 
 Columns: pin RMS and worst pin error (\%) against S$_N$ at 180$^\circ$,
 0$^\circ$ and \code{asym1}, against the diffusion reference for \code{asym1},
 and the worst ratio of the \code{asym1} S$_N$ errors to the test bounds
 (pin RMS, max, peak pin, assembly). The orientation defects exceed a bound by
-a factor 9.5 to 42; at 0/180$^\circ$ the mirrored sampling is invisible (the
+a factor 2.8 to 12; at 0/180$^\circ$ the mirrored sampling is invisible (the
 cores are mirror-symmetric). The form function's pin order reversed is not
-caught (1.01): the infinite-lattice form function is nearly symmetric, so this
+caught (0.98): the infinite-lattice form function is nearly symmetric, so this
 defect is almost a no-op.
 \tablefile{orient.tex}
 
 \section{Per-group form functions with SPH (Kumar et al.\ 2026)}\label{sec:kumar}
 
 The assembly-level workflow of \code{garnet.pin\_power}: zone constants of
-the pin-resolved \emph{net-absorption} S$_N$ reference (job 535030, the
-SPH-audit reference; 35 assembly zones, out-scatter transport-corrected
+the pin-resolved \emph{net-absorption} S$_N$ reference (job 1506846; 35 assembly zones, out-scatter transport-corrected
 collapse), fixed-$k$ SPH factors on the 30 fuel zones of a refine-4 node
 raster, the node flux over every compact's exact footprint, and per-pin,
 per-group form functions $f_{p,g} = R^{\rm ref}_{p,g}/(\kappa\tilde\Sigma_{f}
@@ -277,8 +375,8 @@ rotation; form functions built from the reference in one third of the core
 node's own flux. The floor is the reference's own 120$^\circ$ asymmetry
 (``ref.\ asym.'', S$_N$ quadrature); it tests that $f$ is attached to the
 right pin, group and zone and that both footprint sets share a frame, not SPH
-(without SPH the hold-out is the same, form functions absorb a consistent
-coarse error). (ii) $f=1$: the SPH node's own intra-assembly shape (pin RMS /
+(without SPH the hold-out is the same, measured on the former geometry: form
+functions absorb a consistent coarse error). (ii) $f=1$: the SPH node's own intra-assembly shape (pin RMS /
 max / assembly max, \%), which SPH does not constrain; drums in it is poor
 and pinned only so that it cannot grow. Hold-out and $f=1$ as RMS / max (\%):
 \tablefile{kumar.tex}
@@ -288,7 +386,7 @@ requires $>3$ at one state at least):
 \textbf{Orientation of the footprint path on \code{asym1}.} Form functions
 tabulated at 180$^\circ$ (its SPH-corrected node) applied to the \code{asym1}
 node built from the same zone constants, against the \code{asym1}
-net-absorption S$_N$ reference (job 638295, $k = \kaK$). The form functions,
+net-absorption S$_N$ reference (job 1506846, $k = \kaK$). The form functions,
 constants and SPH factors belong to another drum state and drum 1 is inserted,
 so the error (\kaRms\pct{} RMS) is that of the drums-in diffusion node next to
 a black arc: pinned, not an accuracy. What the check adds is the frame: at
@@ -299,9 +397,10 @@ mirror-symmetric:
 \tablefile{kumar_asym.tex}
 
 Not tested here: SPH-DF (the supported method) and interpolation between table
-angles. The S$_N$ references at 22.5 and 45$^\circ$ and SPH-DF tables at
-0/22.5/45/180$^\circ$ now exist (December 2026), but two findings are open
-(\code{vv/OPEN.md}, ``Open investigations''):
+angles. For the published geometry S$_N$ references at 22.5 and 45$^\circ$ and
+SPH-DF tables at 0/45/180$^\circ$ exist (30 December 2026). Two findings are open
+(\code{vv/OPEN.md}, ``Open investigations''); all their numbers belong to the former
+geometry:
 tables generated on the GH200 missed their own reference on x86 because of a
 round-off tie in the drum-sector zoning (fixed; x86 tables regenerated), and
 at the only spacings available, 45 and 180$^\circ$, linearly interpolated
@@ -314,13 +413,14 @@ audit: 670~pcm at 30$^\circ$; 5$^\circ$ recommended); the comparison at
 \section*{Caveats}
 \begin{itemize}
 \item Placeholder 2-group cross sections: no absolute reactivity is validated.
-  The only external reference in this report is the pin-resolved S$_N$
-  solution of Section~\ref{sec:pinref} (11 groups, pin powers only).
-\item The unit tests of drum worth use the centroid raster at refine 4, whose
-  absorber area is right only by accident ($-3$\pct; $+29$ to $+34$\pct{} at
-  refine 6--8) and whose worth is 760~pcm below the converged value. They assert
-  only orderings and worth $>500$ or $>2000$~pcm, so they would not catch a
-  worth error of several hundred pcm.
+  The references with 11 groups are \garnet's own S$_N$ solutions: pin-resolved in 2-D
+  (Sections~\ref{sec:pinref} to \ref{sec:kumar}), homogenized in 3-D
+  (Section~\ref{sec:fields}).
+\item The unit test of drum worth uses the polar arc at refine 6 and asks for
+  $2732\pm50$~pcm, the refine-16 value. That is \emph{not} a converged value: refine
+  \polFinestRefine{} gives \polFinestWorth~pcm. The centroid raster at refine 4, used before, is
+  \rasterDeficit~pcm low; its absorber area is right only by accident ($-3$\pct; $+29$ to
+  $+34$\pct{} at refine 6--8).
 \item The polar worth curve ripples with angle (Figure~\ref{fig:worth}); worth
   curves and drum transients on meshes coarser than refine 8 carry this
   angular discretisation error.
@@ -329,19 +429,19 @@ audit: 670~pcm at 30$^\circ$; 5$^\circ$ recommended); the comparison at
   \prInRms\pct{} pin RMS (drums out / in), without SPH, at one drum state
   pair, against one S$_N$ reference (refine 16, P$_2$, $4\times16$ angles)
   whose own discretisation error is not estimated here.
-\item The mesh stability test allows 40~pcm between refine 4 and 6 (measured
-  31.4~pcm, raster, drums out; refine 8 and 12 within 8.6~pcm of refine 4, the
-  sequence is not monotone because of the centroid staircase). A 1\pct{}
-  cell-size error at refine 6 exceeds it (57.6~pcm); a 0.5\pct{} one only
-  just (44.4~pcm).
+\item The mesh stability test asks for a rise of $20.1\pm8$~pcm in $k$ from refine 4 to 6
+  (polar, drums out). A cell size 1\pct{} too small at refine 6 gives $-14.1$~pcm
+  and 0.5\pct{} gives $+3.1$~pcm, so both fail. It says nothing about convergence: $k$
+  falls again on finer meshes (Figure~\ref{fig:ladder}).
 \end{itemize}
 
 \section*{Reproducibility}
 
-Data computed on \runDate{} at commit \code{\runCommit}, one CPU thread per
+Data computed on 2026-12-30 (3-D section: 2026-12-31, with the axial limits) at commit \code{\runCommit}, one CPU thread per
 process. \code{make data} reruns all sections (about 30~min on one loaded
 core; \code{python run\_cases.py ladder2d worth} reruns a subset), \code{make}
-rebuilds this PDF from \code{data/}. Tests covered:
+rebuilds this PDF from \code{data/}. The distributions of Section~\ref{sec:fields} come from
+finished GH200 solutions reduced by \code{make\_fields.py} (see the README). Tests covered:
 \code{tests/benchmarks/test\_hpmr.py}, \code{test\_hpmr\_3d\_mesh.py},
 \code{test\_local\_refine.py}, \code{tests/verification/test\_drum\_absorber.py},
 \code{test\_hpmr\_assembly\_pin\_power.py}, \code{test\_hpmr\_zones.py}.

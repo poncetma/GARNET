@@ -14,7 +14,9 @@ The work plan and its rationale are in
   -133 pcm). Diffusion, SP_N and SDP_N; their transients warn when the rounding
   limits the power of a step, and a failed step says so.
 - **SP_N and SDP_N transients in float32** run with the monolithic steps: every
-  step had asked for a residual below its rounding and failed.
+  step had asked for a residual below its rounding and failed. The steady state
+  they start from is solved to 1e-7 / 1e-6 in float32 (diffusion too): 1e-8 / 1e-7
+  could run through all 2000 outers and fail.
 - **Postprocessing of steady states:** `garnet.steady_view`,
   `result.basic_results()` (dictionary, JSON, CSV), `result.to_vtk()` (`.vtu`
   files of every geometry for ParaView and PyVista, no new dependency) and
