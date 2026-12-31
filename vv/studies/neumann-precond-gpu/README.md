@@ -1,5 +1,7 @@
 # Neumann polynomial preconditioner on GPU (degree 0-3)
 
+> **HP-MR geometry:** the HP-MR runs here used the geometry before 30 December 2026 (graphite and beryllium where the published core has air). They compare variants on the same problem and were not repeated; absolute k values are not those of today's core.
+
 Status 2026-12-07: **run on GH200, verdict: confirmed (gain is on GPU).**
 Degrees 1 and 3 are 1.2-1.3x faster than degree 0 at matched accuracy on the
 large eigen cases; degree 2 gives no gain. Job 638328 on committed HEAD

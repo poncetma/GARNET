@@ -75,11 +75,9 @@ def _provenance():
 def _hpmr(refine, nz):
     import export_femffusion as ff
     from assess_garnet_vs_femffusion import _KappaPower
-    from garnet.benchmarks.hpmr import build_hpmr3d
     from garnet.model import TriReactor
-    p = build_hpmr3d(refine=refine, nz=nz, absorber="smeared",
-                     materials=ff.hpmr_endfb8_builtin(three_d=True))
-    mats, kin = ff.hpmr_materials(), ff.hpmr_benchmark_kinetics()
+    p = ff.hpmr_core(refine, nz, geometry="former")     # that of the stored runs
+    mats, kin = p.materials, ff.hpmr_benchmark_kinetics()
     # p.bc gives the z faces only; in-plane, every exposed face takes mask_bc
     z_bc = p.bc[2] if isinstance(p.bc, (tuple, list)) else p.bc
     core = TriReactor(p.grid, mats, p.material_map, active=p.active,

@@ -1,0 +1,14 @@
+{
+ "date": "2026-12-31T14:15:00",
+ "commit": "c37b725",
+ "branch": "unify",
+ "host": "PC15901",
+ "cpu": "x86_64",
+ "python": "3.12.3",
+ "numpy": "2.6.0",
+ "scipy": "1.18.1",
+ "threads": "1",
+ "code_state": "garnet/ of commit c37b725; in the script only the closing check changed (a guard-requested shape update instead of a fallback)",
+ "command": "PYTHONPATH=. OMP_NUM_THREADS=1 python examples/hpmr_quasistatic_benchmark.py --refine 3 --output-dir <scratch>; outputs copied here with suffix -2026-12-31",
+ "host_note": "WSL2 laptop CPU; one compute process; wall times are indicative"
+}

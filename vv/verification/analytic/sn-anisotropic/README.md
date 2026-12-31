@@ -1,7 +1,8 @@
 # Anisotropic scattering in the triangular S_N solver
 
-The primary artifact is [sn-anisotropic.pdf](sn-anisotropic.pdf) (17
-November 2026, branch SPH-dev, built with pandoc from `report.md`).
+The primary artifact is [sn-anisotropic.pdf](sn-anisotropic.pdf) (30
+December 2026, corner form of SCB; first issued 17 November 2026; built with
+pandoc from `report.md`).
 `TriSNTransportSolver(scattering_order=L)` scatters anisotropically up to Legendre
 order L. The note verifies it with:
 

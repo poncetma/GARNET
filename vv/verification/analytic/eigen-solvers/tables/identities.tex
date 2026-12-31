@@ -5,32 +5,29 @@ identity & $|\Delta|$ & test tolerance &  \\
 \hline
 SDP1 symmetrized block: $|\langle v,Au\rangle-\langle u,Av\rangle|$ & $1.8\times10^{-15}$ & $1\times10^{-10}$ & \pass \\
 SDP2 symmetrized block: $|\langle v,Au\rangle-\langle u,Av\rangle|$ & $3.6\times10^{-15}$ & $1\times10^{-10}$ & \pass \\
-SDP$_2$: auto path = plain BiCGStab path & $2.0\times10^{-9}$ & $2\times10^{-8}$ & \pass \\
-SDP$_3$: auto path = plain BiCGStab path & $7.1\times10^{-11}$ & $2\times10^{-8}$ & \pass \\
-SDP$_3$ congruence + CG = plain (zero-flux faces) & $1.9\times10^{-11}$ & $2\times10^{-8}$ & \pass \\
-dedicated SP$_3$ (Marshak) = U-form SP$_3$ & $5.4\times10^{-12}$ & $1\times10^{-6}$ & \pass \\
-SP$_5$ Marshak on mask faces = bare box (reflective outer) & $3.2\times10^{-11}$ & $1\times10^{-8}$ & \pass \\
-SP$_5$ Marshak on mask faces = bare box (vacuum outer) & $3.2\times10^{-11}$ & $1\times10^{-8}$ & \pass \\
-SDP$_2$ Marshak on mask faces = bare box (reflective outer) & $1.2\times10^{-10}$ & $1\times10^{-8}$ & \pass \\
-SDP$_2$ Marshak on mask faces = bare box (vacuum outer) & $1.2\times10^{-10}$ & $1\times10^{-8}$ & \pass \\
-SP$_3$ Marshak on mask faces = bare box (reflective outer) & $1.4\times10^{-11}$ & $1\times10^{-8}$ & \pass \\
-SP$_3$ Marshak on mask faces = bare box (vacuum outer) & $1.4\times10^{-11}$ & $1\times10^{-8}$ & \pass \\
-SDP$_1$ general U-form = symmetric SDP$_1$ & $4.4\times10^{-10}$ & $1\times10^{-6}$ & \pass \\
-SPN U-form order 1 = dedicated SP$_3$ & $2.3\times10^{-10}$ & $1\times10^{-6}$ & \pass \\
+SDP$_2$: auto path = plain BiCGStab path & $9.4\times10^{-10}$ & $2\times10^{-8}$ & \pass \\
+SDP$_3$: auto path = plain BiCGStab path & $1.0\times10^{-9}$ & $2\times10^{-8}$ & \pass \\
+SDP$_3$ congruence + CG = plain (zero-flux faces) & $7.3\times10^{-10}$ & $2\times10^{-8}$ & \pass \\
+SP$_5$ Marshak on mask faces = bare box (reflective outer) & $5.4\times10^{-11}$ & $1\times10^{-8}$ & \pass \\
+SP$_5$ Marshak on mask faces = bare box (vacuum outer) & $5.4\times10^{-11}$ & $1\times10^{-8}$ & \pass \\
+SDP$_2$ Marshak on mask faces = bare box (reflective outer) & $7.7\times10^{-11}$ & $1\times10^{-8}$ & \pass \\
+SDP$_2$ Marshak on mask faces = bare box (vacuum outer) & $7.7\times10^{-11}$ & $1\times10^{-8}$ & \pass \\
+SP$_3$ Marshak on mask faces = bare box (reflective outer) & $2.1\times10^{-11}$ & $1\times10^{-8}$ & \pass \\
+SP$_3$ Marshak on mask faces = bare box (vacuum outer) & $2.1\times10^{-11}$ & $1\times10^{-8}$ & \pass \\
 SP$_1$ = diffusion (zero-flux) & 0 & $1\times10^{-8}$ & \pass \\
-SP$_1$ = diffusion (vacuum) & $7.4\times10^{-18}$ & $1\times10^{-8}$ & \pass \\
-SP$_1$ Marshak = diffusion Robin vacuum & $7.4\times10^{-18}$ & $1\times10^{-8}$ & \pass \\
-SDP$_1$ reflective: $k = k_\infty$ & $4.9\times10^{-10}$ & $1\times10^{-6}$ & \pass \\
-SDP$_2$ reflective: $k = k_\infty$ & $3.4\times10^{-10}$ & $1\times10^{-6}$ & \pass \\
-SDP$_3$ reflective: $k = k_\infty$ & $1.4\times10^{-10}$ & $1\times10^{-6}$ & \pass \\
-SP$_5$ reflective: $k = k_\infty$ & $2.1\times10^{-12}$ & $1\times10^{-6}$ & \pass \\
-SP$_7$ reflective: $k = k_\infty$ & $4.9\times10^{-12}$ & $1\times10^{-6}$ & \pass \\
-SDP$_1$ power iteration = dense generalized eigensolve & $1.6\times10^{-12}$ & $1\times10^{-6}$ & \pass \\
-SDP$_2$ power iteration = dense generalized eigensolve & $1.7\times10^{-12}$ & $1\times10^{-6}$ & \pass \\
-SDP$_3$ power iteration = dense generalized eigensolve & $2.2\times10^{-12}$ & $1\times10^{-6}$ & \pass \\
-SP$_{3}$ power iteration = dense generalized eigensolve & $1.9\times10^{-12}$ & $1\times10^{-6}$ & \pass \\
-SP$_{5}$ power iteration = dense generalized eigensolve & $2.0\times10^{-12}$ & $1\times10^{-6}$ & \pass \\
-SP$_{7}$ power iteration = dense generalized eigensolve & $1.8\times10^{-12}$ & $1\times10^{-6}$ & \pass \\
+SP$_1$ = diffusion (vacuum) & $6.9\times10^{-18}$ & $1\times10^{-8}$ & \pass \\
+SP$_1$ Marshak = diffusion Robin vacuum & $6.9\times10^{-18}$ & $1\times10^{-8}$ & \pass \\
+SDP$_1$ reflective: $k = k_\infty$ & $4.1\times10^{-11}$ & $1\times10^{-6}$ & \pass \\
+SDP$_2$ reflective: $k = k_\infty$ & $2.6\times10^{-11}$ & $1\times10^{-6}$ & \pass \\
+SDP$_3$ reflective: $k = k_\infty$ & $8.5\times10^{-11}$ & $1\times10^{-6}$ & \pass \\
+SP$_5$ reflective: $k = k_\infty$ & $8.8\times10^{-11}$ & $1\times10^{-6}$ & \pass \\
+SP$_7$ reflective: $k = k_\infty$ & $1.3\times10^{-10}$ & $1\times10^{-6}$ & \pass \\
+SDP$_1$ power iteration = dense generalized eigensolve & $1.2\times10^{-12}$ & $1\times10^{-6}$ & \pass \\
+SDP$_2$ power iteration = dense generalized eigensolve & $1.8\times10^{-12}$ & $1\times10^{-6}$ & \pass \\
+SDP$_3$ power iteration = dense generalized eigensolve & $2.9\times10^{-12}$ & $1\times10^{-6}$ & \pass \\
+SP$_{3}$ power iteration = dense generalized eigensolve & $6.0\times10^{-13}$ & $1\times10^{-6}$ & \pass \\
+SP$_{5}$ power iteration = dense generalized eigensolve & $1.7\times10^{-12}$ & $1\times10^{-6}$ & \pass \\
+SP$_{7}$ power iteration = dense generalized eigensolve & $2.4\times10^{-14}$ & $1\times10^{-6}$ & \pass \\
 \hline
 \end{tabular}
 }

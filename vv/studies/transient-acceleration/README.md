@@ -24,11 +24,27 @@ The consolidated, rendered LRA verification/performance document is
 | 07f | [LRA reflector erratum and control-worth resolution](step-07f-lra-control-discrepancy.md) | Discrepancy closed; corrected benchmark in reference envelope |
 | 07g | [Automatic BDF order and matched-error backward Euler](step-07g-automatic-order-matched-be.md) | CPU accepted; 5.18x matched-error speedup |
 | 07h | [Error-scaled rejected-step policy](step-07h-rejection-overhead.md) | Opt-in accepted; 5.6% practical-tolerance work reduction |
-| 07i | [Adaptive BDF on moving HP-MR drums](step-07i-hpmr-adaptive-bdf.md) | Gate passed; rerun 2026-12-04 on current code: 2.6--5.0x CPU vs 64-step BE, orders up to q=4 (Aug: 1.49--2.00x, q = 1--2) |
-| 07j | [HP-MR speedup diagnosis and adaptive thermal coupling](step-07j-hpmr-speedup-and-coupling.md) | Coupled gates rerun 2026-12-04 (run_coupled.py, JSON): both pass; at matched power error BE needs 1.6--2.2x BDF5's inner work (Aug: BDF 5--6% slower); no BDF gain on temperature |
+| 07i | [Adaptive BDF on moving HP-MR drums](step-07i-hpmr-adaptive-bdf.md) | Gate passed; rerun 2026-12-31 on the published core: 3.6--5.3x fewer inner iterations than 64-step BE, orders up to q=4 (Aug: q = 1--2) |
+| 07j | [HP-MR speedup diagnosis and adaptive thermal coupling](step-07j-hpmr-speedup-and-coupling.md) | Coupled gates rerun 2026-12-31 on the published core: both pass; at matched power error BE needs 1.3x BDF5's inner work with 11 groups (Aug: BDF 5--6% slower); no BDF gain on temperature |
 | 08a | [Adaptive/monolithic GPU readiness](step-08a-adaptive-bdf-gpu-readiness.md) | T4 quick gate complete; larger production gate pending |
 | 09a | [Conservative Galerkin/CMFD prototype](step-09a-galerkin-cmfd-prototype.md) | Algebra accepted; spatial HP-MR path rejected |
 | 10a | [Dynamic energy-mode acceleration](step-10a-energy-sweep-anderson.md) | CPU 1.51--1.60x; T4 polynomial 1.101x vs plain accepted opt-in |
+
+## Published HP-MR geometry (2026-12-31)
+
+`data/` and the PDF now hold the 07i cases and both 07j coupled gates on the
+published core (commit `c37b725`; `run_cases.py <case> --rtols 1e-3 1e-4`,
+`run_coupled.py <gate> --ref-steps 512`). The conclusions of 4 December stand:
+
+- automatic BDF5 at rtol 1e-3 takes 14/2, 11/1 and 8/0 steps, with max power errors of
+  3.2e-4, 3.1e-4 and 1.9e-4 (slow / fast / asymmetric), and 3.6 to 5.3 times fewer inner
+  iterations than 64 backward-Euler steps;
+- at matched power error adaptive BE needs 1.1 to 1.4 times the inner iterations of BDF5
+  (rtol 1e-3, interpolated), 1.3 in the coupled 11-group gate;
+- no BDF advantage in fuel temperature.
+
+The two sections below describe the runs of 4 December on the former geometry; their
+records are in the git history.
 
 ## 07i/07j rerun on current code (2026-12-04)
 

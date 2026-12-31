@@ -1,0 +1,15 @@
+LA-13511 analytic criticality set, triangular S_N (corner scb), device cpu
+
+problem 2 PUa-1-0-SL: slab, r_c = 1.853722 cm, scattering order 0
+  cells    80 (    480 triangles) quad (4, 16): k - 1 =   +102.42 pcm, outers 8, converged True [5 s]
+  cells   160 (    800 triangles) quad (4, 16): k - 1 =    +99.40 pcm, outers 8, converged True [1 s]
+  cells   320 (   1440 triangles) quad (4, 16): k - 1 =    +98.64 pcm, outers 8, converged True [1 s]
+  cells   640 (   2720 triangles) quad (4, 16): k - 1 =    +98.44 pcm, outers 8, converged True [2 s]
+  cells  1280 (   5280 triangles) quad (4, 16): k - 1 =    +98.40 pcm, outers 8, converged True [5 s]
+  observed order 1.99, Richardson mesh limit at (4, 16): +98.38 pcm
+  cells  1280 quad (8, 32): k - 1 =    +21.98 pcm [20 s]
+  cells  1280 quad (12, 48): k - 1 =    -35.35 pcm [58 s]
+
+summary: k - 1 in pcm (finest mesh at (4, 16); mesh limit by Richardson; quadrature effect (12, 48) - (4, 16) on the finest mesh; their sum)
+ problem   identifier  P    finest  order  mesh lim     quad  estimate
+       2   PUa-1-0-SL  0    +98.40   1.99    +98.38  -133.74    -35.36

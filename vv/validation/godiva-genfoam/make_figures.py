@@ -1,7 +1,9 @@
 """Figures and LaTeX tables for the Godiva / GeN-Foam report from data/.
 
 data/godiva_1d.json  tools/godiva_1d.py (1D spherical S_N)
-data/3d/*.json       tools/godiva_3d.py records (prisms, GH200)
+data/3d/*.json       tools/godiva_3d.py records (prisms, GH200): SCB in the corner form,
+                     2026-12-30, polar levels counted per hemisphere; step scheme, 2026-11-26
+data/3d-cell-form/   SCB in the former cell form, 2026-11-26, polar levels over the full sphere
 """
 
 import glob
@@ -32,10 +34,11 @@ plt.rcParams.update({"font.size": 9, "axes.edgecolor": INK2, "axes.labelcolor": 
 
 d1 = json.load(open(os.path.join(HERE, "data", "godiva_1d.json")))
 K1D = d1["k_converged"]
-runs = [json.load(open(f)) for f in glob.glob(os.path.join(HERE, "data", "3d", "*.json"))]
+runs, cell_runs = ([json.load(open(f)) for f in sorted(glob.glob(os.path.join(HERE, "data", d, "*.json")))]
+                   for d in ("3d", "3d-cell-form"))
 
 
-def series(quad, scheme="scb", accel_pref=("power", "cmfd")):
+def series(quad, scheme="scb", accel_pref=("power", "cmfd"), runs=runs):
     """{h: record} for one quadrature and scheme, power iteration preferred."""
     out = {}
     for r in runs:
@@ -57,7 +60,8 @@ def pcm(k, ref):
     return 1e5 * (k - ref)
 
 
-base = series("8x16")
+base = series("4x16")
+cell = series("8x16", runs=cell_runs)             # the same 128 directions
 h = np.array(list(base))
 k = np.array([base[x]["k"] for x in h])
 
@@ -85,13 +89,13 @@ spread = max(f[2] for f in fits) - min(f[2] for f in fits)
 
 # ---- tables -----------------------------------------------------------------
 with open(os.path.join(TAB, "mesh.tex"), "w") as f:
-    f.write("\\begin{tabular}{rrrrrl}\n\\hline\n$h$ (cm) & prisms & $k$ & vs 1D (pcm) "
-            "& solve (s) & outer acceleration\\\\\n\\hline\n")
-    for x in h:
-        r = base[x]
-        acc = "power" if r.get("accel") == "power" else "CMFD (lagged LU)"
-        f.write(f"{x:g} & {r['active']:,} & {r['k']:.6f} & {pcm(r['k'], K1D):+.0f} & "
-                f"{r['solve_s']:.0f} & {acc}\\\\\n")
+    f.write("\\begin{tabular}{rrrrrr}\n\\hline\n$h$ (cm) & prisms & $k$ & vs 1D (pcm) "
+            "& solve (s) & cell form, vs 1D (pcm)\\\\\n\\hline\n")
+    for x in sorted({*base, *cell}, reverse=True):
+        r, c = base.get(x), cell.get(x)
+        new = (f"{r['k']:.6f} & {pcm(r['k'], K1D):+.0f} & {r['solve_s']:.0f}" if r else "-- & -- & --")
+        f.write(f"{x:g} & {(r or c)['active']:,} & {new} & "
+                + (f"{pcm(c['k'], K1D):+.0f}" if c else "--") + "\\\\\n")
     f.write("\\hline\n\\end{tabular}\n")
 with open(os.path.join(TAB, "fits.tex"), "w") as f:
     f.write("\\begin{tabular}{lrrrr}\n\\hline\nfit & $p$ & $k_\\infty$ & vs 1D (pcm) "
@@ -100,7 +104,7 @@ with open(os.path.join(TAB, "fits.tex"), "w") as f:
         f.write(f"{name} & {p:.2f} & {kinf:.6f} & {pcm(kinf, K1D):+.0f} & {1e5 * res:.1f}\\\\\n")
     f.write("\\hline\n\\end{tabular}\n")
 
-quads = [("8x16", "product $8\\times16$", 128), ("16x32", "product $16\\times32$", 512),
+quads = [("4x16", "product $4\\times16$", 128), ("8x32", "product $8\\times32$", 512),
          ("quadratureSet", "GeN-Foam default", 32), ("quadratureSet16", "GeN-Foam 16/octant", 128)]
 with open(os.path.join(TAB, "quad.tex"), "w") as f:
     f.write("\\begin{tabular}{lrrrrr}\n\\hline\nset & directions & P2 Gram error & "
@@ -112,7 +116,7 @@ with open(os.path.join(TAB, "quad.tex"), "w") as f:
         for x in (0.7, 0.5, 0.35):
             if x in s and x in base:
                 val = s[x]["k"]
-                cells.append(f"{val:.6f}" if q == "8x16" else f"{pcm(val, base[x]['k']):+.1f}")
+                cells.append(f"{val:.6f}" if q == "4x16" else f"{pcm(val, base[x]['k']):+.1f}")
             else:
                 cells.append("--")
         g = "--" if gram is None else (f"{gram:.1e}" if gram > 1e-12 else "exact")
@@ -122,7 +126,7 @@ with open(os.path.join(TAB, "quad.tex"), "w") as f:
 step = series("quadratureSet", scheme="step")
 with open(os.path.join(TAB, "step.tex"), "w") as f:
     f.write("\\begin{tabular}{rrrrr}\n\\hline\n$h$ (cm) & mean prism volume (cm$^3$) & "
-            "$k$ & vs 3D reference (pcm) & vs 6-corner SCB (pcm)\\\\\n\\hline\n")
+            "$k$ & vs 3D reference (pcm) & vs corner SCB (pcm)\\\\\n\\hline\n")
     for x, r in step.items():
         vol = (np.sqrt(3) / 4) * x * x * (x * np.sqrt(3) / 2)
         scb = series("quadratureSet").get(x)
@@ -143,18 +147,21 @@ with open(os.path.join(TAB, "numbers.tex"), "w") as f:
     f.write(f"\\newcommand{{\\kOneD}}{{{K1D:.6f}}}\n")
     f.write(f"\\newcommand{{\\kThreeD}}{{{k3d:.4f}}}\n")
     f.write(f"\\newcommand{{\\kThreeDspread}}{{{1e5 * spread / 2:.0f}}}\n")
+    f.write(f"\\newcommand{{\\ThreeDgap}}{{{pcm(k3d, K1D):+.0f}}}\n")
     f.write(f"\\newcommand{{\\kGenFoam}}{{{K_GENFOAM:.6f}}}\n")
     f.write(f"\\newcommand{{\\GenFoamGap}}{{{pcm(K_GENFOAM, k3d):+.0f}}}\n")
     f.write(f"\\newcommand{{\\DataGap}}{{{pcm(K1D, K_EXP):+.0f}}}\n")
 
 # ---- figure 1: k against mesh size ------------------------------------------------
-# (the quadrature variants differ from 8 x 16 by < 20 pcm: table quad.tex)
+# (the quadrature variants differ from 4 x 16 by about 20 pcm at most: table quad.tex)
 fig, ax = plt.subplots(figsize=(6.2, 3.8))
 hf = np.linspace(0.0, 0.95, 200)
 name, p, kinf, C, _ = fits[0]
 ax.plot(hf, model(hf, kinf, C, p), color=BLUE, lw=1.2, ls=(0, (4, 3)), zorder=2)
 ax.plot(h, k, "o", color=BLUE, ms=7, mew=0, zorder=3,
-        label="6-corner SCB, $8\\times16$; fit $k_\\infty - C h^{%.2f}$" % p)
+        label="SCB, corner form, $4\\times16$; fit $k_\\infty - C h^{%.2f}$" % p)
+ax.plot(list(cell), [r["k"] for r in cell.values()], "s-", color=AQUA, ms=6, lw=1.6,
+        mew=0, zorder=3, label="SCB, former cell form, same directions")
 ax.plot(list(step), [r["k"] for r in step.values()], "^-", color=ORANGE, ms=8, lw=1.6,
         mew=0, zorder=3, label="step (first-order upwind), GeN-Foam 32-direction set")
 ax.axhline(K1D, color=INK2, lw=1, zorder=1)
@@ -167,7 +174,7 @@ ax.plot([h_gf], [K_GENFOAM], "*", color=INK, ms=13, mew=0, zorder=4,
 ax.set_xlabel("prism side $h$ (cm)")
 ax.set_ylabel("$k_{\\mathrm{eff}}$")
 ax.set_xlim(0, 0.95)
-ax.set_ylim(0.968, 0.9965)
+ax.set_ylim(0.964, 0.9965)
 ax.legend(loc="lower left", fontsize=8)
 fig.tight_layout()
 fig.savefig(os.path.join(FIG, "k_vs_h.pdf"))

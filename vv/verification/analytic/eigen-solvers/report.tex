@@ -6,7 +6,7 @@
 \title{\textbf{Verification of the Eigenvalue Iteration, Krylov Solvers and Adjoints}\\
 \large Acceleration leaves the eigenpair unchanged; adjoints match dense transposes}
 \author{\garnet{} V\&V report}
-\date{4 December 2026}
+\date{31 December 2026}
 
 \begin{document}
 \sloppy
@@ -44,12 +44,10 @@
 
 $|\Delta k|$ and the max-norm change of the normalized flux are against the
 first row of each problem (``ref.''); FGMRES counts the shifted multigroup
-operator applications. The BIBLIS rows were run on 4 December 2026 (commit
-eedab93) with FEMFFUSION's cross sections, the \code{build\_biblis} default
-until later that day (now \code{xs="femffusion"}); the published
-specification, now the default, has material-1 $\Sigma_{a2} = 0.0750580$
-instead of 0.0750058 and a diffusion $k$ 15.3~pcm lower. Only the solver
-comparison matters here, not the absolute $k$.
+operator applications. The BIBLIS rows use FEMFFUSION's cross sections
+(\code{xs="femffusion"}); only the solver comparison matters here, not the
+absolute $k$. All solves run on the shared steady driver
+(\code{garnet/\_eigen\_driver.py}).
 \tablefile{outer.tex}
 
 \fig{outer_history.pdf}{1.0}{Outer-iteration histories (iteration counts in
@@ -101,13 +99,12 @@ Angular ladder on the 1D BWR-like slab (Rahnema--Nichita), reflective:
 \section{Caveats found while preparing this report}
 
 \begin{itemize}
-\item \textbf{SDP$_3$ outer count on IAEA-3D.} With tight tolerances
-  ($\code{tol\_k}=10^{-11}$) the default power + Anderson iteration takes
-  \sdpPlainOuters{} outers (\sdpPlainSec~s) against \spThreeOuters{} for SP$_3$
-  and \sdpShiftOuters{} with the Wielandt shift. The eigenvalue agrees, but the
-  count suggests the Anderson history is again degraded by the non-symmetric
-  inner solves at tight tolerance (the effect \code{test\_solver\_convergence.py}
-  guards on BIBLIS at the default tolerance only).
+\item \textbf{SDP$_3$ outer count on IAEA-3D: resolved.} The 4 December
+  edition of this report needed 1434 outers (25~s) with the default power +
+  Anderson iteration at $\code{tol\_k}=10^{-11}$, probably because Anderson mixing
+  broke down on the non-symmetric inner solves (not isolated). The same case now takes
+  \sdpPlainOuters{} outers, like SP$_3$ (\spThreeOuters), and
+  \sdpShiftOuters{} with the Wielandt shift, with the same eigenvalue.
 \item \textbf{Adjoint power iteration} on IAEA-3D takes \adjPlainOuters{} outers
   against \fwdPlainOuters{} forward (the adjoint runs without Anderson); the
   fixed Wielandt shift needs \adjFixedOuters{}, the adaptive one \adjAdaptOuters.
@@ -115,13 +112,11 @@ Angular ladder on the 1D BWR-like slab (Rahnema--Nichita), reflective:
   plain iteration ends \upPlainDk{} from the tight $k$, and the fixed shift
   \upShiftDk{} (adaptive \upAdaptDk). The test asserts only that the shifted
   solve is within $10^{-7}$; it does not show the plain solve failing it.
-\item \textbf{Duplicate dense-adjoint cases.} These nominally different
-  configurations produce bit-identical dense eigenvalues and importances, so
-  they test one configuration each: \dupGroups. The ``vacuum'' cases
-  equal the Marshak ones, so after the coupled-Marshak default the per-moment
-  Robin SDP$_2$/SDP$_3$ vacuum is no longer exercised by
-  \code{test\_sdpn\_adjoint.py}; bit-identical results suggest the
-  \code{symmetrize} switch is not either (to be checked).
+\item \textbf{Duplicate dense-adjoint cases.} These configurations give the
+  same dense eigenvalue: \dupGroups. They differ only in the solver
+  path (symmetrized or plain block, preconditioner), so agreement is what they
+  test. The ``vacuum'' cases now ask for the per-moment Robin condition and no
+  longer coincide with the Marshak ones.
 \item \textbf{Neumann preconditioning on CPU} cuts iterations but not time:
   degree 3 takes \polynTimeRatio$\times$ the Jacobi CG wall time here (the
   intended gain is on the GPU).
@@ -131,7 +126,7 @@ Angular ladder on the 1D BWR-like slab (Rahnema--Nichita), reflective:
 
 \section*{Reproducibility}
 
-Data computed on \runDate{} at commit \code{\runCommit} (CPU, one thread).
+Data computed on \runDate{} at commit \code{\runCommit} (CPU, one thread); the perturbation cases on 31 December 2026 at \code{c37b725}, with the published HP-MR geometry.
 From this directory: \code{make data} reruns the cases, \code{make} rebuilds
 figures, tables and this PDF from \code{data/}. Tests covered:
 \code{tests/verification/test\_wielandt.py}, \code{test\_solver\_convergence.py},

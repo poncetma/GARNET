@@ -2,7 +2,33 @@
 
 # 2D HP-MR quasi-static CPU benchmark
 
-## Current-code rerun, 4 December 2026
+## Published geometry, 31 December 2026
+
+Same script and options (`--refine 3`, 2 groups) on commit `c37b725`, where the
+HP-MR has its published geometry (air in the central cell and around the
+drums). Whole matrix 76.7 s. Records: files with `-2026-12-31`. The PDF shows this run
+and compares it with that of 4 December.
+
+| Case | Method | Dynamic [s] | Speedup | Max power error | Shape updates | Fallbacks |
+|---|---|---:|---:|---:|---:|---:|
+| Slow | Full diffusion | 9.49 | 1.00x | – | 0 | 0 |
+|  | Adiabatic QS | 3.02 | 3.14x | 1.23% | 12 | 0 |
+|  | Time-dependent IQS | 3.22 | 2.95x | 0.41% | 12 | 0 |
+|  | Guarded IQS | 3.06 | 3.10x | 0.57% | 13 | 0 |
+| Fast | Full diffusion | 9.46 | 1.00x | – | 0 | 0 |
+|  | Adiabatic QS | 3.05 | 3.10x | 6.68% | 12 | 0 |
+|  | Time-dependent IQS | 2.62 | 3.61x | 2.56% | 12 | 0 |
+|  | Guarded IQS | 3.07 | 3.08x | 0.74% | 16 | 0 |
+| Asymmetric | Full diffusion | 15.99 | 1.00x | – | 0 | 0 |
+|  | Adiabatic QS | 4.37 | 3.66x | 4.09% | 12 | 0 |
+|  | Time-dependent IQS | 4.07 | 3.93x | 1.71% | 12 | 0 |
+|  | Guarded IQS | 5.96 | 2.68x | 0.98% | 18 | 0 |
+
+The ranking in accuracy is that of 4 December. Plain IQS now costs about as much as
+adiabatic QS, and no case needs a full-diffusion fallback (largest residual
+0.0196, limit 0.020).
+
+## Rerun in the former geometry, 4 December 2026
 
 Same script and options (`--refine 3`, 2 groups), run on commit `97b1fa6`
 plus the uncommitted transient follow-ups in `garnet/transient.py`
@@ -14,7 +40,7 @@ model as in August (i5-1145G7, WSL2, capped to 3 cores, one process,
 `summary-2026-12-04.csv`, `histories-2026-12-04.csv`,
 `metadata-2026-12-04.json`, `provenance-2026-12-04.json`,
 `run-2026-12-04.log`, `histories-2026-12-04.png`, `tradeoffs-2026-12-04.png`.
-The rendered PDF uses these; the August files below are kept unchanged.
+The August files below are kept unchanged.
 
 | Case | Method | Dynamic [s] | Speedup | Max power error | Peak bias | Final shape L2 | Shape updates | Fallbacks | Adjoints | Predictor disagr. |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|

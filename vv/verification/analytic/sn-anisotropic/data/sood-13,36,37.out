@@ -1,0 +1,37 @@
+LA-13511 analytic criticality set, triangular S_N (corner scb), device gpu
+
+problem 13 Ua-1-0-CY: cylinder, r_c = 5.284935 cm, scattering order 0
+  cells    16 (    528 triangles) quad (4, 16): k - 1 =     -3.21 pcm, outers 9, converged True [2 s]
+  cells    32 (   1954 triangles) quad (4, 16): k - 1 =    -30.98 pcm, outers 9, converged True [1 s]
+  cells    64 (   7602 triangles) quad (4, 16): k - 1 =    -28.84 pcm, outers 10, converged True [1 s]
+  cells   128 (  30120 triangles) quad (4, 16): k - 1 =    -23.32 pcm, outers 10, converged True [3 s]
+  cells   256 ( 119799 triangles) quad (4, 16): k - 1 =    -20.89 pcm, outers 9, converged True [9 s]
+  observed order 1.18, Richardson mesh limit at (4, 16): -18.97 pcm
+  cells   256 quad (8, 32): k - 1 =     -3.58 pcm [29 s]
+  cells   256 quad (12, 48): k - 1 =     -2.14 pcm [64 s]
+
+problem 36 Ua-1-1-CY: cylinder, r_c = 5.514296811 cm, scattering order 1
+  cells    16 (    528 triangles) quad (4, 16): k - 1 =    -30.70 pcm, outers 9, converged True [0 s]
+  cells    32 (   1954 triangles) quad (4, 16): k - 1 =    -40.66 pcm, outers 8, converged True [1 s]
+  cells    64 (   7602 triangles) quad (4, 16): k - 1 =    -32.73 pcm, outers 10, converged True [1 s]
+  cells   128 (  30120 triangles) quad (4, 16): k - 1 =    -25.07 pcm, outers 10, converged True [3 s]
+  cells   256 ( 119775 triangles) quad (4, 16): k - 1 =    -21.98 pcm, outers 10, converged True [9 s]
+  observed order 1.31, Richardson mesh limit at (4, 16): -19.90 pcm
+  cells   256 quad (8, 32): k - 1 =     -4.08 pcm [29 s]
+  cells   256 quad (12, 48): k - 1 =     -2.56 pcm [65 s]
+
+problem 37 Ub-1-1-CY: cylinder, r_c = 6.940205668 cm, scattering order 1
+  cells    16 (    528 triangles) quad (4, 16): k - 1 =   -227.22 pcm, outers 9, converged True [1 s]
+  cells    32 (   1954 triangles) quad (4, 16): k - 1 =   -111.23 pcm, outers 9, converged True [1 s]
+  cells    64 (   7602 triangles) quad (4, 16): k - 1 =    -61.97 pcm, outers 9, converged True [2 s]
+  cells   128 (  30120 triangles) quad (4, 16): k - 1 =    -38.55 pcm, outers 9, converged True [3 s]
+  cells   256 ( 119773 triangles) quad (4, 16): k - 1 =    -30.26 pcm, outers 10, converged True [10 s]
+  observed order 1.50, Richardson mesh limit at (4, 16): -25.71 pcm
+  cells   256 quad (8, 32): k - 1 =     -7.52 pcm [32 s]
+  cells   256 quad (12, 48): k - 1 =     -5.48 pcm [73 s]
+
+summary: k - 1 in pcm (finest mesh at (4, 16); mesh limit by Richardson; quadrature effect (12, 48) - (4, 16) on the finest mesh; their sum)
+ problem   identifier  P    finest  order  mesh lim     quad  estimate
+      13    Ua-1-0-CY  0    -20.89   1.18    -18.97   +18.75     -0.22
+      36    Ua-1-1-CY  1    -21.98   1.31    -19.90   +19.43     -0.48
+      37    Ub-1-1-CY  1    -30.26   1.50    -25.71   +24.78     -0.93

@@ -3,38 +3,38 @@
 \hline
 problem & outer scheme & $k$ & $|\Delta k|$ & $|\Delta\hat\phi|_\infty$ & outers & FGMRES & inners & CPU (s) &  \\
 \hline
-IAEA-3D diffusion, forward & power + Anderson & 1.032296682 & ref. &  & 77 &  & 362 & 0.3 &  \\
- & Wielandt 0.1, fixed & 1.032296682 & $2\times10^{-11}$ & $9\times10^{-10}$ & 22 & 129 & 456 & 0.4 &  \\
- & Wielandt 0.1, adaptive & 1.032296682 & $9\times10^{-12}$ & $1\times10^{-9}$ & 28 & 158 & 546 & 0.5 &  \\
-IAEA-3D diffusion, adjoint & power + Anderson & 1.032296682 & ref. &  & 1713 &  & 12564 & 7.8 &  \\
- & Wielandt 0.1, fixed & 1.032296682 & $6\times10^{-10}$ & $2\times10^{-8}$ & 300 & 783 & 2267 & 2.6 &  \\
- & Wielandt 0.1, adaptive & 1.032296682 & $6\times10^{-10}$ & $2\times10^{-8}$ & 49 & 443 & 1337 & 1.5 &  \\
-IAEA-3D SP$_3$ & power + Anderson & 1.032771452 & ref. &  & 75 &  & 489 & 0.7 &  \\
- & Wielandt 0.1, fixed & 1.032771452 & $7\times10^{-12}$ & $1\times10^{-9}$ & 25 & 151 & 724 & 1.4 &  \\
-IAEA-3D SP$_5$ & power + Anderson & 1.032772771 & ref. &  & 72 &  & 674 & 1.1 &  \\
- & Wielandt 0.1, fixed & 1.032772770 & $1\times10^{-10}$ & $1\times10^{-9}$ & 23 & 149 & 902 & 1.8 &  \\
-IAEA-3D SDP$_3$ & power + Anderson & 1.032772778 & ref. &  & 1434 &  & 7671 & 25.0 &  \\
- & Wielandt 0.1, fixed & 1.032772778 & $2\times10^{-12}$ & $7\times10^{-11}$ & 24 & 156 & 1229 & 4.9 &  \\
- & adjoint, Wielandt 0.1 & 1.032772778 & $2\times10^{-15}$ & $2\times10^{-2}$ & 312 & 833 & 4844 & 23.7 &  \\
-3-group upscatter core & power + Anderson, tight & 0.875650846 & ref. &  & 27 &  & 320 & 0.0 &  \\
- & power + Anderson, default tol & 0.875650933 & $9\times10^{-8}$ & $5\times10^{-8}$ & 15 &  & 192 & 0.0 &  \\
+IAEA-3D diffusion, forward & power + Anderson & 1.032296754 & ref. &  & 83 &  & 395 & 0.2 &  \\
+ & Wielandt 0.1, fixed & 1.032296754 & $2\times10^{-12}$ & $1\times10^{-11}$ & 24 & 143 & 495 & 0.2 &  \\
+ & Wielandt 0.1, adaptive & 1.032296754 & $1\times10^{-12}$ & $8\times10^{-12}$ & 30 & 172 & 593 & 0.2 &  \\
+IAEA-3D diffusion, adjoint & power + Anderson & 1.032296753 & ref. &  & 1713 &  & 12562 & 1.8 &  \\
+ & Wielandt 0.1, fixed & 1.032296754 & $6\times10^{-10}$ & $2\times10^{-8}$ & 294 & 763 & 2219 & 0.7 &  \\
+ & Wielandt 0.1, adaptive & 1.032296754 & $6\times10^{-10}$ & $2\times10^{-8}$ & 48 & 437 & 1318 & 0.4 &  \\
+IAEA-3D SP$_3$ & power + Anderson & 1.032771257 & ref. &  & 78 &  & 505 & 0.3 &  \\
+ & Wielandt 0.1, fixed & 1.032771257 & $2\times10^{-12}$ & $2\times10^{-11}$ & 22 & 130 & 598 & 0.3 &  \\
+IAEA-3D SP$_5$ & power + Anderson & 1.032772841 & ref. &  & 79 &  & 770 & 0.4 &  \\
+ & Wielandt 0.1, fixed & 1.032772841 & $8\times10^{-13}$ & $2\times10^{-11}$ & 22 & 144 & 877 & 0.5 &  \\
+IAEA-3D SDP$_3$ & power + Anderson & 1.032772849 & ref. &  & 81 &  & 771 & 0.7 &  \\
+ & Wielandt 0.1, fixed & 1.032772849 & $2\times10^{-13}$ & $3\times10^{-11}$ & 23 & 143 & 1100 & 1.1 &  \\
+ & adjoint, Wielandt 0.1 & 1.032772849 & $5\times10^{-13}$ & $2\times10^{-2}$ & 284 & 778 & 4706 & 4.9 &  \\
+3-group upscatter core & power + Anderson, tight & 0.875650846 & ref. &  & 28 &  & 302 & 0.0 &  \\
+ & power + Anderson, default tol & 0.875650874 & $3\times10^{-8}$ & $5\times10^{-9}$ & 19 &  & 217 & 0.0 &  \\
  & Wielandt 0.3 fixed, default tol & 0.875650925 & $8\times10^{-8}$ & $5\times10^{-9}$ & 8 & 21 & 271 & 0.0 &  \\
- & Wielandt 0.3 fixed, tight & 0.875650846 & $7\times10^{-12}$ & $1\times10^{-11}$ & 13 & 36 & 462 & 0.1 &  \\
- & Wielandt 0.3 adaptive, default tol & 0.875650841 & $5\times10^{-9}$ & $5\times10^{-9}$ & 8 & 26 & 334 & 0.1 &  \\
- & Wielandt 0.3 adaptive, tight & 0.875650846 & $9\times10^{-12}$ & $1\times10^{-11}$ & 12 & 45 & 573 & 0.1 &  \\
-upscatter, tri prisms, forward & power + Anderson & 0.617217522 & ref. &  & 25 &  & 401 & 0.1 &  \\
- & Wielandt 0.3, fixed & 0.617217522 & $2\times10^{-12}$ & $6\times10^{-13}$ & 11 & 26 & 493 & 0.1 &  \\
-upscatter, tri prisms, adjoint & power + Anderson & 0.617217522 & ref. &  & 53 &  & 829 & 0.1 &  \\
- & Wielandt 0.3, fixed & 0.617217522 & $2\times10^{-11}$ & $6\times10^{-12}$ & 12 & 33 & 655 & 0.1 &  \\
-r-z cylinder & power + Anderson & 1.105106019 & ref. &  & 34 &  & 149 & 0.0 &  \\
- & Wielandt 0.2, fixed & 1.105106019 & $4\times10^{-12}$ & $2\times10^{-11}$ & 16 &  & 229 & 0.0 &  \\
-bare $24^3$ box, vacuum & power (Anderson depth 1) & 1.157563134 & ref. &  & 83 &  & 492 & 0.4 &  \\
- & Anderson depth 2 & 1.157563139 & $5\times10^{-9}$ & $8\times10^{-10}$ & 37 &  & 314 & 0.3 &  \\
- & Anderson depth 4 & 1.157563134 & $2\times10^{-10}$ & $9\times10^{-11}$ & 22 &  & 221 & 0.2 &  \\
- & Anderson depth 8 & 1.157563135 & $8\times10^{-10}$ & $2\times10^{-10}$ & 22 &  & 241 & 0.2 &  \\
-BIBLIS SDP$_3$ (non-symmetric, FEMFFUSION data) & GMRES, tight & 1.029376484 & ref. &  & 37 &  & 359 & 0.4 &  \\
- & default (GMRES) & 1.029376504 & $2\times10^{-8}$ & $9\times10^{-7}$ & 30 &  & 290 & 0.5 &  \\
- & BiCGStab & 1.029376464 & $2\times10^{-8}$ & $7\times10^{-7}$ & 28 &  & 545 & 0.5 &  \\
+ & Wielandt 0.3 fixed, tight & 0.875650846 & $2\times10^{-12}$ & $8\times10^{-12}$ & 13 & 36 & 463 & 0.0 &  \\
+ & Wielandt 0.3 adaptive, default tol & 0.875650842 & $4\times10^{-9}$ & $5\times10^{-9}$ & 8 & 26 & 335 & 0.0 &  \\
+ & Wielandt 0.3 adaptive, tight & 0.875650846 & $6\times10^{-13}$ & $8\times10^{-12}$ & 12 & 45 & 572 & 0.0 &  \\
+upscatter, tri prisms, forward & power + Anderson & 0.617217522 & ref. &  & 24 &  & 373 & 0.0 &  \\
+ & Wielandt 0.3, fixed & 0.617217522 & $1\times10^{-11}$ & $3\times10^{-12}$ & 11 & 26 & 493 & 0.0 &  \\
+upscatter, tri prisms, adjoint & power + Anderson & 0.617217522 & ref. &  & 53 &  & 829 & 0.0 &  \\
+ & Wielandt 0.3, fixed & 0.617217522 & $2\times10^{-11}$ & $6\times10^{-12}$ & 12 & 33 & 655 & 0.0 &  \\
+r-z cylinder & power + Anderson & 1.105106019 & ref. &  & 32 &  & 142 & 0.0 &  \\
+ & Wielandt 0.2, fixed & 1.105106019 & $5\times10^{-12}$ & $1\times10^{-11}$ & 16 &  & 229 & 0.0 &  \\
+bare $24^3$ box, vacuum & power (Anderson depth 1) & 1.157563133 & ref. &  & 82 &  & 489 & 0.1 &  \\
+ & Anderson depth 2 & 1.157563135 & $1\times10^{-9}$ & $3\times10^{-10}$ & 42 &  & 350 & 0.1 &  \\
+ & Anderson depth 4 & 1.157563135 & $2\times10^{-9}$ & $4\times10^{-10}$ & 25 &  & 246 & 0.1 &  \\
+ & Anderson depth 8 & 1.157563135 & $1\times10^{-9}$ & $2\times10^{-10}$ & 24 &  & 256 & 0.1 &  \\
+BIBLIS SDP$_3$ (non-symmetric, FEMFFUSION data) & GMRES, tight & 1.029376484 & ref. &  & 47 &  & 614 & 0.2 &  \\
+ & default (GMRES) & 1.029376485 & $2\times10^{-9}$ & $2\times10^{-8}$ & 41 &  & 522 & 0.2 &  \\
+ & BiCGStab & 1.029376482 & $1\times10^{-9}$ & $3\times10^{-8}$ & 37 &  & 752 & 0.2 &  \\
 \hline
 \end{tabular}
 }

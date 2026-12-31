@@ -2,11 +2,11 @@
 
     MPLCONFIGDIR=/tmp/garnet-matplotlib python make_figures.py
 
-Reads only the stored records; nothing is recomputed. Current-code rerun
-(4 December 2026): summary-2026-12-04.csv, histories-2026-12-04.csv,
-metadata-2026-12-04.json, provenance-2026-12-04.json. The original 11 August
-2026 record (summary.csv, metadata.json) is kept and read for the
-old-vs-new comparison table and the hollow markers of the trade-off plot.
+Reads only the stored records; nothing is recomputed: summary-, histories-,
+metadata- and provenance-DATE of the current run (published HP-MR geometry)
+and, for the comparison, summary- and metadata- of 4 December 2026 (former
+geometry). The records of 11 August 2026 (no date in their names) are kept and
+described in the README.
 """
 
 from __future__ import annotations
@@ -24,13 +24,13 @@ from vvtools import plt  # noqa: E402
 
 R = vv.Report(__file__)
 ROOT = R.root
-NEW = "2026-12-04"
+NEW, FORMER = "2026-12-31", "2026-12-04"
 SUM = list(csv.DictReader(open(ROOT / f"summary-{NEW}.csv")))
 HIST = list(csv.DictReader(open(ROOT / f"histories-{NEW}.csv")))
 META = json.loads((ROOT / f"metadata-{NEW}.json").read_text())
 PROV = json.loads((ROOT / f"provenance-{NEW}.json").read_text())
-OLD = list(csv.DictReader(open(ROOT / "summary.csv")))
-OLD_META = json.loads((ROOT / "metadata.json").read_text())
+OLD = list(csv.DictReader(open(ROOT / f"summary-{FORMER}.csv")))
+OLD_META = json.loads((ROOT / f"metadata-{FORMER}.json").read_text())
 CASES = [c["name"] for c in META["cases"]]
 LAB = {c["name"]: c["label"] for c in META["cases"]}
 MODES = ("full", "adiabatic", "iqs", "guarded_iqs")
@@ -58,7 +58,7 @@ for c in META["cases"]:
                  f"{c['dt']:g} / {c['dt_thermal']:g} / {c['shape_dt']:g}", f"{c['n_frames']}",
                  f"{c['active_cells']}"])
 R.table("cases.tex", "|l|r|r|r|l|r|r|r|",
-        ["case", "worth, pcm (\\$)", "Aug.\\ worth", "$k_0$ now / Aug.", "drum ramp", "fine / thermal / shape $\\Delta t$ (s)",
+        ["case", "worth, pcm (\\$)", "4 Dec.\\ worth", "$k_0$ now / 4 Dec.", "drum ramp", "fine / thermal / shape $\\Delta t$ (s)",
          "frames", "cells"], rows)
 
 rows = []
@@ -95,7 +95,7 @@ R.table("guard.tex", "|l|r|", ["guarded-IQS control", "value"],
          ["adjoint maximum age (corrections)", f"{g['adjoint_every']}"],
          ["adjoint early-refresh residual", f"{g['adjoint_residual_tol']:g}"]])
 
-# old (11 Aug 2026) vs new (4 Dec 2026), same script and options
+# former against published geometry, same script and options
 rows = []
 for case in CASES:
     for m in MODES:
@@ -191,14 +191,14 @@ for case in CASES:
         ax.annotate("", (sp[case][m], er[case][m]), (spo[case][m], ero[case][m]),
                     arrowprops=dict(arrowstyle="->", color=MCOL[m], lw=0.6, alpha=0.5))
 ax.plot([], [], "o", color="0.4", label="now (filled)")
-ax.plot([], [], "o", color="0.4", mfc="none", label="11 Aug. (hollow)")
+ax.plot([], [], "o", color="0.4", mfc="none", label="4 Dec. (hollow)")
 for m in MODES[1:]:
     ax.plot([], [], "o", color=MCOL[m], label=MLAB[m])
 for case in CASES:
     ax.plot([], [], mk[case], color="0.4", label=LAB[case])
 ax.axvline(1.0, color="k", lw=0.6, ls=":")
 ax.set(xlabel="dynamic speedup vs full diffusion", ylabel="max power-history error (%)",
-       ylim=(0, None), title="Speed / accuracy, 11 Aug. $\\to$ 4 Dec. 2026 (CPU, 2 groups)")
+       ylim=(0, None), title="Speed and accuracy, 4 and 31 December 2026 (CPU, 2 groups)")
 ax.legend(fontsize=6.5, ncol=2)
 R.save_fig(fig, "tradeoffs")
 print("figures and tables written")

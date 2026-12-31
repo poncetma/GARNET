@@ -6,8 +6,7 @@
 \title{\textbf{Quasi-Static Acceleration on the 2D HP-MR}\\
 \large Adiabatic QS, IQS and guarded IQS against full transient diffusion (CPU)}
 \author{\garnet{} benchmark record}
-\date{Rerun \runDate{} (commit \code{\runCommit} plus uncommitted transient
-follow-ups); original record 11 August 2026; rendered 4 December 2026}
+\date{\runDate{} (commit \code{\runCommit}); former editions 11 August and 4 December 2026}
 
 \begin{document}
 \sloppy
@@ -16,73 +15,25 @@ follow-ups); original record 11 August 2026; rendered 4 December 2026}
 
 \section*{Summary}
 
-Current-code rerun of the 11 August 2026 matrix with the same script and
-options (\code{--refine 3}, 2 groups); the August record is kept beside it and
-compared in Section~\ref{sec:compare}.
+Three drum ramps of the 2-D HP-MR in its published geometry (air in the central
+cell and around the drums), refine 3, 2 groups. The errors are against each
+case's own full diffusion.
 
 \begin{itemize}
-\item \textbf{Speed.} Adiabatic QS: \adiaMin--\adiaMax$\times$ dynamic speedup;
-  time-dependent IQS: \iqsMin--\iqsMax$\times$; guarded IQS: \guardSp$\times$
-  (slow / fast / asymmetric). All approximations: \newSpMin--\newSpMax$\times$
-  (August: \oldSpMin--\oldSpMax$\times$).
-\item \textbf{Accuracy.} Maximum power-history error: IQS \iqsErrs\pct{}
-  (August \iqsErrsOld\pct), adiabatic QS \adiaErrs\pct, guarded IQS
-  \guardErrs\pct{} (August \guardErrsOld\pct). All approximations:
-  \newErrMin--\newErrMax\pct{} (August \oldErrMin--\oldErrMax\pct). Plain IQS
-  is now 2--3$\times$ more accurate than adiabatic QS in power, instead of
-  equal; adiabatic QS remains the fastest.
-\item \textbf{Shape.} IQS resolves the final spatial shape
-  \shapeRatioMin--\shapeRatioMax{} times more accurately than adiabatic QS.
+\item \textbf{Speed.} Every quasi-static method is about three times faster than full
+  diffusion: adiabatic QS \adiaMin--\adiaMax$\times$, time-dependent IQS
+  \iqsMin--\iqsMax$\times$, guarded IQS \guardSp$\times$ (slow / fast / asymmetric).
+\item \textbf{Power.} Largest error over the history: adiabatic QS \adiaErrs\pct, IQS
+  \iqsErrs\pct, guarded IQS \guardErrs\pct. Guarded IQS is the most accurate on the
+  fast and the asymmetric ramp, plain IQS on the slow one.
+\item \textbf{Shape.} IQS gives the final spatial shape
+  \shapeRatioMin--\shapeRatioMax{} times more accurately than adiabatic QS, at about the
+  same cost.
+\item \textbf{Guard.} No case needed a full-diffusion fallback: the largest shape
+  residual was 0.0196, just below the limit of 0.020.
 \end{itemize}
-
-\textbf{What changed since the August record} (the cost changes not separated by bisection):
-\begin{enumerate}
-\item \textbf{The problem itself.} The cold static state and drum worth of
-  the 2-group HP-MR changed: $k_0$ \kOld{} $\to$ \kNew, symmetric worth
-  \worthOld{} $\to$ \worthNew~pcm, asymmetric \worthAsyOld{} $\to$
-  \worthAsyNew~pcm, so peak powers are lower (Table~\ref{tab:cmp}).
-  The whole change comes from commit \code{aa266f7} (29 October 2026, the
-  code-audit fixes), and within it from \code{garnet/benchmarks/hpmr.py}
-  alone: the polar drum's absorber area fractions, estimated before by
-  barycentric sub-sampling (\code{samples}=10, 66 points per cell, which
-  biased the absorber area by $-17$ to $+4$\pct{}), are computed exactly by
-  triangle/annular-sector intersection (audit table row ``Drum absorber area
-  fractions were biased''). Checked on 4 December 2026 by solving the
-  benchmark's cold frames (refine 3, 90\textdegree{} and 95\textdegree{})
-  with the \code{garnet/} trees of each commit: \code{6905c0c} (the August
-  benchmark commit), \code{e09eeba} and \code{fad793a} give
-  $k_0 = 1.015632$ and 204.7~pcm, \code{aa266f7}, \code{dd03736} and
-  \code{3f056c5} give 1.016040 and 164.6~pcm, and \code{aa266f7} with
-  \code{fad793a}'s \code{hpmr.py} gives the old values back. The later
-  SPH/drum commits (\code{3f056c5}--\code{9c73eda}) and the solver fixes
-  of \code{aa266f7} do not move them. Old and new are therefore not the same transient: only
-  method-relative metrics (speedup, error against the run's own full
-  diffusion) are comparable, and only loosely.
-\item \textbf{Full-diffusion reference cost.} Its dynamic time went
-  \fullTimes~s and its inner iterations rose by \fullInnerRatio$\times$
-  (slow / fast / asymmetric), consistent with audit O12 (October 2026: the
-  fixed-point step no longer stops early) and possibly the 4 December
-  amplitude-target scaling (commits 8832b1f and eac961a); not
-  separated. Same CPU model (Intel Core i5-1145G7) as in August; the rerun
-  process got 96\pct{} of one core (153~s user of 159~s wall), so the time
-  increase is mostly work, not contention. \textbf{Most of the higher speedups
-  come from this costlier (and tighter) reference}, not from cheaper
-  approximations: IQS and guarded-IQS inner iterations also rose
-  1.5--1.8$\times$.
-\item \textbf{IQS predictor--corrector} (October 2026 audit): the
-  corrector's amplitude-predictor disagreement fell from 2.5--12.9\pct{} to
-  0.1--0.4\pct{} and plain IQS's maximum power error fell 2--9$\times$.
-\end{enumerate}
-\textbf{Conclusions that no longer hold:} ``plain IQS has nearly the same
-maximum power error as adiabatic QS'' (it is now 2--3$\times$ smaller);
-``guarded IQS on the asymmetric case is no faster than full diffusion'' (now
-2.6$\times$, with the same single hard fallback, because the reference is
-3.6$\times$ costlier); on the slow ramp guarded IQS (0.56\pct) is now slightly
-less accurate than plain IQS (0.40\pct). Still holding: adiabatic QS is the
-fastest; IQS gives a much better final shape; guarded IQS is the most accurate
-on the fast and asymmetric ramps. Two-group illustrative HP-MR data: suitable
-for algorithm comparison, not for predictive safety claims. Single run per
-configuration on a shared laptop; times are indicative.
+Two-group illustrative data: for comparing algorithms, not for predictions. One run
+per configuration on a laptop; the times are indicative.
 
 \section{Cases}
 
@@ -98,8 +49,7 @@ delayed neutrons, conduction and Doppler feedback; 120 fine neutron steps and
 
 Dynamic time excludes the common coupled steady state and includes IQS
 initialisation and adjoint work. Intel Core i5-1145G7 (WSL2, capped to 3
-cores, one process, one thread), CPU backend, whole matrix \totalSeconds~s
-(August: \oldTotalSeconds~s on the same CPU model).
+cores, one process, one thread), CPU backend, whole matrix \totalSeconds~s.
 
 \tablefile{performance.tex}
 
@@ -117,33 +67,38 @@ at each scheduled shape update; guarded IQS adds updates where the residual or
 predictor tolerance is exceeded.}{fig:hist}
 
 \fig{tradeoffs.pdf}{0.6}{Speedup against maximum power-history error: now
-(filled) and 11 August 2026 (hollow, arrows to now). The problem's worth also
-changed between the two (Section~\ref{sec:compare}).}{fig:trade}
+(filled) and 4 December 2026 in the former geometry (hollow, arrows to now).}{fig:trade}
 
-\section{Old (11 August 2026) against new (4 December 2026)}\label{sec:compare}
+\section{Former geometry (4 December 2026) against published}\label{sec:compare}
 
-Same script, options and cases. Every cell is ``11 August / 4 December''.
-Error column: maximum power-history error
-against each run's own full diffusion. Inner iterations: neutron inner
-iterations for full diffusion, IQS shape-solve inner iterations otherwise.
+Same script, options and cases. Every cell is ``4 December / now''. Error column: largest
+power-history error against each run's own full diffusion. Inner iterations: neutron inner
+iterations for full diffusion, those of the IQS shape solves otherwise.
 
 \begin{table}[ht]\centering\resizebox{\ifdim\width>\textwidth\textwidth\else\width\fi}{!}{\input{tables/compare}}
-\caption{Old against new, per case and method.}\label{tab:cmp}\end{table}
+\caption{Former against published geometry, per case and method.}\label{tab:cmp}\end{table}
+
+\begin{itemize}
+\item \textbf{The core.} $k_0$ \kOld{} $\to$ \kNew, symmetric worth \worthOld{} $\to$
+  \worthNew~pcm, asymmetric \worthAsyOld{} $\to$ \worthAsyNew~pcm: the transients are
+  similar, but not the same.
+\item \textbf{The reference.} Full diffusion takes \fullTimes~s, with \fullInnerRatio{} times the
+  inner iterations. Its time steps are solved monolithically by default since late December;
+  geometry and solver changed together, so their shares are not separated. The cheaper
+  reference is why the speed-up of adiabatic QS on the asymmetric ramp fell.
+\item \textbf{The methods.} Their errors are of the same size as before, and their ranking in
+  accuracy is unchanged. Plain IQS now costs about as much as adiabatic QS.
+\item \textbf{The fallback.} The asymmetric case had one in the former geometry. The script
+  now asks for at least one shape update requested by the guard instead; the fallback itself
+  is tested in \code{tests/verification/test\_quasistatic.py}.
+\end{itemize}
 
 \section*{Reproducibility}
 
-Current records (this report): \code{summary-2026-12-04.csv},
-\code{histories-2026-12-04.csv}, \code{metadata-2026-12-04.json},
-\code{provenance-2026-12-04.json} (commit, host, library versions, the note
-``plus uncommitted transient follow-ups''; these and the other uncommitted
-\code{garnet/} changes were committed minutes after the run as
-\code{eac961a}../..\code{409c1e3}, so the code equals \code{409c1e3}), \code{run-2026-12-04.log} and the
-script's own PNGs with the same suffix. Original August records, kept:
-\code{summary.csv}, \code{histories.csv}, \code{metadata.json},
-\code{histories.png}, \code{tradeoffs.png}. Produced by
+Records of this report: \code{summary-}, \code{histories-}, \code{metadata-},
+\code{provenance-} and \code{run-2026-12-31}; those of 4 December have that date in their names,
+those of 11 August none (pre-audit code, see the README). Produced by
 \code{PYTHONPATH=. python examples/hpmr\_quasistatic\_benchmark.py --refine 3
---output-dir <dir>} (outputs renamed with the date suffix). \code{make}
-rebuilds this PDF from the records; nothing is recomputed (there is no
-\code{make data}).
+--output-dir <dir>}. \code{make} rebuilds this PDF from the records; nothing is recomputed.
 
 \end{document}

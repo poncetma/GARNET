@@ -6,7 +6,7 @@
 \title{\textbf{Superhomogenization (SPH) Equivalence}\\
 \large Formulation checks on colorsets and the HP-MR core}
 \author{\garnet{} V\&V report}
-\date{4 December 2026}
+\date{31 December 2026}
 
 \begin{document}
 \sloppy
@@ -57,7 +57,8 @@ The JFNK and Newton fixed-$k$ solutions agree to \jfnkDiff{} in every factor.
 
 \section{HP-MR: SPH folding transport into diffusion}
 
-2-D HP-MR, exact-area (polar) drum absorber volume-mixed into the drum cells (the mix goes
+2-D HP-MR in its published geometry (air in the central cell and around the drums; the
+edition of 4 December 2026 had graphite and beryllium there), exact-area (polar) drum absorber volume-mixed into the drum cells (the mix goes
 to every solve, the homogenization and the region averages), placeholder 2-group data. Refine 4
 with all three references, SP$_3$ alone at refine 6/8/12. One SPH region per
 material (the mixed arc
@@ -68,8 +69,8 @@ $10^{-7}$.
 
 \fig{hpmr_factors.pdf}{1.0}{Left: SPH factors minus one for the corrected materials at refine 4.
 Right: the B$_4$C thermal factor against refine (SP$_3$ reference): not mesh-converged.
-The correction sits in the thermal B$_4$C factor: diffusion over-absorbs in
-the near-black arc.}{fig:hpmrmu}
+The largest corrections are in B$_4$C, thermal in both states and with the drums out also
+fast: diffusion over-absorbs in the near-black arc.}{fig:hpmrmu}
 
 \section{SPH with boundary discontinuity factors}
 

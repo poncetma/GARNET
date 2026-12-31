@@ -28,7 +28,7 @@
 \title{\textbf{Godiva with \genfoam's S$_N$ Data}\\
 \large \garnet{} 1D and 3D discrete ordinates against the \genfoam{} Godiva\_SN tutorial}
 \author{\garnet{} verification report}
-\date{26 November 2026}
+\date{26 November 2026, revised 30 December 2026}
 
 \begin{document}
 \sloppy
@@ -47,15 +47,21 @@ in place, and explains the tutorial's value.
   solution, mesh- and angle-extrapolated, is \DataGap~pcm below the experiment.
   This is a property of the 23-group data, not of either solver.
 \item \textbf{3D prisms agree.} \garnet's 3D triangular-prism S$_N$ with P2
-  scattering, extrapolated over five meshes (12,216 to 501,906 prisms),
+  scattering, extrapolated over five meshes (12,216 to 293,328 prisms),
   gives $k = \kThreeD \pm 0.000\kThreeDspread$. That matches the 1D value
   within the spread of the extrapolation fits.
+\item \textbf{Revision of 30 December 2026.} The 3D runs were repeated with the
+  corner form of simple corner balance, the default since 29 December 2026: a
+  source on every corner instead of one per prism. On the same mesh and with
+  the same directions $k$ is about seven times closer to the 1D value: $-66$
+  instead of $-448$~pcm at $h = 0.35$~cm. The mesh limit has not moved
+  ($+7$ and $+2$~pcm from the 1D value).
 \item \textbf{\genfoam's \kGenFoam{} is first-order discretization error}
   (\GenFoamGap~pcm).
   \begin{itemize}
   \item Its 32-direction quadrature integrates the P2 harmonics with a
-    22\,\% error. Yet in \garnet's discretization it changes $k$ by only 1 to
-    11~pcm.
+    22\,\% error. Yet in \garnet's discretization it changes $k$ by only 16 to
+    20~pcm.
   \item \garnet's first-order upwind (step) scheme with \genfoam's
     quadrature, on prisms of the volume of \genfoam's tetrahedra, gives
     0.977 to 0.982. That brackets \kGenFoam.
@@ -153,8 +159,12 @@ number of equal shells (S$_{64}$).}
 \begin{itemize}
 \item \textbf{Spatial scheme:} simple corner balance (SCB) on six corners per
   prism, three in-plane corners times a lower and an upper half. The halves
-  are coupled through a mid-height face that carries their average.
-\item \textbf{Why six corners:} the previous three-corner prism upwinded the
+  are coupled through a mid-height face that carries their average. In the
+  corner form used here the fission, scattering and P$_L$ sources are held on
+  every corner, and the faces inside the triangle carry the mean of its three
+  corners. The first issue used the cell form: one source per prism, and the
+  average of two corners.
+\item \textbf{Why six corners} (measured with the cell form): the previous three-corner prism upwinded the
   axial faces. It was first order in $z$, and on the exactly critical Sood~14
   sphere its error fell as $1/h$ ($-5192 \to -1847$~pcm from 12 to 32 cells
   across). With six corners a slab along $z$ converges at second order, and
@@ -162,12 +172,13 @@ number of equal shells (S$_{64}$).}
 \item \textbf{Scattering:} P2, with the full real spherical-harmonic basis.
   The 2D build keeps only the $z$-even half.
 \item \textbf{Ordinates:} the product Gauss--Legendre $\times$ uniform
-  azimuthal set $8\times16$, 128 directions, exact for the harmonics to
-  $l = 4$. Polar levels are counted over the full sphere here and in the
-  record names; since 28 December 2026 \code{n\_polar} and \code{quad=} count
-  them per hemisphere, so this set is now \code{4x16}.
+  azimuthal set $4\times16$, 128 directions, exact for the harmonics to
+  $l = 4$. Polar levels are counted per hemisphere. The first issue and the
+  records in \code{data/3d-cell-form} count them over the full sphere and call
+  the same set \code{8x16}.
 \item \textbf{Outer solve:} power iteration with Anderson mixing of the
-  fission source, on one GH200 with level-scheduled sweeps.
+  fission source, on one GH200 with level-scheduled sweeps; 11--12 outer
+  iterations on every mesh.
 \end{itemize}
 
 \section{Results}
@@ -176,10 +187,14 @@ number of equal shells (S$_{64}$).}
 
 \tablefile{mesh}
 
-The error falls as $h^p$ with $p \approx 1.5$. The order is set by the blended
-curved surface, not by the transport scheme. The verified 2D Sood~13 cylinder
-on triangles, with the same blend, shows the same behaviour: $-585$~pcm at 24
-cells across, $-233$~pcm at 48.
+The last column is the first issue's result with the cell form, same meshes
+and directions. At $h = 0.25$~cm the corner-form run with 128
+directions ran out of GPU memory (96~GB); $h = 0.3$~cm takes its place.
+
+The error falls as $h^p$ with $p$ between 1.2 and 1.6, below the second order
+the corner form reaches on slabs. What is left comes from the blended prisms on
+the curved surface: the Sood cylinders with the same blend show orders of 1.2
+to 1.5 (record \code{sn-anisotropic}).
 
 The extrapolation $k(h) = k_\infty - C h^p$ depends mildly on which meshes are
 fitted:
@@ -187,13 +202,15 @@ fitted:
 \tablefile{fits}
 
 The fits give $k_\infty = \kThreeD \pm 0.000\kThreeDspread$. The 1D reference
-\kOneD{} lies inside that range. Figure~\ref{fig:kh} shows the sequence and
+\kOneD{} lies inside that range. The cell form's fits gave $0.9943 \pm 0.00014$, so the
+two forms share one limit. Figure~\ref{fig:kh} shows the sequence and
 the fit.
 
 \begin{figure}[h]
 \centering\includegraphics[width=0.85\textwidth]{k_vs_h}
-\caption{Godiva on prisms, P2, \genfoam's data. Blue: six-corner SCB with the
-$8\times16$ set, and the fit over all five meshes. Orange: the first-order step
+\caption{Godiva on prisms, P2, \genfoam's data. Blue: six-corner SCB in the
+corner form with the $4\times16$ set, and the fit over all five meshes. Green:
+the former cell form, same directions. Orange: the first-order step
 scheme with \genfoam's 32-direction set. Star: \genfoam's tutorial value,
 placed at the prism side whose volume equals its mean cell volume
 (0.016~cm$^3$).}
@@ -203,18 +220,21 @@ placed at the prism side whose volume equals its mean cell volume
 \subsection{Angular quadrature}
 
 The other ordinate sets change $k$ by the amounts below, in pcm relative to
-$8\times16$ at the same mesh. The ``P2 Gram error'' is the largest error of the
+$4\times16$ at the same mesh. The ``P2 Gram error'' is the largest error of the
 set's Gram matrix of the real harmonics up to $l = 2$.
 
 \tablefile{quad}
 
 \begin{itemize}
-\item \textbf{$16\times32$ (512 directions)} changes $k$ by $+20$ and
-  $+12$~pcm. The change shrinks with $h$, so the $8\times16$ angular error at
-  $h \to 0$ is below about 10~pcm.
+\item \textbf{$8\times32$ (512 directions)} changes $k$ by $+3$ and $+2$~pcm, so
+  the angular error of $4\times16$ is a few pcm. (In the cell form it was
+  $+20$ and $+12$~pcm at these meshes.)
 \item \textbf{\genfoam's sets} are not P2-exact. Its default set has a Gram
-  error of $4.4\times10^{-2}$ on a diagonal of $0.2$. Even so, they change $k$
-  by only $-2$ to $+11$~pcm.
+  error of $4.4\times10^{-2}$ on a diagonal of $0.2$. It raises $k$ by 16 to
+  20~pcm, and the change does not shrink with $h$: it is the set's own error.
+  Its 128-direction set changes $k$ by 1 to 2~pcm.
+\item \textbf{A finer mesh.} With \genfoam's 32 directions $h = 0.25$~cm fits in
+  memory: $k = 0.994060$, $-20$~pcm from the 1D value, in 289~s.
 \item \textbf{Why the comparison is like for like:} by the addition theorem,
   \garnet's moment form of the scattering source equals \genfoam's
   direction-pair form on any set. Running \genfoam's set in \garnet{} therefore
@@ -234,14 +254,19 @@ upwind (step) scheme with \genfoam's 32-direction set.
   resolution the first-order upwind error is 1250--1720~pcm, and \genfoam's
   \kGenFoam{} ($\GenFoamGap$~pcm) lies between the $h = 0.35$ and
   $h = 0.25$ results.
-\item \textbf{The second-order scheme is 3--4 times closer:} the six-corner
-  SCB at the same resolution is off by 450~pcm.
+\item \textbf{Corner balance is far closer.} With the same 32 directions at
+  $h = 0.35$~cm the corner form is 46~pcm below the 1D value, the step scheme
+  1722~pcm.
 \item \textbf{Not separated:} tetrahedra against prisms, \genfoam's 20
   unaccelerated power iterations, and its surface representation. These are
   differences of a few hundred pcm at most.
 \end{itemize}
 
 \section{Cost and solver findings}
+
+The timings in this section are the first issue's (cell form, 26 November 2026).
+With the corner form a solve takes about as long or less: 104~s at $h = 0.5$ and
+281~s at $h = 0.35$~cm.
 
 \begin{itemize}
 \item \textbf{CMFD drift matrices factorize slowly in 3D.} At 65,610
@@ -327,7 +352,8 @@ All commands below run from the repository root; \code{ND} is the tutorial's
 \item 1D: \code{python tools/godiva\_1d.py ND OUT}.
 \item 3D, one run per mesh on a GH200 (\code{slurm/run\_garnet\_gh.sh}):
   \code{python tools/godiva\_3d.py ND h accel=power [quad=4x16|8x32|path]
-  [scheme=scb|step] [graphs=0]}.
+  [scheme=scb|step] [graphs=0]}. The corner-form records are GH200 jobs 1498251
+  and 1501678, commit 69c7f39.
 \item This report: copy the JSON records into \code{data/3d/}, then run
   \code{make PYTHON=...} in this directory.
 \end{itemize}

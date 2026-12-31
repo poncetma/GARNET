@@ -1,0 +1,15 @@
+LA-13511 analytic criticality set, triangular S_N (corner scb), device cpu
+
+problem 71 URRa-2-1-SL: slab, r_c = 9.4916 cm, scattering order 1
+  cells    80 (    480 triangles) quad (4, 16): k - 1 =    -18.39 pcm, outers 8, converged True [7 s]  flux err interior max 0.158 %, face +4.27 / +12.78 %
+  cells   160 (    800 triangles) quad (4, 16): k - 1 =    -23.76 pcm, outers 9, converged True [2 s]  flux err interior max 0.121 %, face +2.25 / +8.10 %
+  cells   320 (   1440 triangles) quad (4, 16): k - 1 =    -25.17 pcm, outers 8, converged True [4 s]  flux err interior max 0.111 %, face +0.98 / +4.86 %
+  cells   640 (   2720 triangles) quad (4, 16): k - 1 =    -25.54 pcm, outers 8, converged True [7 s]  flux err interior max 0.109 %, face +0.36 / +2.61 %
+  cells  1280 (   5280 triangles) quad (4, 16): k - 1 =    -25.64 pcm, outers 8, converged True [14 s]  flux err interior max 0.108 %, face +0.11 / +1.25 %
+  observed order 1.93, Richardson mesh limit at (4, 16): -25.67 pcm
+  cells  1280 quad (8, 32): k - 1 =    -29.74 pcm [56 s]  flux err interior max 0.119 %, face +0.16 / +1.50 %
+  cells  1280 quad (12, 48): k - 1 =    -34.37 pcm [122 s]  flux err interior max 0.132 %, face +0.05 / +1.00 %
+
+summary: k - 1 in pcm (finest mesh at (4, 16); mesh limit by Richardson; quadrature effect (12, 48) - (4, 16) on the finest mesh; their sum)
+ problem   identifier  P    finest  order  mesh lim     quad  estimate
+      71  URRa-2-1-SL  1    -25.64   1.93    -25.67    -8.73    -34.40

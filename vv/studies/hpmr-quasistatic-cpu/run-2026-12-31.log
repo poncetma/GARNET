@@ -1,0 +1,26 @@
+HP-MR quasi-static CPU benchmark: refine=3, groups=2
+
+[Slow symmetric] building 17 cached drum frames
+  cold static worth: +168.5 pcm (+0.259 $)
+  Full diffusion          9.95 s; peak=1.6409; dPmax=0.000%; fallbacks=0
+  Adiabatic QS            3.45 s; peak=1.6383; dPmax=1.227%; fallbacks=0
+  Time-dependent IQS      3.67 s; peak=1.6415; dPmax=0.407%; fallbacks=0
+  Guarded IQS             3.54 s; peak=1.6416; dPmax=0.569%; fallbacks=0
+
+[Fast symmetric] building 11 cached drum frames
+  cold static worth: +168.5 pcm (+0.259 $)
+  Full diffusion          9.90 s; peak=1.4632; dPmax=0.000%; fallbacks=0
+  Adiabatic QS            3.50 s; peak=1.4619; dPmax=6.684%; fallbacks=0
+  Time-dependent IQS      3.09 s; peak=1.4636; dPmax=2.560%; fallbacks=0
+  Guarded IQS             3.55 s; peak=1.4633; dPmax=0.737%; fallbacks=0
+
+[Asymmetric (four drums)] building 11 cached drum frames
+  cold static worth: +123.9 pcm (+0.191 $)
+  Full diffusion         16.43 s; peak=1.3580; dPmax=0.000%; fallbacks=0
+  Adiabatic QS            4.83 s; peak=1.3549; dPmax=4.089%; fallbacks=0
+  Time-dependent IQS      4.52 s; peak=1.3581; dPmax=1.713%; fallbacks=0
+  Guarded IQS             6.41 s; peak=1.3586; dPmax=0.981%; fallbacks=0
+
+No full-diffusion fallback was needed.
+
+Completed in 76.7 s; artifacts in /tmp/claude-1000/s/920569500914/scratchpad/qs2

@@ -1,6 +1,6 @@
 ---
 title: "Verification of anisotropic scattering in GARNET's triangular S$_N$ solver"
-date: "17 November 2026 — branch SPH-dev"
+date: "30 December 2026 (first issued 17 November 2026)"
 geometry: margin=2.2cm
 fontsize: 10pt
 colorlinks: true
@@ -24,17 +24,24 @@ Legendre order $L$, using the library's moments $\Sigma_{s,l}$
   cylinders and slabs that are exactly critical at a tabulated size, with
   linearly anisotropic or P2 scattering. In every problem the anisotropic case
   is as accurate as its isotropic control on the same meshes.
-  - Cylinders converge to $-5.5$ and $-3.9$ pcm, against $-5.8$ pcm for the
+  - Cylinders converge to $-0.5$ and $-0.9$ pcm, against $-0.2$ pcm for the
     isotropic control. One of them has a strongly forward-peaked kernel that is
     negative for backward scattering.
-  - Removing the anisotropy changes $k$ by 2900 to 21 600 pcm, so the
+  - Removing the anisotropy changes $k$ by 3300 to 22 000 pcm, so the
     benchmarks discriminate.
 - **Independent reference.** A separately written 1-D S$_N$ solver converges to
   $k = 1$ within 3 pcm on every slab except one. On that one (two-group
-  problem 71) it lands 31.5 pcm low, where GARNET is at about $-35$ pcm. The
+  problem 71) it lands 31.5 pcm low, where GARNET is at $-34$ pcm. The
   31.5 pcm offset is therefore in the problem's tabulated data, not in GARNET.
 - 18 automated tests cover these checks: `tests/verification/test_tri_sn_anisotropic.py`
   and `tests/verification/test_tri_sn_sood.py`.
+
+- **Corner form of SCB.** Since 29 December 2026 the solver's default SCB takes
+  its sources and scattering on every corner of a triangle (`scb_form="corner"`);
+  the first issue used the former cell-averaged source (`"cell"`). The LA-13511
+  results below were run again with the corner form on 30 December 2026. The
+  slabs now converge at second order, and the mesh error of the two-group slab
+  at 80 cells falls from 797 to 9 pcm.
 
 # 1 Scope and method
 
@@ -43,7 +50,8 @@ harmonics (Schmidt semi-normalized associated Legendre functions, polar axis
 $z$). Only the $(l,k)$ with $l + k$ even are kept, since the others vanish in
 2-D. The flux moments are $S_j = \sum_m w_m R_j(\Omega_m)\,\psi_m$, and the
 angular source is $q_m = \sum_j (2l_j+1)\,R_j(\Omega_m)\,\Sigma_{s,l_j} S_j$,
-flat per cell (and per corner for SCB). The quadrature's Gram matrix is checked
+one value per corner with the default corner form of SCB, flat per cell with
+the step scheme and the cell form. The quadrature's Gram matrix is checked
 on construction, and a quadrature too coarse for $L$ is rejected. DSA uses
 $D = 1/(3(\Sigma_t - \Sigma_{s1,gg}))$, and CMFD rescales the higher moments
 with the scalar flux. The method works with both the level-scheduled and LU
@@ -68,14 +76,15 @@ OpenSN runs it as an isotropic regression.
 | Zero higher moments against the isotropic solve (step/SCB × LU/levels) | equal | $10^{-11}$ in $k$ |
 | LU against level-scheduled engine, P2, SCB | equal | $10^{-10}$ |
 | Periodic infinite medium, P2 | $k = k_\infty$ | $10^{-12}$ |
-| Bare core, $\Sigma_{s1}/\Sigma_t = 0.4$: gap between P1 and the diagonal transport correction, as a share of the anisotropy effect, at 1 / 0.5 / 0.25 cm cells | 7.0 / 3.3 / 1.8 % | halves with $h$ |
+| Bare core, $\Sigma_{s1}/\Sigma_t = 0.4$: gap between P1 and the diagonal transport correction, as a share of the anisotropy effect. Cell form at 1 / 0.5 / 0.25 cm cells; corner form at 1 / 0.5 cm | 7.0 / 3.3 / 1.8 %; 2.8 / 2.8 % | cell form: falls with $h$; corner form: $< 3.5$ % |
 | Quadrature unable to integrate the harmonics | rejected | `ValueError` |
 | Transport-corrected data with a negative within-group term, infinite medium | analytic $k_\infty$ (1.4677) | $10^{-10}$ relative |
 | HP-MR pin-resolved core, `sn-p2:2:8`, A100 against CPU | 0.9940510 both | $10^{-7}$ |
 
-The P1/transport-correction gap is the first-order error of the cell-flat
-anisotropic source. The two descriptions share the diffusion limit, so the gap
-must vanish under refinement, and it does at first order. The
+P1 scattering and the transport correction agree in the diffusion limit only, so
+a small gap remains on a converged mesh. With the corner form it is 2.8 % of
+the anisotropy effect on both meshes. The cell form adds the first-order error
+of its cell-flat anisotropic source, which falls with the cell size. The
 negative-within-group check guards a defect found and fixed during this work.
 The solver used to clip $\Sigma_t - \text{removal}$ at zero, which created
 neutrons wherever out-scatter-corrected data drive it negative. On HP-MR that
@@ -114,35 +123,39 @@ $k = 1$ is the same emission source as anisotropic scattering alone.
   the strips. $k$ does not change (to 0.1 pcm) when the layer's optical depth
   per cell varies from 0.1 to 4.
 
-Every problem was run on five meshes with quadrature (4, 16) and SCB, then at
+Every problem was run on five meshes with quadrature (4, 16) and corner SCB, then at
 (8, 32) and (12, 48) on the finest mesh. The table gives $k - 1$ in pcm.
 
 | No. | Scattering | Finest mesh, (4, 16) | Mesh limit (Richardson) | (12, 48) $-$ (4, 16) | Estimate |
 |---|---|---|---|---|---|
-| 13 | isotropic | $-47.3$ | $-24.6$ | $+18.8$ | $\mathbf{-5.8}$ |
-| 36 | P1 | $-45.5$ | $-25.0$ | $+19.5$ | $\mathbf{-5.5}$ |
-| 37 | P1, negative kernel | $-41.2$ | $-28.8$ | $+24.9$ | $\mathbf{-3.9}$ |
-| 2 | isotropic | $+97.9$ | $+98.4$ | $-133.8$ | $-35.4$ |
-| 12 | isotropic | $+44.8$ | $+46.3$ | $-65.7$ | $-19.3$ |
-| 34 | P1, negative kernel | $+67.3$ | $+67.4$ | $-96.6$ | $-29.2$ |
-| 35 | P2 | $+74.8$ | $+75.1$ | $-101.2$ | $-26.0$ |
-| 54 | isotropic, two-group | $-17.8$ ($-0.2$ at 5120 cells) | $+0.9$ | $-7.4$ | $\mathbf{-6.5}$ |
-| 71 | P1, two-group | $-42.7$ ($-29.5$ at 5120 cells) | $-28.9$ | $-8.9$ | $\mathbf{-37.8}$ |
+| 13 | isotropic | $-20.9$ | $-19.0$ | $+18.8$ | $\mathbf{-0.2}$ |
+| 36 | P1 | $-22.0$ | $-19.9$ | $+19.4$ | $\mathbf{-0.5}$ |
+| 37 | P1, negative kernel | $-30.3$ | $-25.7$ | $+24.8$ | $\mathbf{-0.9}$ |
+| 2 | isotropic | $+98.4$ | $+98.4$ | $-133.7$ | $\mathbf{-35.4}$ |
+| 12 | isotropic | $+46.4$ | $+46.4$ | $-65.6$ | $\mathbf{-19.2}$ |
+| 34 | P1, negative kernel | $+67.5$ | $+67.4$ | $-96.5$ | $\mathbf{-29.1}$ |
+| 35 | P2 | $+75.2$ | $+75.2$ | $-101.1$ | $\mathbf{-25.9}$ |
+| 54 | isotropic, two-group | $+5.1$ | $+5.0$ | $-7.2$ | $\mathbf{-2.2}$ |
+| 71 | P1, two-group | $-25.6$ | $-25.7$ | $-8.7$ | $\mathbf{-34.4}$ |
 
-![Mesh convergence of $k$ at quadrature (4, 16): anisotropic problems next to their isotropic controls. The dashed line is the independent 1-D S$_N$ result for problem 71 (S256, mesh-extrapolated).](figures/convergence.pdf){width=100%}
+![Distance of $k$ from its mesh limit at quadrature (4, 16): anisotropic problems next to their isotropic controls. Solid: corner form of SCB, the default. Dashed: the former cell form.](figures/convergence.pdf){width=100%}
 
 **Reading the results.**
 
-- **Cylinders.** The two P1 cylinders track the isotropic control at every mesh
-  (figure, panel a) and extrapolate to the same few pcm.
+- **Cylinders.** All three extrapolate to $k = 1$ within 1 pcm. The remaining mesh
+  error comes from the blended cells on the circle and falls at order 1.2 to 1.5
+  (figure, panel a). On coarse meshes the strongly forward-peaked problem 37 needs
+  finer cells than the control: 201 pcm from its limit at 16 cells, 36 pcm at 64.
+- **Two-group slabs.** Second order (figure, panel b): below 9 pcm of mesh error
+  at 80 cells and below 0.1 pcm at 1280.
 - **One-group slabs.** These are optically thin (0.6–0.9 mean free paths across
   the half-thickness). Their residuals, isotropic and anisotropic alike, are
   the 2-D product quadrature: it still moves $k$ by 65–135 pcm between (4, 16)
   and (12, 48). The independent 1-D reference converges to $k = 1$ on all four
   (section 4), so these residuals are the GARNET quadrature, not the data.
-- **Problem 71.** The isotropic two-group slab converges to $k = 1$, and its
-  interior fluxes match the tabulated values within 0.013 %. The anisotropic
-  slab 71 converges to about $-35$ pcm, with interior fluxes 0.1 % off.
+- **Problem 71.** The isotropic two-group slab converges to $k = 1$ within 2.2 pcm, and its
+  interior fluxes match the tabulated values within 0.006 % at (12, 48). The anisotropic
+  slab 71 converges to $-34$ pcm, with interior fluxes 0.1 % off.
   - The independent 1-D solver gives $-31.5$ pcm.
   - The fast$\to$slow P1 transfer alone is worth +215 pcm, and negating it
     would cost +430 pcm, so its sign and direction are right.
@@ -156,11 +169,11 @@ would fail by thousands of pcm if the moments were ignored.
 
 | No. | Mesh | Moments dropped (true total) | Diagonal transport correction | P2 dropped |
 |---|---|---|---|---|
-| 34 | 160 cells | $+5479$ pcm | $+2385$ pcm | – |
-| 35 | 160 cells | $+4376$ pcm | $+1385$ pcm | $-1011$ pcm |
-| 36 | 32 cells | $+3265$ pcm | $+326$ pcm | – |
-| 37 | 32 cells | $+21614$ pcm | $+2625$ pcm | – |
-| 71 | 320 cells | $+15390$ pcm | $+619$ pcm | – |
+| 34 | 160 cells | $+5489$ pcm | $+2386$ pcm | – |
+| 35 | 160 cells | $+4384$ pcm | $+1384$ pcm | $-1013$ pcm |
+| 36 | 32 cells | $+3328$ pcm | $+321$ pcm | – |
+| 37 | 32 cells | $+22020$ pcm | $+2635$ pcm | – |
+| 71 | 320 cells | $+15431$ pcm | $+609$ pcm | – |
 
 # 4 Independent 1-D reference
 
@@ -186,7 +199,12 @@ Results are Richardson-extrapolated from 1000 and 2000 cells, $k - 1$ in pcm:
 
 # 5 Consistency on the HP-MR pin-resolved core
 
-On the faithful 11-group HP-MR core (P0–P5 library data, refine 16), the
+*This section is from the first issue: cell form of SCB, and the HP-MR geometry
+before its revision (the central cell and the drum corners differ from the
+published model). It compares variants on one mesh, so it is kept until the HP-MR
+records are redone.*
+
+On the 11-group HP-MR core (P0–P5 library data, refine 16), the
 quantities below are given against P2 with quadrature (4, 16) on the same mesh.
 
 | Variant | $\Delta k$, drums in / out | Pin-power RMS, in / out |
@@ -203,9 +221,12 @@ negative-within-group fix.
 
 # 6 Limitations
 
-- **2-D only.** Prismatic (3-D) S$_N$ scatters isotropically.
-- **Cell-flat anisotropic source.** The anisotropic contribution converges at
-  first order in the cell size (section 2).
+- **3-D.** Prismatic S$_N$ scatters anisotropically too; it is verified elsewhere
+  (`test_tri_sn_3d_anisotropic.py` and the record
+  [godiva-genfoam](../../../validation/godiva-genfoam/)).
+- **Cell-flat anisotropic source** in the step scheme and the cell form of SCB:
+  the anisotropic contribution converges at first order in the cell size
+  (section 2). The corner form has no such limit.
 - **Optically thin slabs.** Accuracy there is limited by the product quadrature
   (about $\pm 35$ pcm at (12, 48)), for isotropic and anisotropic scattering
   alike.
@@ -225,13 +246,14 @@ negative-within-group fix.
 
 - **Tests.** `pytest tests/verification/test_tri_sn_anisotropic.py tests/verification/test_tri_sn_sood.py`
   (18 tests, about 2.5 min on CPU).
-- **GARNET series.** `python tools/verify_sn_sood.py PROBLEMS gpu scb`, as
-  Merlin7 jobs 252765–252767; the slabs use the LU engine on CPU. The 2560- and
-  5120-cell points for 54 and 71 were separate runs of the same builder
-  (`garnet.benchmarks.sood.build_sood_problem`).
+- **GARNET series.** `python tools/verify_sn_sood.py PROBLEMS gpu|cpu scb corner`
+  (slabs: LU engine on CPU, Merlin7 job 12781552; cylinders: GH200, job
+  1498251; commit 69c7f39). `cell` as the last argument gives the first issue's
+  numbers (jobs 252765--252767, 17 November 2026).
 - **Independent 1-D reference.** `python tools/slab_sn_1d.py 2,12,34,35,54,71 N 2000`
   for N = 64, 128, 256 (jobs 252779–252781).
-- **Evidence.** All outputs are in `docs/qa/sph_audit_evidence/verify_sn_sood.out`.
+- **Evidence.** The corner-form outputs are in `data/`, those of the first issue
+  (cell form, and the 1-D reference) in `docs/qa/sph_audit_evidence/verify_sn_sood.out`.
   The figure is produced by `make_figures.py`. The broader context is
   `docs/qa/sph_audit_2026-11-13.md`, section 10.6.
 

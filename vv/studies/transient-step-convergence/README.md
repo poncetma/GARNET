@@ -2,6 +2,8 @@
 
 # Transient step convergence (audit items O12, O13)
 
+> **HP-MR geometry:** the HP-MR runs here used the geometry before 30 December 2026 (graphite and beryllium where the published core has air). They compare variants on the same problem and were not repeated; absolute k values are not those of today's core.
+
 Stored records of the fixed-point transient-step fix: `hpmr2d-ladder-{before,after}.json`, `hpmr2d-monolithic-reference.json` (driver `hpmr2d_ladder.py`), `transport-before-after.json` (driver `transport_slow_step.py`), `homogeneous_slow_step.py`, and `data/anderson-history-policy-2026-12-05.json` (driver `anderson_history_policy.py`, study patch `anderson_history_policy.patch`). See items O12 and O13 in [docs/qa/code_audit_2026-10-28.md](../../../docs/qa/code_audit_2026-10-28.md).
 
 ## BiCGStab one-step excursion: diagnosis and fix (2026-12-04, follow-up)

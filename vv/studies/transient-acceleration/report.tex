@@ -7,7 +7,7 @@
 \large Decisions of the transient performance plan, with the machine-readable HP-MR results}
 \author{\garnet{} benchmark record}
 \date{Index and August records as noted; HP-MR 07i/07j rerun \newDate{}
-(commit \code{\newCommit}), 07j coupled gates rerun \cpDate{}; rendered 4 December 2026}
+(commit \code{\newCommit}), on the published HP-MR geometry}
 
 \begin{document}
 \sloppy
@@ -22,12 +22,11 @@ rejected ones included. Each step is a Markdown note; only steps 07i and 07j
 left machine-readable records, which are tabulated here. The consolidated LRA
 evidence is the rendered report in \code{../../verification/code-to-code/lra2d-adaptive-bdf/}.
 
-\textbf{07i/07j rerun on current code} (Section~\ref{sec:rerun}; commit
-\code{\newCommit}, which includes the O11/O12/O15 fixes and the 4 December
-transient follow-ups, committed as \code{eac961a} during this session): same
-HP-MR problem and candidate settings, plus a tight time reference (fixed BDF2,
-\refSteps{} steps, \code{tol\_step} \refTol; the half-step run differs from it
-by at most \refErrMax).
+\textbf{07i/07j on the published geometry} (Section~\ref{sec:rerun}; \newDate, commit
+\code{\newCommit}): the 07i drum ramps and candidate settings, on the core with air in the centre
+and around the drums, with a tight time reference (fixed BDF2, \refSteps{} steps,
+\code{tol\_step} \refTol; the half-step run differs from it by at most \refErrMax). The
+edition of 4 December 2026 ran the same on the former geometry; its conclusions hold.
 \begin{itemize}
 \item Automatic BDF5 at rtol $10^{-3}$ now needs about half the steps of
   August and is \newSpMin--\newSpMax$\times$ faster in CPU time
@@ -37,10 +36,10 @@ by at most \refErrMax).
   rtol $10^{-4}$ are at $q=2$--3. ``Automatic order picks $q=1$--2'' no longer
   holds.
 \item The old 64-step BE ``reference'' is itself off by \beErrs{} (slow /
-  fast / asymmetric) against the tight reference: a third to an eighth of the
-  candidate errors it was used to measure.
+  fast / asymmetric) against the tight reference: a quarter to a ninth of the
+  errors of BDF5 at rtol $10^{-3}$ that it was used to measure.
 \item \textbf{BDF over BE at matched error} (the 07j question): at the same
-  rtol both use about the same work, and BDF5 is 1.1--3.8$\times$ more
+  rtol both use about the same work, and BDF5 is 1.1--3.5$\times$ more
   accurate. Adaptive BE needs \matchInMin--\matchInMax$\times$ the inner
   iterations of BDF5 to reach BDF5's rtol-$10^{-3}$ error (interpolated), and
   an estimated \matchExMin--\matchExMax$\times$ at its rtol-$10^{-4}$ error
@@ -48,11 +47,10 @@ by at most \refErrMax).
   no longer holds; the win is modest at rtol $10^{-3}$.
 \item \textbf{07j coupled-feedback gates} (Section~\ref{sec:coupled};
   rerun \cpDate{} against a \cpRefSteps-step BDF2 reference): both gates
-  still pass. In power BDF5 now beats adaptive BE at matched error
-  (\cpMatchPPhys$\times$ / \cpMatchPStress$\times$ fewer inner iterations,
-  physical / stress gate; August: BDF 5--6\pct{} slower); in mean fuel
-  temperature there is no BDF advantage (equal work at equal error), since the
-  thermal source is first order in the neutron step.
+  still pass. In the physical gate adaptive BE needs \cpMatchPPhys$\times$ the inner iterations of
+  BDF5 at BDF5's rtol-$10^{-3}$ power error. In the stress gate no such factor can be given: the
+  power error of BE hardly falls from rtol $10^{-3}$ to $10^{-4}$. In mean fuel temperature BDF has no
+  advantage, since the thermal source is first order in the neutron step.
 \end{itemize}
 
 August records (pre-audit; Sections~\ref{sec:07i}--\ref{sec:07j}):
@@ -72,9 +70,8 @@ same HP-MR ramp halves its error at rtol $10^{-3}$
 (\code{../adaptive-bdf-order-selection/}); the rerun of Section~\ref{sec:rerun}
 replaces them. (2) The ``GPU gate pending''
 decisions in the index have not been updated in this directory since the
-notes were written. (3) Single CPU runs; times are indicative (rerun: WSL2 laptop,
-i5-1145G7, capped to 3 cores and shared, one process, one thread); inner
-iterations are the portable work measure.
+notes were written. (3) Single CPU runs with other jobs on the machine (WSL2 laptop, i5-1145G7, one thread
+each): the times are indicative only, inner iterations are the measure of work.
 
 \section{Step index}
 
@@ -104,8 +101,7 @@ $10^{-8}$; adaptive runs start at duration/8, error-scaled rejection), called
 through that script's own functions by \code{run\_cases.py}. Reference: fixed
 BDF2 with \refSteps{} steps at \code{tol\_step} \refTol{} and multigroup rtol
 $10^{-11}$; ``check'' is the same with half the steps, so its error column
-bounds the reference error (largest in the first few steps; at the end
-$\le 1.2\times10^{-6}$). Max $P$ error: over each run's accepted times, with
+bounds the reference error (largest in the first few steps). Max $P$ error: over each run's accepted times, with
 the reference linearly interpolated. The last column is the August metric
 (run interpolated onto the 64-step BE times, against BE).
 
@@ -121,10 +117,10 @@ August, against the 64-step BE run, plus against the tight reference):
 
 \tablefile{oldnew.tex}
 
-What changed between the two: the code (audit O11 blockwise error norm, O12
+What changed between the two: the core (published geometry), the code (audit O11 blockwise error norm, O12
 fixed-point step, O15 order selection, the 4 December amplitude-target
 scaling and later commits), and the measurement (a converged reference added;
-work now also counted in inner iterations). The problem, trajectory and
+work now also counted in inner iterations). The trajectory and
 candidate settings are the same. Wall times: August on the development CPU,
 now on a shared laptop of the same CPU model; the CPU-time speedups are
 single runs.
@@ -137,10 +133,7 @@ BDF5 error, log-log interpolation through the two BE points):
 \clearpage
 \section{Step 07j coupled-feedback gates rerun against a tight reference}\label{sec:coupled}
 
-Rerun \cpDate{} (commit \code{\cpCommit}; other agents' uncommitted
-edits in \code{garnet/benchmarks/} and, for the physical gate, in the SDP1/SDPN
-solvers of \code{garnet/transient.py} were present but are not on this
-diffusion code path, see the JSON provenance) of the two 07j coupled gates through
+Run on \cpDate{} (commit \code{\cpCommit}, published geometry): the two 07j coupled gates through
 \code{examples/hpmr\_adaptive\_coupled\_benchmark.py}'s own \code{\_run} by
 \code{run\_coupled.py}: HP-MR 2D, refine 2, slow-symmetric 0.8~s drum move,
 four control intervals, thermal exchange every 0.2~s (at the knots, Lie
@@ -183,23 +176,22 @@ through the two BE points), for power and for mean temperature:
   within 0.05~K of the tight reference; adaptive runs hit every thermal
   exchange exactly.
 \item \emph{``BDF5 is 5--6\pct{} slower than adaptive BE; no high-order
-  advantage''}: revised for power. At rtol $10^{-3}$ BDF5 and BE now take
-  15/4 vs 15/3 (physical) and 10/1 vs 7/1 (stress) steps with similar inner
-  work, BDF5 being 1.6--2$\times$ more accurate in power; at matched power
-  error BE needs \cpMatchPPhys$\times$ (physical) and \cpMatchPStress$\times$
-  (stress) BDF5's inner iterations (interpolated; about 3$\times$ at the
-  rtol-$10^{-4}$ error, extrapolated). Automatic order now reaches $q=3$--4
-  in the coupled runs (August: $q\le2$).
+  advantage''}: revised for power. At rtol $10^{-3}$ BDF5 and BE take 15/3 and 15/3 steps
+  (physical) and 10/1 and 11/1 (stress) with similar inner work, BDF5 being 1.4 and
+  1.9$\times$ more accurate in power. At matched power error BE needs \cpMatchPPhys$\times$ BDF5's
+  inner iterations in the physical gate (interpolated; 2.6$\times$ at the rtol-$10^{-4}$ error,
+  extrapolated). The factors of the table for the stress gate rest on a BE error curve that is nearly
+  flat (slope $-0.3$) and are not usable. Automatic order reaches $q=3$ in both (August: $q\le2$).
 \item \emph{Temperature}: no BDF advantage. At matched mean-temperature
-  error the two methods need the same work (BE/BDF5 0.83--1.03), because the
+  error the two methods need about the same work (BE/BDF5 0.79--1.28), because the
   thermal source integrates the step-endpoint power (first order in the
   neutron step) whatever the BDF order. At rtol $10^{-3}$ the mean-temperature
-  error is 16--24\pct{} of the 0.16~K rise in the stress gate (5--6\pct{} at
+  error is 13--16\pct{} of the 0.19~K rise in the stress gate (5--7\pct{} at
   rtol $10^{-4}$); the adaptive controller does not see this error.
 \item \emph{Keep automatic order; quote method speedups only at matched
   error}: holds.
 \end{itemize}
-Wall times are single samples on a shared laptop (2 threads, \code{nice});
+Wall times are single samples on a shared laptop;
 counts are deterministic and are the comparison metric.
 
 \section*{Reproducibility}
@@ -211,7 +203,7 @@ from \code{README.md}. Rerun records: \code{data/hpmr-bdf-<case>.json}
 (provenance with commit and \code{garnet/} state, setup, every run's work
 counts, order counts, power history and errors), produced by
 \code{OMP\_NUM\_THREADS=1 PYTHONPATH=../../.. python run\_cases.py <case>} for
-the three cases (one process each, 2.5--4 min on one core). \code{make}
+the three cases with \code{--rtols 1e-3 1e-4} (one process each). \code{make}
 rebuilds this PDF from the records; \code{make data} is not wired (run the
 three cases by hand). Coupled gates: \code{data/hpmr-coupled-\{stress-2g,physical-11g\}.json}
 (same contents plus temperature histories and thermal-solve counts) from

@@ -14,7 +14,7 @@ python run_cases.py hpmr           # or a subset: formulation hpmr sphdf table s
 ```
 
 `snhom` (tri-S_N assembly homogenization, test_hpmr_sn_homogenization.py) was
-run on 2026-12-04 (refine 4, CPU, 34 s): k_inf = 1.20632; quoted in the PDF's key results.
+run on 2026-12-30 (refine 4, CPU, 32 s): k_inf = 1.20557; quoted in the PDF's key results.
 
 Tests covered: `tests/verification/test_sph.py`, `test_sph_df.py`,
 `test_sphdf_table.py`, `tests/benchmarks/test_hpmr_sph.py`,

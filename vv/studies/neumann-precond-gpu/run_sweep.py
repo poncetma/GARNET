@@ -192,11 +192,9 @@ def build_problem(case, mesh, nz=None):
                           active_cells=int(np.count_nonzero(p.active)))
     if case == "hpmr3d":
         import export_femffusion as ff
-        from garnet.benchmarks.hpmr import build_hpmr3d
         from garnet.tri import TriDiffusionEigenSolver
-        p = build_hpmr3d(refine=mesh, nz=nz, absorber="smeared",
-                         materials=ff.hpmr_endfb8_builtin(three_d=True))
-        prob = dict(grid=p.grid, materials=ff.hpmr_materials(), material_map=p.material_map,
+        p = ff.hpmr_core(mesh, nz, geometry="former")   # that of the stored runs
+        prob = dict(grid=p.grid, materials=p.materials, material_map=p.material_map,
                     active=p.active, bc=p.bc, mask_bc=p.mask_bc, cls=TriDiffusionEigenSolver)
         act = None if p.active is None else int(np.count_nonzero(np.asarray(p.active)))
         return prob, dict(name=f"hpmr3d-r{mesh}z{nz}", k_published=None, active_cells=act)

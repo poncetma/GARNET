@@ -1,5 +1,7 @@
 # Model API overhead against the raw solver call (plan PP)
 
+> **HP-MR geometry:** the HP-MR runs here used the geometry before 30 December 2026 (graphite and beryllium where the published core has air). They compare variants on the same problem and were not repeated; absolute k values are not those of today's core.
+
 Status 2026-12-08: **verdict: the model API adds no cost to a solve.** On
 GH200 and on an exclusive x86 node every row is within ±1.3 % (GH200) or
 noise (x86) of the raw solver call. The model gives the solver the same

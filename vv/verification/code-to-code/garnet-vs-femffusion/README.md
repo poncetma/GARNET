@@ -17,6 +17,10 @@ FEMFFUSION references in `data/reference/` are also used by
 make PYTHON=python    # figures, tables and PDF from data/ (no recomputation)
 ```
 
+The HP-MR of this report is the core until 30 December 2026: repeat its runs with
+`--geometry former`. `--geometry published` (the default since) poses the published
+core, air in the centre and around the drums, to both codes.
+
 Runs: `tools/export_femffusion.py`, `tools/run_femffusion.py`,
 `tools/assess_garnet_vs_femffusion.py`; records with provenance in
 `data/perf/<job>/PROVENANCE.txt`. See the report's Reproduction appendix.

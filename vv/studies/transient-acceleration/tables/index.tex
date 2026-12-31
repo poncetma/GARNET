@@ -15,8 +15,8 @@ step & experiment (note \code{step-<step>-*.md}) & decision \\
 07f & LRA reflector erratum and control-worth resolution & Discrepancy closed; corrected benchmark in reference envelope \\
 07g & Automatic BDF order and matched-error backward Euler & CPU accepted; 5.18x matched-error speedup \\
 07h & Error-scaled rejected-step policy & Opt-in accepted; 5.6\% practical-tolerance work reduction \\
-07i & Adaptive BDF on moving HP-MR drums & Gate passed; rerun 2026-12-04 on current code: 2.6--5.0x CPU vs 64-step BE, orders up to q=4 (Aug: 1.49--2.00x, q = 1--2) \\
-07j & HP-MR speedup diagnosis and adaptive thermal coupling & Coupled gates rerun 2026-12-04 (run\_coupled.py, JSON): both pass; at matched power error BE needs 1.6--2.2x BDF5's inner work (Aug: BDF 5--6\% slower); no BDF gain on temperature \\
+07i & Adaptive BDF on moving HP-MR drums & Gate passed; rerun 2026-12-31 on the published core: 3.6--5.3x fewer inner iterations than 64-step BE, orders up to q=4 (Aug: q = 1--2) \\
+07j & HP-MR speedup diagnosis and adaptive thermal coupling & Coupled gates rerun 2026-12-31 on the published core: both pass; at matched power error BE needs 1.3x BDF5's inner work with 11 groups (Aug: BDF 5--6\% slower); no BDF gain on temperature \\
 08a & Adaptive/monolithic GPU readiness & T4 quick gate complete; larger production gate pending \\
 09a & Conservative Galerkin/CMFD prototype & Algebra accepted; spatial HP-MR path rejected \\
 10a & Dynamic energy-mode acceleration & CPU 1.51--1.60x; T4 polynomial 1.101x vs plain accepted opt-in \\
