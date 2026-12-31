@@ -231,7 +231,7 @@ def _with_on_step(solver_kwargs, on_step):
     return options
 
 
-def _field_writer(model, on_step, solver_kwargs, problem_at, t_end, method, quasistatic):
+def _field_writer(model, on_step, solver_kwargs, problem_at, t_end, method):
     """(writer, problem_at): the :class:`garnet.FieldWriter` given as ``on_step``,
     by either route, started on this run and seeing its problems; else
     (None, problem_at)."""
@@ -239,9 +239,6 @@ def _field_writer(model, on_step, solver_kwargs, problem_at, t_end, method, quas
     writer = on_step if on_step is not None else (solver_kwargs or {}).get("on_step")
     if not isinstance(writer, FieldWriter):
         return None, problem_at
-    if quasistatic is not None:
-        raise ValueError("a FieldWriter needs the steps of a full transient: a quasi-static "
-                         "run calls no on_step (its final state: garnet.transient_view)")
     if (solver_kwargs or {}).get("xs_update_at") is not None:
         raise ValueError("a FieldWriter cannot follow xs_update_at: the power density needs "
                          "the cross sections that it changes")
@@ -1118,8 +1115,7 @@ class _CoupledModel:
             raise ValueError("no kinetics: call set_kinetics() or pass kinetics=")
         checked_kinetics(kinetics_data, self.n_groups, material_count=len(self.materials))
         problem_at = self._transient_problem(materials_at, state_at, at)
-        writer, problem_at = _field_writer(self, on_step, solver_kwargs, problem_at, t_end, method,
-                                           qs)
+        writer, problem_at = _field_writer(self, on_step, solver_kwargs, problem_at, t_end, method)
         if qs is not None:
             # quasi-static marching (TimeControl.quasistatic): the same
             # transient, point kinetics on dt, the shape every shape_dt
@@ -1472,10 +1468,16 @@ class _CoupledModel:
             refuse(self, method, "anisotropic_transient")
         if event_times is not None:
             refuse(self, method, "quasistatic_events")
-        if (on_step is not None or precond_degree != 0 or precond_dtype is not None
+        # a garnet.FieldWriter takes the shapes; no other observer
+        from .postprocess_transient import FieldWriter
+        writer = on_step if isinstance(on_step, FieldWriter) else None
+        if ((on_step is not None and writer is None) or precond_degree != 0 or precond_dtype is not None
                 or linear_solver != "cg" or solver_kwargs):
-            raise ValueError("on_step, precond_degree, precond_dtype, linear_solver and "
-                             "solver_kwargs are full-transient settings, not quasi-static ones")
+            raise ValueError("on_step (other than a garnet.FieldWriter), precond_degree, "
+                             "precond_dtype, linear_solver and solver_kwargs are full-transient "
+                             "settings, not quasi-static ones")
+        if writer is not None:
+            writer._check_shapes(options)
         # before the default shape_dt below: float() of a list of widths was a
         # TypeError instead of this refusal (the driver marches one fixed dt)
         if np.ndim(dt) != 0:
@@ -1510,14 +1512,15 @@ class _CoupledModel:
             options["shapes"] = shapes
         result = quasistatic_coupled_transient(ctx, t_end, dt, shape_dt=shape_dt,
                                                shape_method=shape_method,
-                                               problem_at=problem_at, **options)
+                                               problem_at=problem_at, field_writer=writer,
+                                               **options)
         # the method solved: k0 is its eigenvalue (the shapes' eigen solve), so
         # the result and its steady state are labelled with it, not "diffusion"
         view = TransientModelResult(self, result, kinetics, steady_problem=initial[:4],
                                     method=method, problem_at=problem_at)
         view.quasistatic = True
         view.shape_method, view.shape_dt = shape_method, float(shape_dt)
-        return view
+        return view if writer is None else writer._finish(view)
 
     def _ordered_thermal_materials(self, spec):
         from .thermal import ThermalMaterial
@@ -1695,7 +1698,7 @@ class _CoupledModel:
             # an SPH-DF model's boundary factors reach the steps through
             # problem_at (the context's eigen solves through its solver_cls)
             problem_at = self._transient_problem(materials_at, state_at, problem_at)
-        writer, problem_at = _field_writer(self, on_step, None, problem_at, t_end, method, qs)
+        writer, problem_at = _field_writer(self, on_step, None, problem_at, t_end, method)
 
         def finished(result):
             # what a view of the end needs besides the result (postprocess_transient)
@@ -1704,14 +1707,17 @@ class _CoupledModel:
             return result if writer is None else writer._finish(result)
         if qs is not None:
             from .quasistatic import quasistatic_coupled_transient
-            if on_step is not None:
-                raise ValueError("on_step is not available for quasi-static transients")
+            if on_step is not None and writer is None:
+                raise ValueError("on_step is not available for quasi-static transients, except "
+                                 "a garnet.FieldWriter")
+            if writer is not None:
+                writer._check_shapes(kwargs)
             if timed:
                 kwargs["iqs_kwargs"] = _iqs_time(timed, kwargs.get("iqs_kwargs"), qs.method)
             ctx = self.coupling_context(device=device)
             return finished(quasistatic_coupled_transient(
                 ctx, t_end=t_end, dt=dt, shape_dt=2.0 if qs.shape_dt is None else qs.shape_dt,
-                shape_method=qs.method, problem_at=problem_at, **kwargs))
+                shape_method=qs.method, problem_at=problem_at, field_writer=writer, **kwargs))
         if timed:
             # time=TimeControl(...): the neutron march's settings, as the
             # loose transient_kwargs ones
@@ -1735,6 +1741,7 @@ class _CoupledModel:
         res = _transport.sn_result(raw, self.grid.shape, device, _transport.SN2D1D_METHOD)
         out = self._wrap_result(res, _transport.SN2D1D_METHOD)
         out.sweeps, out.raw = res.sweeps, raw
+        out._tol_source = tol_source         # garnet.SteadyView.angular_moments
         return _keep(out, solver, keep_solver, solver_kwargs)
 
     # ---- analysis (model-API P3) -----------------------------------------
@@ -2191,6 +2198,7 @@ class Model(_CoupledModel):
             res = _transport.sn_result(raw, self.grid.shape, device, method)
             out = self._wrap_result(res, method, adjoint=adjoint)
             out.sweeps, out.raw = res.sweeps, raw
+            out._tol_source = tol_source         # garnet.SteadyView.angular_moments
             return _keep(out, solver, keep_solver, solver_kwargs)
         _check_keywords(solve_kw, _STRUCTURED[method].solve, "steady()")
         solver_kwargs = _hybrid_mask_options(self, transport_region, solver_kwargs,
@@ -2526,6 +2534,7 @@ class MeshModel:
                                        device_name(solver.xp), method)
             out = self._wrap_result(res, method, adjoint=adjoint)
             out.sweeps, out.raw = res.sweeps, raw
+            out._tol_source = tol_source         # garnet.SteadyView.angular_moments
             return _keep(out, solver, keep_solver, solver_kwargs)
         if transport is not None:
             refuse(self, method, "anisotropic_scattering")
@@ -2694,7 +2703,7 @@ class MeshModel:
                 return cache[key], self._cellmat, self._mix_material, self._mix_weight
         elif not callable(at):
             raise TypeError("at must be callable")
-        writer, at = _field_writer(self, on_step, solver_kwargs, at, t_end, method, None)
+        writer, at = _field_writer(self, on_step, solver_kwargs, at, t_end, method)
         grid, options = self._mesh_grid(_with_on_step(solver_kwargs, on_step))
         if sn:
             if linear_solver is not None:
@@ -3096,6 +3105,7 @@ class TriReactor(_CoupledModel):
             res = _transport.sn_result(raw, self.grid.shape, device, method)
             out = self._wrap_result(res, method, adjoint=adjoint)
             out.sweeps, out.raw = res.sweeps, raw
+            out._tol_source = tol_source         # garnet.SteadyView.angular_moments
             return _keep(out, solver, keep_solver, solver_kwargs)
         _check_keywords(solve_kwargs, _TRI[method].solve, "steady()")
         solver_kwargs = _hybrid_mask_options(self, transport_region, solver_kwargs,

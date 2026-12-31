@@ -694,13 +694,17 @@ def _coupled_quasistatic(
         residual_tol=None, fallback_residual=None, iqs_kwargs=None,
         iqs_precond_degree=1, iqs_substeps=1,
         iqs_predictor_tol=None, iqs_iteration_tol=1e-4,
-        iqs_max_iterations=4, shapes=None):
+        iqs_max_iterations=4, shapes=None, field_writer=None):
     """Shared fixed-shape, adiabatic, and IQS coupled implementation.
 
     ``shapes``: the shape family of a transport method
     (:class:`garnet._qs_shapes.SDPNShapeFamily`: SP_N/SDP_N shapes, their
     adjoint-weighted projection and an SP_N/SDP_N IQS corrector); ``None`` is
     diffusion, through the code below unchanged.
+
+    ``field_writer``: a :class:`garnet.FieldWriter` attached to this run. It gets
+    every accepted shape (``at_shape``), read only: the times at which the driver
+    holds the shape, its operator and the final P(t) together.
 
     Without thermal physics (``ctx.thermal_materials``, ``ctx.feedback`` and
     ``ctx.total_power`` all None) it is a standalone neutron transient: the
@@ -917,6 +921,8 @@ def _coupled_quasistatic(
 
     synchronize(xp)
     initialization_start = time.perf_counter()
+    if field_writer is not None and has_thermal:
+        field_writer.begin_coupled(ctx, steady)
 
     stationary = lambda _t: (ctx.materials, ctx.material_map,
                               ctx.mix_material, ctx.mix_weight)
@@ -1549,7 +1555,7 @@ def _coupled_quasistatic(
                 with profiler.region("shape_operator_rebuild"):
                     shape_solver = build_solver(spec, feedback_hook)
                 counters["operator_rebuilds"] += 1
-                shape_hook = feedback_hook
+                shape_hook, shape_temperature = feedback_hook, temperature
                 shape_key = tuple(id(item) for item in spec) + (id(shape_hook),)
                 old_forward_flux = (forward_flux_before_step if fallback_step
                                     else forward_flux)
@@ -1907,6 +1913,11 @@ def _coupled_quasistatic(
                         # interval correction.
                         next_shape_step = min(next_shape_step,
                                               proposed_shape_step)
+                if field_writer is not None:
+                    scalar = qs_scalar(shape_solver, forward_flux)
+                    field_writer.at_shape(
+                        n, t, [scalar[g] * powers[-1] for g in range(shape_solver.n_groups)],
+                        powers[-1], temperature, shape_temperature)
             peaks.append(cached_peak)
             means.append(cached_mean)
             if verbose and (n % max(1, steps // 20) == 0 or n == steps):

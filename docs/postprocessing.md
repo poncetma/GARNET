@@ -69,7 +69,8 @@ cell data:
 | `material` | `material`, the index; the names are the field data `material_names` |
 | `absorber` | `absorber_fraction`, the volume fraction of the material mixed into the cell (the absorber of a drum), and `mix_material`, its index |
 | `sph` | `sph_g0`, ... and after SPH-DF `boundary_factor_g0`, ... |
-| `moments` | `phi2_g0`, `phi4_g0`, ...: only when asked for |
+| `moments` | `phi2_g0`, `phi4_g0`, ... of SP_N and SDP_N: only when asked for |
+| `angular` | the vector `current_g0`, ... and `R20_g0`, `R2c1_g0`, ... of S_N and 2D/1D: only when asked for ([below](#current-and-angular-moments-of-s_n-and-2d1d)) |
 | always | `volume` (cm3) and `cell`, the flat index in the solver's arrays |
 
 - **Groups** count from 0, as in the arrays: `flux_g0` is `result.flux[0]`,
@@ -104,7 +105,56 @@ undo both and give the even Legendre moments
 without the factor 2l+1, for both families. phi_0 is the scalar flux. In a slab
 these are the moments of the angular flux; in 2-D and 3-D they are those of the
 simplified equations, not components of the angular flux. The solver holds them
-only with `steady(method, keep_solver=True)`. S_N and 2D/1D results have none.
+only with `steady(method, keep_solver=True)`.
+
+## Current and angular moments of S_N and 2D/1D
+
+```python
+result = model.steady("sn", keep_solver=True)
+m = garnet.steady_view(result).angular_moments()        # order=2
+m["current"]                                             # (G, 3, *cells): J_x, J_y, J_z
+m["R20"]                                                 # (G, *cells)
+result.to_vtk("sn.vtu", fields=["flux", "angular"])      # current_g0, R20_g0, ...
+```
+
+All are cell averages of
+
+    integral of R(Omega) psi dOmega,    R = 1 gives the scalar flux,
+
+summed over the ordinates of the solve and normalised as the flux:
+
+| Name | R |
+|---|---|
+| `current` | Omega_x, Omega_y, Omega_z: the net current |
+| `R20` | (3 Omega_z^2 - 1) / 2 |
+| `R2c1`, `R2s1` | sqrt(3) Omega_x Omega_z, sqrt(3) Omega_y Omega_z |
+| `R2c2`, `R2s2` | sqrt(3)/2 (Omega_x^2 - Omega_y^2), sqrt(3) Omega_x Omega_y |
+
+R are the real spherical harmonics with sum_k R_lk(O) R_lk(O') = P_l(O.O'), the
+basis of the P_L scattering of the S_N solvers. x, y, z are the axes of the file.
+`angular_moments(order=L)` gives them up to order L (`R3c1`, ...) as far as
+the ordinates resolve them; files hold orders 1 and 2. The second moments give the
+tensor P_ab = integral Omega_a Omega_b psi: P_zz = (phi + 2 R20)/3,
+P_xx, P_yy = (phi - R20)/3 +- R2c2/sqrt(3), P_xy = R2s2/sqrt(3),
+P_xz = R2c1/sqrt(3), P_yz = R2s1/sqrt(3).
+
+- **Not `phi2`.** The `phi2` of SP_N and SDP_N belongs to the simplified
+  equations, which have one direction per cell and no axes. Only in a slab is it a
+  moment of the angular flux: R20 with the slab along z, (sqrt(3) R2c2 - R20)/2
+  along x. In 2-D and 3-D do not compare them; hence the other names.
+- **How.** The solver sweeps its own converged source once more per group (with
+  Cartesian mirrors a few times), P_L and transport-corrected scattering, corner sources
+  and axial leakage included. The solve, its result and its memory stay as they are.
+  The scalar flux of these sweeps must be that of the result within 10 times
+  `tol_source`, or it raises: loosen it with `tolerance=`. With transport-corrected
+  data these are the moments of the corrected problem.
+- **2-D** cores have J_z = 0; `R2c1` and `R2s1` vanish and are left out.
+- **2D/1D** has J_x, J_y, `R2c2` and `R2s2` from the planar S_N and J_z from the
+  axial solver (the mean of the currents through the cell's two horizontal faces).
+  `R20` is left out: the planes see the axial leakage as isotropic, the axial solver
+  has no radial gradients, so neither has all of it. `R2c1`, `R2s1` and higher
+  orders have no equation in 2D/1D.
+- Adjoints, hybrid S_N, diffusion and SP_N raise.
 
 ## Transients
 
@@ -133,8 +183,17 @@ or to `coupled_transient`.
   precursors are not handed out by the solvers.
 - The index is renewed after every state, so a run can be watched. The state at
   t = 0 is written at the end.
-- Quasi-static runs call no `on_step`, and `xs_update_at` changes cross sections
-  the writer cannot see: both raise. So does a writer given to a `stepper()`.
+- **Quasi-static runs** are saved at their shape updates only, whatever the
+  amplitude step: `every=n` counts updates, `times` takes the first update at or after
+  each time, and the file has the number of the amplitude step. The flux is P(t) times the
+  shape the method accepted at t (IQS: the corrector's; adiabatic: the eigenmode
+  at t; a step done by the full equations: its flux), with the materials,
+  the temperature and the final P(t) of t. Between updates the method has no
+  shape of the core at that time (IQS interpolates integral parameters, the
+  adiabatic method keeps the old shape), so nothing is written. Intervals that IQS
+  rejects or repeats leave no file. For more states, take a smaller `shape_dt`.
+- `xs_update_at` changes cross sections the writer cannot see: it raises. So does
+  a writer given to a `stepper()`.
 
 **Each state belongs to its time.** The materials, volume mixing and power density
 are those the step was solved with, so a turning drum turns in the files.

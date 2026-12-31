@@ -37,7 +37,7 @@ from .tri import TriGrid
 
 _TRANSPORT = ("sn", "sn-2d1d", "hybrid-sn")
 NORMALIZATIONS = ("production", "solver")
-FIELDS = ("flux", "power", "material", "absorber", "sph", "moments")
+FIELDS = ("flux", "power", "material", "absorber", "sph", "moments", "angular")
 
 MOMENT_DEFINITION = (
     "phi_l(r) = integral of P_l(mu) psi dmu, l = 0, 2, 4, ..., without the factor (2l+1), "
@@ -432,8 +432,9 @@ class SteadyView:
         U_i = (2i-1) phi_(2i-2) + 2i phi_(2i), i = 1..M, without the last
         phi_(2M), some orders in a symmetrised basis; this undoes both. The
         definition of phi_l is :data:`MOMENT_DEFINITION` for SP_N and SDP_N
-        alike, the two families close the equations differently. S_N, 2D/1D
-        and diffusion results, adjoints and hybrid masks have none.
+        alike, the two families close the equations differently. Diffusion
+        results, adjoints and hybrid masks have none; S_N and 2D/1D results
+        have others, :meth:`angular_moments`.
         """
         from .solver import SDPNEigenSolver
         from .spn import _SDPN_C, _congruence_transform, _diag_similarity
@@ -444,8 +445,8 @@ class SteadyView:
             raise ValueError("the moments are read from the solver: solve with "
                              "steady(method, keep_solver=True)")
         if not isinstance(solver, SDPNEigenSolver):
-            raise ValueError(f"method {self.method!r} returns no angular moments (SP_N and "
-                             "SDP_N do)")
+            raise ValueError(f"method {self.method!r} returns no angular moments phi_l (SP_N "
+                             "and SDP_N do; S_N and 2D/1D: angular_moments())")
         if solver.hybrid_mask is not None:
             raise ValueError("moments are not defined outside a hybrid mask")
         order = solver._order
@@ -466,6 +467,48 @@ class SteadyView:
             raise ValueError("the solver no longer holds the state of this result (it was "
                              "used for another solve)")
         return out
+
+    def angular_moments(self, order=2, *, tolerance=None):
+        """Cell-averaged moments of the angular flux of an S_N or 2D/1D solve,
+        ``{name: (G, *cells)}``, normalised as ``flux``:
+
+        ``current`` : (G, 3, *cells), the net current J_x, J_y, J_z;
+        ``R20, R2c1, R2s1, R2c2, R2s2`` : with ``order=2`` (default) the real
+        spherical harmonics (:data:`garnet._angular_moments.DEFINITION`), and
+        so on up to ``order``. The axes are those of the VTK file. In 2-D the
+        moments odd in z are zero and left out (J_z = 0).
+
+        They are sums over the solver's ordinates of one more sweep per group
+        (a few with Cartesian mirrors) with its converged source, scattering
+        of every order included, so the
+        solve needs ``steady(method, keep_solver=True)``; neither it nor its
+        result changes. 2D/1D (order 1 or 2) has J_x, J_y, R2c2 and R2s2 from
+        the planar S_N and J_z from the axial solver, the mean of a cell's two
+        face currents; it does not define the others.
+
+        These are not the ``phi2`` of :meth:`moments`: only in a slab does that
+        one equal a moment of the angular flux, R20 along z and
+        (sqrt(3) R2c2 - R20) / 2 along x.
+
+        The zeroth moment of the sweeps must be ``flux`` within ``tolerance``
+        of the group's largest flux (default 10 times the ``tol_source`` of the
+        solve), else it raises.
+        """
+        from ._angular_moments import angular_moments
+        solver = self.result.solver
+        if self.method.startswith(("diffusion", "sp", "sdp", "hybrid")):
+            raise ValueError(f"method {self.method!r} has no moments of the angular flux: S_N and "
+                             "2D/1D do (SP_N and SDP_N: moments())")
+        if self.adjoint:
+            raise ValueError("moments of a forward solve only")
+        if not self.converged:
+            raise ValueError("the moments need a converged solve")
+        if solver is None:
+            raise ValueError("the moments are swept by the solver: solve with "
+                             "steady(method, keep_solver=True)")
+        if tolerance is None:
+            tolerance = 10.0 * (getattr(self.result, "_tol_source", None) or 1e-6)
+        return angular_moments(solver, self.flux, self.k_eff, order, tolerance)[0]
 
     # ---- basic results ----------------------------------------------------
     def basic_results(self, total_power=None, *, pins=None):
@@ -658,6 +701,18 @@ class SteadyView:
             for m in range(1, moments.shape[1]):
                 by_group(f"phi{2 * m}", moments[:, m] * scale)
             info["moment_definition"] = MOMENT_DEFINITION
+        if "angular" in fields:
+            from ._angular_moments import DEFINITION, SOURCE_2D1D
+            for name, values in self.angular_moments().items():
+                if name != "current":
+                    by_group(name, values * scale)
+                    continue
+                for g in groups:
+                    data[f"current_g{g:0{width}d}"] = (
+                        values[g][:, active].T * scale).astype(dtype)
+            info["angular_moment_definition"] = DEFINITION
+            if self.method == "sn-2d1d":
+                info["angular_moment_source"] = SOURCE_2D1D
         return data, info
 
     def to_vtk(self, path, fields=None, groups=None, *, total_power=None,
@@ -669,8 +724,10 @@ class SteadyView:
             index, the names in the field data ``material_names``),
             ``"absorber"`` (:meth:`absorber_fraction`, and the index
             ``mix_material``, -1 for none), ``"sph"`` (``sph_g0``, ... and,
-            after SPH-DF, ``boundary_factor_g0``, ...) and ``"moments"``
-            (``phi2_g0``, ...: :meth:`moments`). Default: all that the result
+            after SPH-DF, ``boundary_factor_g0``, ...), ``"moments"``
+            (``phi2_g0``, ...: :meth:`moments`) and ``"angular"`` (the vector
+            ``current_g0``, ..., and ``R20_g0``, ...:
+            :meth:`angular_moments`). Default: all that the result
             has, without the moments. ``volume`` (cm3) and ``cell`` (the flat
             index in the solver's arrays) are always written.
         groups : the groups to write, from 0; default all.

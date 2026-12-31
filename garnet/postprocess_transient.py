@@ -97,6 +97,9 @@ class StateView(SteadyView):
     def moments(self):
         raise ValueError("a transient hands out no angular moments")
 
+    def angular_moments(self, order=2, *, tolerance=None):
+        self.moments()
+
     def basic_results(self, total_power=None, *, pins=None):
         """:meth:`garnet.SteadyView.basic_results` of this time, the power
         shares of P(t); ``total_power`` in W at t = 0."""
@@ -173,8 +176,10 @@ class FieldWriter:
         ``ramp_000000.vtu`` (the number of the step). An older run's files of
         the same names are overwritten.
     every : save t = 0 and every ``every``-th accepted step (default 1).
-    times : instead, save the first accepted step at or after each of these
-        times (s). The steps are not changed to meet them: give a time that
+        A quasi-static run is saved at its shape updates only, and ``every``
+        counts those.
+    times : instead, save the first accepted step (shape update) at or after
+        each of these times (s). The steps are not changed to meet them: give a time that
         must be met exactly as a step end (``event_times``, or the widths).
     fields, groups, dtype : as in :meth:`StateView.to_vtk`. The moments and,
         during a run, the precursors are not handed out by the solvers.
@@ -184,9 +189,14 @@ class FieldWriter:
 
     Pass it as ``on_step`` to ``transient`` of any model, with any method, or
     to ``coupled_transient``. The march is not touched: the power history is
-    the same to the last bit. Quasi-static runs call no ``on_step`` and raise,
-    as does ``xs_update_at``. A writer serves one run at a time, and
-    ``saved`` lists what it wrote, ``(time, path)``.
+    the same to the last bit. ``xs_update_at`` raises. A writer serves one run
+    at a time, and ``saved`` lists what it wrote, ``(time, path)``.
+
+    Quasi-static runs: the flux saved is P(t) times the shape that the driver
+    accepted at t, under the materials and the temperature of t. Between two
+    updates the driver has no shape of the core at that time (IQS interpolates
+    integral parameters, the adiabatic method keeps the old shape), so
+    nothing is saved there. Rejected and repeated intervals leave no file.
     """
 
     def __init__(self, path, *, every=None, times=None, fields=None, groups=None,
@@ -224,7 +234,7 @@ class FieldWriter:
             raise ValueError(f"times beyond the end of the run ({float(t_end):g} s)")
         self._model, self._method = model, method
         self._problem_at = problem_at or model._transient_problem()
-        self._seen, self._step = {}, 0
+        self._seen, self._step, self._number = {}, 0, 0
         self._unit = self._cells = self._context = self._last_temperature = None
         self._due = None if self.times is None else list(self.times)
         self.saved = []
@@ -262,12 +272,27 @@ class FieldWriter:
         self._due = self._due[len(reached):]
         return bool(reached)
 
-    def __call__(self, t, flux, power, temperature=None):
+    def _check_shapes(self, options):
+        """Called by the model with the options of a quasi-static run."""
+        if self.times is not None and not options.get("shape_on_final", True):
+            raise ValueError("times= with shape_on_final=False: the last shape update may come "
+                             "before a chosen time")
+
+    def at_shape(self, number, t, flux, power, temperature, shape_temperature):
+        """Called by :mod:`garnet.quasistatic` at an accepted shape update, the
+        end of fine step ``number``; ``shape_temperature`` is that of the
+        shape's operator."""
+        if self._context is not None:
+            self._last_temperature = np.asarray(asnumpy(shape_temperature), float)
+        self(t, flux, power, None if self._context is None else temperature, number=number)
+
+    def __call__(self, t, flux, power, temperature=None, *, number=None):
         """The ``on_step`` observer: one accepted step."""
         if self._model is None:
             raise RuntimeError(self._UNATTACHED)
         t = float(t)
         self._step += 1
+        self._number = self._step if number is None else number    # in the file's name
         problem = self._seen.get(t)
         self._seen = {time: p for time, p in self._seen.items() if time >= t}
         if self._is_due(t):
@@ -298,7 +323,7 @@ class FieldWriter:
         if self._context is not None:
             view.temperature = np.array(asnumpy(temperature), float)
             view._fission_scale = _feedback_scale(self._context, problem, view.temperature)
-        self._write(view, self._unit, self._step)
+        self._write(view, self._unit, self._number)
 
     def _write(self, view, unit, step):
         view.result.flux = view.flux = view.flux * unit

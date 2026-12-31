@@ -18,6 +18,14 @@ The work plan and its rationale are in
   temperature of each time and without changing the march.
   `garnet.transient_view` gives the history, the initial and final states, JSON,
   CSV and VTK.
+- **Current and angular moments of S_N and 2D/1D:**
+  `garnet.steady_view(result).angular_moments()` and the VTK field `"angular"`:
+  net current and second-order moments by one more sweep of a solve with
+  `keep_solver=True`. They are not the `phi2` of SP_N. See docs/postprocessing.md.
+- **`garnet.FieldWriter` in quasi-static runs** (diffusion, SP_N/SDP_N, S_N,
+  coupled): one file per shape update. It raised before.
+- `examples/paraview_example.py`: a steady core and a transient with turning
+  drums to open in ParaView.
 - **`HexLattice.set_drum(..., outside=material)`:** the material between a
   drum's circle and its hexagon, at its exact area, on the raster and on the
   refined drum band. For zones and homogenization take

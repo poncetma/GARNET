@@ -77,8 +77,9 @@ def test_the_files_follow_the_power_and_leave_it_alone(name, method, tmp_path):
     np.testing.assert_allclose(f["power_density"], last.power_density()[last.active], rtol=1e-9)
 
 
-@pytest.mark.parametrize("mesh", [False, True], ids=["raster", "hanging nodes"])
-def test_a_turning_drum_turns_in_the_files(mesh, tmp_path):
+@pytest.mark.parametrize("mesh, time", [(False, None), (True, None), (False, "quasi-static")],
+                         ids=["raster", "hanging nodes", "quasi-static"])
+def test_a_turning_drum_turns_in_the_files(mesh, time, tmp_path):
     """The arc of the drum at (-12, 0) points to the azimuth of its angle (40
     degrees at the end, from 160 at t = 0, inwards) and keeps its area, in the mesh too.
     Broken on purpose: with the mixing of t = 0 the azimuth stays at 160 and
@@ -98,7 +99,9 @@ def test_a_turning_drum_turns_in_the_files(mesh, tmp_path):
         return m._materials, m._cellmat, m._mix_material, m._mix_weight
     model = core(0.0).set_kinetics(KIN)
     writer = FieldWriter(tmp_path / "run.pvd", dtype=np.float64)
-    result = model.transient(on_step=writer, **RUN, **(dict(at=at) if mesh else dict(state_at=core)))
+    run = dict(RUN, dt=0.001, time=quasistatic(0.002)) if time else RUN
+    result = model.transient(on_step=writer, **run, **(dict(at=at) if mesh else dict(state_at=core)))
+    assert [t for t, _ in writer.saved] == pytest.approx([0.0, 0.002, 0.004, 0.006])
     area = np.radians(110.0) / 2.0 * (5.5**2 - 4.0**2)
     for t, path in writer.saved:
         f = read_vtu(path)
@@ -220,22 +223,124 @@ def test_precursors_and_tables(tmp_path):
         assert "balance" not in state and state["power"] == pytest.approx(power)
 
 
-def test_quasi_static_runs_have_a_view_but_no_writer(tmp_path):
+def quasistatic(shape_dt, method="iqs"):
+    return TimeControl(quasistatic=QuasiStatic(shape_dt=shape_dt, method=method))
+
+
+def test_quasi_static_runs_have_a_view():
     model = CASES["2-D"]().set_kinetics(KIN)
-    run = dict(materials_at=ramp, t_end=0.008, dt=0.001, device="cpu",
-               time=TimeControl(quasistatic=QuasiStatic(shape_dt=0.002)))
+    run = dict(materials_at=ramp, t_end=0.008, dt=0.001, device="cpu", time=quasistatic(0.002))
     view = transient_view(model.transient(**run), total_power=10.0)
     assert view.quasistatic and "reactivity_pcm" in view.history
     q = view.final.power_density() * view.final.volumes
     assert q.sum() == pytest.approx(10.0 * view.power[-1])
     full = transient_view(model.transient(**dict(run, time=None))).final
     np.testing.assert_allclose(view.final.flux, full.flux, rtol=3e-3)
-    with pytest.raises(ValueError, match="quasi-static"):
-        model.transient(on_step=FieldWriter(tmp_path / "a.pvd"), **run)
-    core = coupled_core()
-    with pytest.raises(ValueError, match="quasi-static"):
-        core.coupled_transient(0.4, 0.1, device="cpu", on_step=FieldWriter(tmp_path / "a.pvd"),
-                               time=TimeControl(quasistatic=QuasiStatic(shape_dt=0.2)))
+
+
+@pytest.mark.parametrize("name, method, shape", [
+    ("2-D", "diffusion", "iqs"), ("prisms", "diffusion", "adiabatic"), ("r-z", "diffusion", "iqs"),
+    ("3-D", "sp3", "iqs"), ("prisms", "sdp1", "iqs"), ("hexagons", "sn", "iqs"),
+    ("hexagons", "sn", "adiabatic")])
+def test_a_quasi_static_run_saves_its_shape_updates(name, method, shape, tmp_path):
+    """Production and power of the files against P(t) with the fuel of that
+    time, at every shape update and nowhere else; history and steps to the
+    last bit those of a run without the writer; the fields those of the full
+    transient (another solver of the same equations).
+    Broken on purpose: a flux not multiplied by P(t) misses the production by
+    17 to 20 % (against 1e-9), the shape before the update by 0.7 %; the
+    materials of t = 0 miss the power density by 2e-4 to 6e-3 (against 1e-9), the
+    file of the update before the fluxes by 18 to 20 % (against 0.2 %, and 2 %
+    for adiabatic shapes, whose own error is up to 1.2 %)."""
+    model = CASES[name]().set_kinetics(KIN)
+    run = dict(materials_at=ramp, method=method, t_end=0.004, dt=0.001, device="cpu")
+    qs = dict(run, time=quasistatic(0.002, shape))
+    plain = model.transient(**qs)
+    writer = FieldWriter(tmp_path / "run.pvd", total_power=2e3, dtype=np.float64)
+    result = model.transient(on_step=writer, **qs)
+    for a in ("times", "power"):
+        np.testing.assert_array_equal(getattr(result, a), getattr(plain, a))
+    np.testing.assert_array_equal(result.raw.amplitude, plain.raw.amplitude)
+    np.testing.assert_array_equal(result.flux, plain.flux)
+    reference = FieldWriter(tmp_path / "full.pvd", every=2, dtype=np.float64)
+    model.transient(on_step=reference, **run)
+    updates = [0.0, *result.raw.shape_update_times]
+    assert [t for t, _ in index(tmp_path / "run.pvd")] == updates and len(updates) == 3
+    base = {m.name: m for m in (HOT, REFL, B4C, REFL.replace(name="void"))}
+    for (t, path), (_, other) in zip(writer.saved, reference.saved):
+        at = int(np.flatnonzero(result.times == t)[0])
+        assert path.name == f"run_{at:06d}.vtu"
+        f, full, power = read_vtu(path), read_vtu(other), result.power[at]
+        assert (f["time"], f["relative_power"]) == (t, power)
+        assert production(f, {**base, **ramp(t)}) == pytest.approx(power, rel=1e-9)
+        assert f["power_density"] @ f["volume"] == pytest.approx(2e3 * power, rel=1e-12)
+        kappa = np.array([np.zeros(2) if (k := {**base, **ramp(t)}[n].kappa_fission) is None else k
+                          for n in f["material_names"]])[f["material"]]
+        heat = kappa[:, 0] * f["flux_g0"] + kappa[:, 1] * f["flux_g1"]
+        np.testing.assert_allclose(f["power_density"], heat * (2e3 * power / (heat @ f["volume"])),
+                                   rtol=1e-9)
+        for g in ("flux_g0", "flux_g1"):
+            np.testing.assert_allclose(f[g], full[g], rtol=2e-3 if shape == "iqs" else 0.02)
+    last = transient_view(result, total_power=2e3).final
+    np.testing.assert_allclose(f["flux_g1"], last.flux[1][last.active], rtol=1e-9)
+
+
+def test_rejected_intervals_and_fallbacks(tmp_path):
+    """Intervals that IQS rejects and repeats with half the width leave no
+    file, ``times`` takes the first update at or after each time and ``every``
+    counts updates; a fine step done by the full equations is an update too.
+    Broken on purpose: a call before the interval is accepted leaves states of
+    rejected intervals in the index."""
+    model = CASES["2-D"]().set_kinetics(KIN)
+    run = dict(materials_at=ramp, t_end=0.008, dt=0.001, device="cpu", time=quasistatic(0.004))
+    writer = FieldWriter(tmp_path / "a.pvd", dtype=np.float64)
+    result = model.transient(on_step=writer, iqs_predictor_tol=2e-3, **run)
+    assert result.raw.counters["iqs_interval_rejections"] > 0
+    assert [t for t, _ in writer.saved] == [0.0, *result.raw.shape_update_times]
+    for t, path in writer.saved:
+        f, power = read_vtu(path), result.power[result.times == t][0]
+        assert production(f, {REFL.name: REFL, **ramp(t)}) == pytest.approx(power, rel=1e-9)
+    run["time"] = quasistatic(0.002)
+    for options, want in ((dict(times=[0.003, 0.005]), [0.004, 0.006]),
+                          (dict(every=3), [0.0, 0.006])):
+        writer = FieldWriter(tmp_path / "b.pvd", **options)
+        model.transient(on_step=writer, **run)
+        assert [t for t, _ in writer.saved] == pytest.approx(want)
+    writer = FieldWriter(tmp_path / "c.pvd", dtype=np.float64)
+    result = model.transient(on_step=writer, fallback_residual=1e-9, **run)
+    assert len(result.raw.fallback_times) == 6              # one per change of the materials
+    assert [t for t, _ in writer.saved] == [0.0, *result.raw.shape_update_times]
+    f = read_vtu(writer.saved[-1][1])
+    assert production(f, {REFL.name: REFL, **ramp(0.008)}) == pytest.approx(result.power[-1], rel=1e-9)
+
+
+@pytest.mark.parametrize("shape", ["iqs", "adiabatic"])
+def test_a_coupled_quasi_static_run(shape, tmp_path):
+    """Temperature and power of the files at the shape updates; the flux has
+    P(t) under the feedback at the temperature saved with it. Broken on
+    purpose: the temperature of the update before misses the peak by 0.3 K,
+    and, used for the shape's cross sections, the production by 1.7e-5
+    (against 1e-6)."""
+    model = coupled_core()
+    run = dict(t_end=0.8, dt=0.1, device="cpu", time=quasistatic(0.2, shape), materials_at=lambda t: {
+        "fuel": FUEL.replace(sigma_a=FUEL.sigma_a * [1.0, 1.0 - 0.004 * (t > 0)])})
+    plain = model.coupled_transient(**run)
+    writer = FieldWriter(tmp_path / "run.pvd", dtype=np.float64)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = model.coupled_transient(on_step=writer, **run)
+    np.testing.assert_array_equal(plain.power, result.power)
+    np.testing.assert_array_equal(plain.temperature, result.temperature)
+    assert [t for t, _ in writer.saved] == [0.0, *result.shape_update_times] and len(writer.saved) == 5
+    for t, path in writer.saved:
+        f, at = read_vtu(path), int(np.flatnonzero(result.times == t)[0])
+        assert f["power_density"] @ f["volume"] == pytest.approx(4e4 * result.power[at], rel=1e-12)
+        hot = np.isin(f["material"], [i for i, m in enumerate(model.materials) if "fuel" in m.name])
+        assert f["temperature"][hot].max() == pytest.approx(result.peak_temperature[at], rel=1e-9)
+        density = np.where(hot, 1.0 - 1e-4 * (f["temperature"] - 800.0), 1.0)
+        rate = production(dict(f, volume=f["volume"] * density), {m.name: m for m in model.materials})
+        assert rate == pytest.approx(result.power[at], rel=1e-6)
+    np.testing.assert_array_equal(f["temperature"], result.temperature[model.active])
 
 
 def test_what_the_writer_refuses(tmp_path):
@@ -255,6 +360,11 @@ def test_what_the_writer_refuses(tmp_path):
                             solver_kwargs=dict(on_step=FieldWriter(tmp_path / "a.pvd")))
     with pytest.raises(RuntimeError, match="stepper"):
         stepper.advance(0.002)
+    with pytest.raises(ValueError, match="shape_on_final"):
+        model.transient(on_step=FieldWriter(tmp_path / "a.pvd", times=[0.006]), **RUN,
+                        time=quasistatic(0.004), shape_on_final=False)
+    with pytest.raises(ValueError, match="on_step"):
+        model.transient(on_step=lambda *a: None, time=quasistatic(0.004), **RUN)
     with pytest.raises(ValueError, match="temperature"):
         model.transient(on_step=FieldWriter(tmp_path / "a.pvd", fields="temperature"), **RUN)
     with pytest.raises(TypeError, match="transient_view"):
