@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import numbers
 
+from copy import copy
+
 import numpy as np
 
 #: 2**8 = 256 cells per edge: beyond it, a typing error rather than a mesh
@@ -261,6 +263,19 @@ def triangle_centres(reactor, origin):
                            np.broadcast_to(z[:, None], (*shape, 1))], axis=-1)
 
 
+def _joined(materials, more):
+    """Index of each of ``more`` in the list ``materials``, which takes those
+    it does not hold yet (the same objects count as held)."""
+    held = {id(m): i for i, m in enumerate(materials)}
+    out = []
+    for m in more:
+        if id(m) not in held:
+            held[id(m)] = len(materials)
+            materials.append(m)
+        out.append(held[id(m)])
+    return np.array(out, dtype=np.int64)
+
+
 def refine_triangular(reactor, where, levels, axial, finer=None):
     """:meth:`garnet.TriReactor.refine`; with ``finer(level)``, the reactor on
     the lattice cut 2**level times, the parts take their composition there
@@ -290,17 +305,28 @@ def refine_triangular(reactor, where, levels, axial, finer=None):
     level = per_cell.reshape(-1)[parent]
     fields = [reactor.material_map, reactor.mix_material, reactor.mix_weight]
     fields = [None if f is None else f.reshape(-1)[parent].copy() for f in fields]
+    materials, rims = list(reactor.materials), copy(reactor.drum_rims)
     if finer is not None:
         for n in np.unique(level[level > 0]):
             source, own = finer(int(n)), level == n
+            # a finer lattice blends its own materials for the drums' rims:
+            # they join the list, and its maps follow (-1: no mixed material)
+            number = np.append(_joined(materials, source.materials), -1)
+            if source.drum_rims is not None:
+                rims.materials = materials
+                rims._slot = rims._slot + [int(number[s]) for i, s in enumerate(source.drum_rims.slot)
+                                           if number[i] >= len(rims._slot)]
+                rims.outside_share = {**rims.outside_share, **{
+                    int(number[i]): y for i, y in source.drum_rims.outside_share.items()}}
             at = fine[own]
             at[:, :2] -= origin_of(source)
-            for field, values in zip(fields, (source.material_map, source.mix_material,
-                                              source.mix_weight)):
+            for field, values in zip(fields, (number[source.material_map],
+                                              None if source.mix_material is None else
+                                              number[source.mix_material], source.mix_weight)):
                 if field is not None:
                     field[own] = values[tuple(at.T)]
     out = MeshModel(mesh)
-    out._materials = list(reactor.materials)
+    out._materials, out._drum_rims = materials, rims
     out._cellmat, out._mix_material, out._mix_weight = fields
     out._kinetics = reactor.kinetics
     limit = reactor.axial_diffusion_limit

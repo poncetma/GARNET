@@ -666,6 +666,7 @@ class HpmrProblem:
                          mix_weight=self.mix_weight, kinetics=self.kinetics,
                          raster=self.raster, name="HP-MR")
         out.drum_rims, out.material_slot = self.drum_rims, self.material_slot
+        out.lattice_pitch = PITCH
         if len(self.grid.shape) == 4 and self.drum_rims is not None:
             out.axial_diffusion_limit = hpmr_axial_diffusion_limit(self)
         return out

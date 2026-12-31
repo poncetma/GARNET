@@ -28,6 +28,7 @@ from .model import (CylindricalModel, FeedbackSpec, HexLattice, MaterialSummary,
 from .noise import (NoiseResult, NoiseSolver, NoiseSource,
                     zero_power_transfer_function)
 from .perturbation import first_order_reactivity
+from .postprocess import SteadyView, steady_view
 from .power import fission_energy_xs, power_density
 from .quasistatic import (EffectiveKinetics, FixedShapeQuasiStaticResult,
                           adiabatic_point_kinetics,
@@ -118,6 +119,8 @@ __all__ = [
     "ModelResult",
     "MaterialSummary",
     "ReactorResult",
+    "SteadyView",
+    "steady_view",
     "TransientModelResult",
     "DiffusionEigenSolver",
     "SP1EigenSolver",

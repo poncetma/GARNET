@@ -1409,6 +1409,8 @@ too ([2D/1D on refined planes](mesh_solvers.md#2d1d-on-refined-planes)).
 | `model.reactivity_worth(perturbed, forward=, adjoint=, exact=False)` | `ReactivityWorth` (first-order pcm, optional exact pcm) | `perturbation.first_order_reactivity` (diffusion) |
 | `result.effective_kinetics(adjoint, kinetics=None)` | `EffectiveKinetics` (beta_eff, Lambda) | `project_effective_kinetics`; triangular S_N via `sn_effective_kinetics` (both solves with `keep_solver=True`) |
 | `result.pin_powers(sites, pin_centres, form, pin_kind=, layer=)` | `(power, xy)` | `pin_power.reconstruct_pin_powers` (reactors with a raster) |
+| `result.basic_results(total_power=, sph=, pitch=, assemblies=, pins=)` | dictionary: k, balance, peaking, power by material, layer, assembly | `garnet.steady_view(result).basic_results`, which also writes JSON and CSV ([postprocessing](postprocessing.md)) |
+| `result.to_vtk(path, fields=, groups=, total_power=)` / `result.to_pyvista(...)` | `.vtu` file / PyVista grid | `garnet.steady_view(result).to_vtk` |
 | `result.power_at(points, layer=)` | power density at points | `pin_power.sample_power_shape` |
 | `result.homogenize(regions, transport_correction=None)` / `result.region_flux(regions)` | `Homogenized` / (R, G) | `sph.flux_weighted_homogenize` / `region_average` (active cells, true cell volumes) |
 | `coarse.sph(reference, reference_regions, **opts)` | `SphResult` with `.model` corrected | SPH-DF (`sph.sph_bcf_correct`) on a 2-D `TriReactor` whose edge leaks, `sph.sph_correct` with `normalization="none"` elsewhere (below) |

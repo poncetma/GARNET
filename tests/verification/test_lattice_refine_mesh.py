@@ -152,3 +152,44 @@ def test_selections_and_refusals():
         reactor.refine(~reactor.active)                    # only void cells
     with pytest.raises(ValueError, match="layers"):
         _lattice(3).refine_mesh(axial=True)
+
+
+@pytest.mark.parametrize("where, levels", [("drums", 1), ("drums", 2), (None, 1)])
+def test_drums_with_another_material_around_them(where, levels):
+    """The blends of the finer drum rims come along (IndexError until
+    2026-12-30): absorption and absorber area as in the lattice, and split
+    everywhere it is the lattice built that fine. Broken on purpose (the finer
+    lattice's indices taken as they are): IndexError, or with a longer list of
+    materials other cells' rims."""
+    from garnet import HexLattice, Material, steady_view
+
+    def mat(name, D, a, f):
+        return Material(name=name, diffusion=[D], sigma_a=[a], nu_sigma_f=[f], sigma_s=[[0.0]],
+                        chi=[1.0 if f else 0.0])
+    fuel, be = mat("fuel", 1.0, 0.02, 0.03), mat("be", 0.5, 0.001, 0.0)
+    b4c, air = mat("b4c", 0.1, 5.0, 0.0), mat("air", 30.0, 1e-5, 0.0)
+
+    def lattice(refine):
+        out = HexLattice(20.0, refine=refine)
+        for site in ((0, 0), (1, 0), (0, 1), (-1, 0), (0, -1)):
+            out.set_site(site, fuel)
+        for site in ((1, -1), (-1, 1)):
+            out.set_drum(site, be, b4c, 8.0, 9.0, 120.0, 30.0, outside=air)
+        return out
+
+    def absorption(materials, cells, mixed, weight, volume):
+        a = np.array([m.sigma_a[0] for m in materials])
+        return (volume * (a[cells] * (1 - weight) + a[np.maximum(mixed, 0)] * weight)).sum()
+    core = lattice(4).build()
+    mesh = lattice(4).refine_mesh(where, levels)
+    assert absorption(mesh._materials, mesh._cellmat, mesh._mix_material, mesh._mix_weight,
+                      mesh.mesh.area) == pytest.approx(
+        absorption(core.materials, core.material_map, core.mix_material, core.mix_weight,
+                   core.grid.cell_volume), rel=1e-10)
+    assert len(mesh._drum_rims.slot) == len(mesh._materials)
+    result = mesh.steady(device="cpu", tol_k=1e-9, tol_source=1e-8)
+    area = (steady_view(result).absorber_fraction() * mesh.mesh.area).sum()
+    assert area == pytest.approx(2 * np.pi / 3 * (9.0 ** 2 - 8.0 ** 2), rel=1e-9)
+    if where is None:
+        fine = lattice(8).build().steady(device="cpu", tol_k=1e-9, tol_source=1e-8)
+        assert result.k_eff == pytest.approx(fine.k_eff, rel=1e-8)

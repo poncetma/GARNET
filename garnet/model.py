@@ -154,6 +154,8 @@ def _keep(out, solver, keep_solver, solver_kwargs=None):
     if not isinstance(keep_solver, bool):
         raise TypeError("keep_solver must be True or False")
     out.solver = solver if keep_solver else None
+    from .postprocess import _solver_device
+    out._solve_device = _solver_device(solver)
     out._solver_kwargs = _copied_options(solver_kwargs)
     return out
 
@@ -452,6 +454,9 @@ class ReactorResult:
         self.grid = grid
         self.boundary_conditions = boundary_conditions
         self._external_xs = False
+        # the device's name where steady() saw the solver (S_N results hold
+        # the requested one, "auto")
+        self._solve_device = None
         # the solver_kwargs of the solve (steady() sets them, _keep); a result
         # wrapped elsewhere (a transient's steady state) was built without any
         self._solver_kwargs = {}
@@ -649,6 +654,31 @@ class ReactorResult:
         raises."""
         from ._model_analysis import region_flux
         return region_flux(self, regions)
+
+    # ---- postprocessing ---------------------------------------------------
+    def basic_results(self, total_power=None, *, pins=None, sph=None, pitch=None,
+                      assemblies=None):
+        """k, balance, peaking and the power by material, layer and assembly
+        as a dictionary (:meth:`garnet.postprocess.SteadyView.basic_results`;
+        ``sph``, ``pitch`` and ``assemblies`` as in :func:`garnet.steady_view`,
+        whose view also writes JSON and CSV)."""
+        from .postprocess import steady_view
+        return steady_view(self, sph=sph, pitch=pitch,
+                           assemblies=assemblies).basic_results(total_power, pins=pins)
+
+    def to_vtk(self, path, fields=None, groups=None, *, sph=None, **options):
+        """Write the cells and fields as a ``.vtu`` file for ParaView or
+        PyVista (:meth:`garnet.postprocess.SteadyView.to_vtk`: ``fields``,
+        ``groups``, ``total_power``, ``normalization``, ``dtype``; ``sph`` a
+        :class:`~garnet.SphResult`). Returns the path."""
+        from .postprocess import steady_view
+        return steady_view(self, sph=sph).to_vtk(path, fields, groups, **options)
+
+    def to_pyvista(self, fields=None, groups=None, *, sph=None, **options):
+        """The same as a ``pyvista.UnstructuredGrid`` (needs PyVista:
+        ``pip install garnet[viz]``)."""
+        from .postprocess import steady_view
+        return steady_view(self, sph=sph).to_pyvista(fields, groups, **options)
 
 
 class ModelResult(ReactorResult):
@@ -2282,6 +2312,7 @@ class MeshModel:
         self._face_bc = self._bc_text = None
         self._dim = self.mesh.coords.shape[1]
         self.axial_diffusion_limit = None       # as TriReactor's
+        self._drum_rims = None                  # garnet.drum_mesh.DrumRims, if any
 
     def _index(self, material):
         checked_materials([material], groups=self._materials[0].n_groups)
@@ -2831,6 +2862,7 @@ class TriReactor(_CoupledModel):
         #: the core's own axial_diffusion_limit of 2D/1D (see
         #: garnet.sn_2d1d.TriSN2D1DSolver); solver_kwargs takes precedence
         self.axial_diffusion_limit = None
+        self.lattice_pitch = None                    # of a HexLattice (postprocess)
         self._thermal_config = None
 
     @property
@@ -2974,6 +3006,7 @@ class TriReactor(_CoupledModel):
         # their boundary factors
         out._sph_corrected, out._sph_bcf = self._sph_corrected, self._sph_bcf
         out.axial_diffusion_limit = self.axial_diffusion_limit
+        out.lattice_pitch = self.lattice_pitch
         return out
 
     def steady(self, method="diffusion", device="auto", adjoint=False,
@@ -3500,6 +3533,7 @@ class HexLattice:
             geometry_line=geo)
         if rims is not None:
             reactor.drum_rims, reactor.material_slot = rims, rims.slot
+        reactor.lattice_pitch = self.pitch
         if self._thermal is not None:
             reactor.configure_thermal(**self._thermal)
         return reactor
@@ -3583,7 +3617,9 @@ class HexLattice:
             return out.build()
         if isinstance(where, str) and where == "drums":
             where = drum_band(self, reactor, float(band_margin))
-        return refine_triangular(reactor, where, levels, axial, finer)
+        out = refine_triangular(reactor, where, levels, axial, finer)
+        out.lattice_pitch = self.pitch
+        return out
 
     def build_mesh(self, levels: int = 1, band_margin: float = 1.5,
                    absorber: str = "polar"):

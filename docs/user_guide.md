@@ -33,6 +33,7 @@ marching for every method.
 | Coupling-host steppers | `stepper(method=...)` | Every transient method, checkpointable, for preCICE and MOOSE |
 | SPH | `sph()`, `with_materials()` | SPH and SPH-DF of a diffusion coarse model; full lists or partial name/index mappings |
 | Analysis | `model.reactivity_worth()`, `model.noise()`, `result.effective_kinetics()`, `result.pin_powers()` | Worth by diffusion; noise by diffusion or SP3/5/7; effective kinetics by diffusion or triangular S_N; see the [capability tables](_generated/capabilities.md) |
+| Postprocessing | `result.basic_results()`, `result.to_vtk()`, `garnet.steady_view()` | Steady results of every method: tables (JSON, CSV) and VTK files for ParaView and PyVista; see [postprocessing](postprocessing.md) |
 | Thermal feedback | `configure_thermal()` | Material conductivity, heat capacity, sinks, Doppler and density feedback |
 | Coupled calculations | `coupled_steady()`, `coupled_transient()` (also quasi-static) | Cartesian, r-z and triangular diffusion/conduction coupling (`method="diffusion"`); transport methods couple through `stepper()` |
 | Moving controls | `state_at(t)` | Cached same-shaped reactor states, including rotating drum frames |

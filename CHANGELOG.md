@@ -8,6 +8,11 @@ The work plan and its rationale are in
 
 ### Added
 
+- **Postprocessing of steady states:** `garnet.steady_view`,
+  `result.basic_results()` (dictionary, JSON, CSV), `result.to_vtk()` (`.vtu`
+  files of every geometry for ParaView and PyVista, no new dependency) and
+  `result.to_pyvista()` (extra `viz`). Even Legendre moments of SP_N and SDP_N
+  on request. See docs/postprocessing.md.
 - **`HexLattice.set_drum(..., outside=material)`:** the material between a
   drum's circle and its hexagon, at its exact area, on the raster and on the
   refined drum band. For zones and homogenization take
@@ -959,6 +964,9 @@ The work plan and its rationale are in
 
 ### Fixed
 
+- `HexLattice.refine_mesh` with drums that have another material around them
+  (`set_drum(outside=)`) took the material numbers of the finer lattice, whose
+  drum rims have their own blends: an IndexError, or wrong materials.
 - **Wielandt-shifted solves in float32** stop at the rounding level of their
   residual, as the unshifted group solves do. Before, every late outer ran to
   the 200-iteration limit: SP3 on the 3-D HP-MR (845,000 cells, GH200) took

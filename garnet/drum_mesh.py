@@ -78,6 +78,9 @@ class TriMeshProblem:
             None if self.mix_material is None else np.reshape(self.mix_material, -1),
             None if self.mix_weight is None else np.reshape(self.mix_weight, -1),
             (self.mesh.n_cells,), len(out._materials))
+        # for garnet.postprocess: the absorber's area on the rims, the hexagons
+        out._drum_rims = self.drum_rims
+        out.lattice_pitch = next((d["pitch"] for d in self.drums if "pitch" in d), None)
         alpha = float(self.alpha_boundary)
         return out.set_boundary("vacuum" if alpha == 0.5 else alpha)
 
