@@ -154,3 +154,30 @@ def test_every_published_core_has_limits():
         air = np.asarray(p.material_map) == hpmr.CENTRAL
         np.testing.assert_array_equal(np.isfinite(limit[0]), air)
         assert np.any(limit[0][air] != hpmr.CENTRAL_AXIAL_LIMIT) == gaps
+
+
+def test_a_third_of_the_width_is_the_non_local_coefficient():
+    """In a long empty channel with thick walls the non-local axial coefficient
+    (Larsen, Morel, Lou, M&C 2017), the mean of mu^2 times the path to the wall
+    over all directions, is pi/4 times the path in the plane. Its mean over a
+    convex section of area A is int l^2 db / (2 A) for the chords l, averaged
+    over their directions: d/3 for a circle, 0.35 d for a hexagon. Without the
+    factor pi/4 it is 27 % higher."""
+    from garnet.benchmarks import hpmr
+
+    def mean_coefficient(chords, area, step):
+        return np.pi / 4 * np.mean([(l ** 2).sum() * step / (2 * area) for l in chords])
+    b, step = np.linspace(-1, 1, 20001, retstep=True)
+    circle = mean_coefficient([2 * np.sqrt(1 - b ** 2)], np.pi, step) / 2
+    assert circle == pytest.approx(1 / 3, rel=1e-6)
+
+    normals = np.array([(np.cos(a), np.sin(a)) for a in np.arange(6) * np.pi / 3])
+    b, step = np.linspace(-1.2, 1.2, 4001, retstep=True)
+    chords = []
+    for angle in (np.arange(60) + 0.5) * np.pi / 180:
+        across, along = normals @ (-np.sin(angle), np.cos(angle)), normals @ (np.cos(angle), np.sin(angle))
+        t = (1 - np.outer(across, b)) / along[:, None]             # half-planes n.x < 1
+        chords.append(np.maximum(t[along > 0].min(0) - t[along < 0].max(0), 0))
+    hexagon = mean_coefficient(chords, 2 * np.sqrt(3), step) / 2
+    assert hexagon == pytest.approx(0.3495, abs=5e-4)
+    assert hpmr.CENTRAL_AXIAL_LIMIT / hpmr.PITCH == pytest.approx(hexagon, rel=0.05)

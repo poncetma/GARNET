@@ -1,35 +1,44 @@
 # device method refine layers repeats [options of run_cases.py]
-# the finest CPU mesh of each method takes at most one day
+# the finest CPU mesh of each method takes at most one day; the three solves of a CPU case were separate jobs
 cpu diffusion 4 20 3
 cpu sp3 4 20 3
 cpu sp5 4 20 3
 cpu sdp1 4 20 3
 cpu sdp2 4 20 3
-cpu 2d1d 4 20 1 --engine levels
-cpu sn 4 20 1 --engine levels
 cpu diffusion 6 30 3
-cpu sp3 6 30 1
-cpu sp5 6 30 1
-cpu sdp1 6 30 1
-cpu sdp2 6 30 1
-cpu diffusion 8 40 1
-cpu sp3 8 40 1
-cpu sp5 8 40 1
-cpu sdp1 8 40 1
+cpu sp3 6 30 3
+cpu sp5 6 30 3
+cpu sdp1 6 30 3
+cpu sdp2 6 30 3
+cpu diffusion 8 40 3
+cpu sp3 8 40 3
+cpu sp5 8 40 3
+cpu sdp1 8 40 3
+cpu sdp2 8 40 3
+cpu diffusion 12 60 3
+cpu sp3 12 60 3
+cpu sp5 10 50 3
+cpu sdp1 10 50 3
+cpu 2d1d 4 20 3 --engine levels
+cpu sn 4 20 3 --engine levels
 cpu 2d1d 8 40 1 --engine levels
 cpu sn 8 40 1 --engine levels
 gpu diffusion 4 20 3
 gpu diffusion 6 30 3
 gpu diffusion 8 40 3
+gpu diffusion 12 60 3
 gpu sp3 4 20 3
 gpu sp3 6 30 3
 gpu sp3 8 40 3
+gpu sp3 12 60 3
 gpu sp5 4 20 3
 gpu sp5 6 30 3
 gpu sp5 8 40 3
+gpu sp5 10 50 3
 gpu sdp1 4 20 3
 gpu sdp1 6 30 3
 gpu sdp1 8 40 3
+gpu sdp1 10 50 3
 gpu sdp2 4 20 3
 gpu sdp2 6 30 3
 gpu sdp2 8 40 3
@@ -37,10 +46,10 @@ gpu 2d1d 4 20 3
 gpu 2d1d 8 40 1
 gpu sn 4 20 3
 gpu sn 8 40 3
-gpu diffusion 8 40 3 --dtype float32
-gpu sp3 8 40 3 --dtype float32
-gpu sp5 8 40 3 --dtype float32
-gpu sdp1 8 40 3 --dtype float32
+gpu diffusion 12 60 3 --dtype float32
+gpu sp3 12 60 3 --dtype float32
+gpu sp5 10 50 3 --dtype float32
+gpu sdp1 10 50 3 --dtype float32
 gpu sdp2 8 40 3 --dtype float32
 # appendix: layers alone, polar angles, axial limits of 2D/1D
 gpu sp3 4 40 1

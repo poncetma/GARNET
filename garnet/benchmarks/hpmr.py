@@ -1089,7 +1089,8 @@ def build_hpmr3d(refine: int = 4, nz: int = 20, drum_angle_deg=0.0,
 
 
 #: Largest axial diffusion coefficients in the air of the published core, cm: a
-#: third of the channel width. The central cell is PITCH wide. The space between
+#: third of the channel width, the mean of the non-local axial coefficient of a
+#: long empty channel (Larsen, Morel, Lou, M&C 2017). The central cell is PITCH wide. The space between
 #: the drums and their hexagons has 4 area / perimeter = 1.5 cm for a drum's six
 #: corners each on its own and 3.3 cm where three drums meet.
 CENTRAL_AXIAL_LIMIT, GAP_AXIAL_LIMIT = PITCH / 3.0, 0.7

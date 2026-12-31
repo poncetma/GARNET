@@ -306,8 +306,8 @@ capability matrix's GPU cells; without it they run on the CPU. The
 [GPU regression job](../slurm/run_garnet_gpu_regression.sh) checks that CuPy
 can see a device, clears the default slow-test exclusion and sets
 `GARNET_TEST_DEVICE=gpu` unless the job's environment already sets it (set
-`GARNET_TEST_DEVICE=cpu` there to run the device-aware modules on the CPU). For CPU/GPU solve comparisons use the
-[benchmark notebook](../notebooks/colab_cpu_gpu_benchmarks.ipynb); for coupled
+`GARNET_TEST_DEVICE=cpu` there to run the device-aware modules on the CPU). For CPU/GPU solve comparisons see the
+[HP-MR speed-up study](../vv/studies/hpmr-gpu-speedup/hpmr-gpu-speedup.pdf); for coupled
 transients use the [GPU walkthrough](../notebooks/colab_coupled_transient_gpu_latest.ipynb)
 and [3-D adaptive-BDF notebook](../notebooks/colab_hpmr3d_adaptive_bdf_gpu.ipynb).
 preCICE installation and its test command are in the

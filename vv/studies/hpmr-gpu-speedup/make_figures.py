@@ -2,8 +2,9 @@
 
     python make_figures.py [--runs DIR]
 
-Stops when a CPU/GPU pair in float64 differs in k by more than 2e-8, or when a
-run did not converge.
+Times are means over the solves of a case, in one file or in several (DIR is
+searched with its subfolders). Stops when a CPU/GPU pair in float64 differs in k
+by more than the solves' tolerance of 1e-7, or when a run did not converge.
 """
 
 from __future__ import annotations
@@ -13,13 +14,15 @@ import json
 import sys
 from pathlib import Path
 
+import numpy as np
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "common"))
 import vvtools as vv  # noqa: E402
 from matplotlib.ticker import LogLocator, NullFormatter  # noqa: E402
 from vvtools import plt  # noqa: E402
 
-K_LIMIT = 2e-8
+K_LIMIT = 1e-7            # tol_k of the solves
 # method: label, colour, marker (colours: a checked colour-blind-safe order)
 METHODS = {
     "diffusion": ("diffusion", "#257de0", "o"), "sp3": (r"SP$_3$", "#f47230", "s"),
@@ -29,14 +32,16 @@ METHODS = {
 
 
 def load(folder):
-    """({(method, refine, nz, device, dtype): row}, the fastest engine of each;
+    """({(method, refine, nz, device, dtype): row}, repeated solves joined,
+    ``seconds`` their mean;
     [the rows with another number of polar angles],
     [2D/1D rows with another axial limit than the core's own])."""
     rows, polar, limited = {}, [], []
-    for path in sorted(Path(folder).glob("*.json")):
+    for path in sorted(Path(folder).rglob("*.json")):
         d = json.loads(path.read_text())
         if not d["converged"]:
             raise SystemExit(f"{path.name}: not converged")
+        d["seconds"] = float(np.mean(d["seconds_all"]))
         if d["axial_limit"] not in (None, "core"):
             limited.append(d)
             continue
@@ -44,8 +49,12 @@ def load(folder):
             polar.append(d)
             continue
         key = tuple(d[k] for k in ("method", "refine", "nz", "device", "dtype"))
-        if key not in rows or d["seconds"] < rows[key]["seconds"]:
-            rows[key] = d
+        if key in rows:
+            if d["engine"] != rows[key]["engine"]:
+                raise SystemExit(f"{path.name}: another engine than the case's other runs")
+            d["seconds_all"] = rows[key]["seconds_all"] + d["seconds_all"]
+            d["seconds"] = float(np.mean(d["seconds_all"]))
+        rows[key] = d
     return rows, polar, limited
 
 
@@ -74,7 +83,7 @@ def main_mesh(case):
 
 
 def seconds(row):
-    """Solve time; a dagger marks a single solve."""
+    """Mean solve time; a dagger marks fewer than three solves."""
     t = row["seconds"]
     text = f"{t:.0f}" if t >= 100 else f"{t:.1f}"
     return text + (r"$^\dagger$" if len(row["seconds_all"]) < 3 else "")
@@ -238,6 +247,10 @@ def main():
         R.number("gainHigh", f"{gains[high]:.0f}")
         R.number("gainHighMethod", METHODS[high[0]][0])
         R.number("largestKDifference", vv.e(max(abs(g["k"] - c["k"]) for _, c, g in both)))
+        for name, i in (("cpuSpread", 1), ("gpuSpread", 2)):
+            spread = [np.ptp(p[i]["seconds_all"]) / p[i]["seconds"] for p in both
+                      if len(p[i]["seconds_all"]) > 1]
+            R.number(name, f"{100 * max(spread, default=0.0):.0f}")
     days = sorted(r["provenance"]["date"][:10] for r in rows.values())
     R.number("runDates", f"Run {days[0]} to {days[-1]}" if days[0] != days[-1] else f"Run {days[0]}")
     R.write_numbers()

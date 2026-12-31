@@ -43,7 +43,7 @@ settings.
 
 \fig{solve_time.pdf}{0.95}{Solve time against the number of prisms, double precision.}{fig:time}
 
-Times are the best of three solves; a dagger ($^\dagger$) marks a single one.
+Times are means of three solves; a dagger ($^\dagger$) marks fewer.
 The CPU side is one core, because \garnet{}'s CPU path is single-threaded: the
 speed-up is not that over a full CPU node.
 
@@ -83,9 +83,11 @@ Tolerances & $10^{-7}$ in $k$, $10^{-6}$ in the fission source \\
 
 \section{Timing}
 
-Times are those of the solve, without the setup. Every CPU case had a node of
-its own, because cases on a shared node slow each other down. The finest mesh of
-a method is the largest whose CPU run stays below one day. \SN{} and 2D/1D use
+Times are those of the solve, without the setup. The CPU cases ran on shared
+nodes, the three solves of a case as separate jobs. Other jobs on a node slow
+the solves down, so the CPU times and the speed-ups are approximate: the slowest
+and fastest solve of a case differ by up to \cpuSpread{}~\% of the mean on the
+CPU and \gpuSpread{}~\% on the GPU. The finest mesh of a method is the largest whose CPU run stays below one day. \SN{} and 2D/1D use
 the same level-by-level sweep on both devices; stored factorizations need more
 than 64~GB on the CPU for \SN{} already at refine 4.
 
@@ -101,8 +103,9 @@ Appendix~\ref{app:air}:
 \tablefile{convergence.tex}
 
 With the limit the moment methods approach \SN{} from above, without it they
-fall far below. They converge slowly in the plane. Two features of the core are hard for a diffusion operator. The B$_4$C arc is
-nearly black, with diffusion lengths below a millimetre in the thermal groups.
+fall far below. They converge slowly in the plane. Two
+features of the core are hard for a diffusion operator. The B$_4$C arc is nearly
+black, with diffusion lengths below a millimetre in the thermal groups.
 The air around the drums has diffusion coefficients of 30 to 160~cm, and more
 leaks through the gaps as the mesh opens them. In 2-D diffusion:
 
@@ -121,9 +124,8 @@ no absorber, air replaced by beryllium & 1.1549 & 1.1553 & 1.1554 \\
 \section{Axial leakage in air}\label{app:air}
 
 The moment methods and 2D/1D take the axial leakage from a diffusion-type
-equation, in which a column
-of air carries neutrons out of the core far too easily. At refine 1 with 20
-layers and $2\times4$ directions per hemisphere:
+equation, in which a column of air carries neutrons out of the core far too
+easily. At refine 1 with 20 layers and $2\times4$ directions per hemisphere:
 
 \begin{center}
 \begin{tabular}{|l|r|r|r|}
@@ -138,10 +140,25 @@ air replaced by beryllium & 1.01844 & 1.01701 & \ensuremath{-}143 \\
 \end{center}
 
 The option \code{axial\_diffusion\_limit} caps the axial diffusion coefficient.
-Free streaming in a long channel of width $d$ corresponds to about $d/3$. The
-published HP-MR carries such limits by default: 8.9~cm in the central cell and
+The same cap, $D=\min(1/3\Sigma_{tr},D_{max})$, is an option for the diffusion
+acceleration of transport~\cite{rattlesnake,hammer}, where it does not change the
+converged solution. Its value here follows the non-local diffusion
+theory~\cite{larsen}, in which $D$ stays finite in a void: the mean axial
+coefficient of a long empty channel between thick walls is $d/3$ for a round
+channel of diameter $d$, and $0.35\,d$ for a hexagonal one of width $d$ (own
+evaluation, 9.4~cm for the central cell). The published HP-MR carries such limits by default: 8.9~cm in the central cell and
 0.7~cm in the gaps around the drums, there not below the coefficient of the drum
-body. Fission power of 2D/1D against \SN{} on the same mesh (power per triangle
+body. In the plane the coefficients are not limited.
+
+Other diffusion models with voids take direction-dependent coefficients from a
+transport solution, as for TREAT~\cite{treat} and the HTR-10
+cavity~\cite{htr10}, or fit them to transport, as for the upper cavity of a
+pebble-bed reactor~\cite{gerwin}. A 3-D diffusion model of a heat-pipe
+micro-reactor with control drums has no void treatment and preserves the leakage
+from the fuel with SPH factors~\cite{direwolf}. No published HP-MR model with a
+cap was found, so that the limits rest on the comparison with \SN{} below.
+
+Fission power of 2D/1D against \SN{} on the same mesh (power per triangle
 is summed over the height):
 
 \tablefile{power.tex}
@@ -161,7 +178,30 @@ limit matters, the separate one in the drum gaps hardly:
 \code{cases.txt} lists the cases, \code{run\_study.sh} runs one of them in a
 Slurm array, and \code{run\_cases.py} stores it in \code{data/runs/}.
 \code{make} rebuilds the tables, the figures and this PDF. It stops if a case
-did not converge, or if CPU and GPU differ in $k$ by more than $2\times10^{-8}$
-in double precision.
+did not converge, or if CPU and GPU differ in $k$ by more than the tolerance of
+the solves, $10^{-7}$, in double precision.
+
+\begin{thebibliography}{9}\small
+\bibitem{rattlesnake} Y.~Wang, S.~Schunert, V.~Labour\'e, \emph{Rattlesnake
+Theory Manual}, INL/EXT-17-42103, Idaho National Laboratory (2018).
+\bibitem{hammer} H.~R.~Hammer, J.~E.~Morel, Y.~Wang, \emph{Nonlinear Diffusion
+Acceleration of the Least-Squares Transport Equation in Geometries with Voids},
+arXiv:1902.08731 (2019).
+\bibitem{larsen} E.~W.~Larsen, J.~E.~Morel, J.~Lou, \emph{``Nonlocal'' Diffusion
+Coefficients for Neutronic Systems Containing Voided Subregions}, M\&C 2017,
+Jeju, Korea (2017).
+\bibitem{treat} B.~A.~Baker et al., \emph{Analysis Methods and Validation
+Activities for MAMMOTH Using M8 Calibration Series Data}, INL/EXT-16-40023, Idaho
+National Laboratory (2016).
+\bibitem{htr10} J.~Ortensi et al., \emph{Benchmark Analysis of the HTR-10 with
+the MAMMOTH Reactor Physics Application}, INL/EXT-18-45453, Idaho National
+Laboratory (2018).
+\bibitem{gerwin} H.~Gerwin, W.~Scherer, \emph{Treatment of the Upper Cavity in a
+Pebble-Bed High-Temperature Gas-Cooled Reactor by Diffusion Theory}, Nucl. Sci.
+Eng. 97 (1987) 9--19 (abstract only).
+\bibitem{direwolf} N.~Roskoff et al., \emph{Modeling and Analysis of a
+Micro-reactor using the DireWolf Code Suite}, INL/CON-22-65910, Idaho National
+Laboratory (2022).
+\end{thebibliography}
 
 \end{document}
