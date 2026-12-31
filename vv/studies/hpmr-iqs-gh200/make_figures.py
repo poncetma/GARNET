@@ -3,8 +3,9 @@
     MPLCONFIGDIR=/tmp/garnet-matplotlib python make_figures.py
 
 Reads only the stored records; nothing is recomputed:
-- rerun-20261204/: the current record (post O12 and the 8832b1f step fix):
+- rerun-20261231/: the current record, on the published HP-MR geometry:
   reference, guarded-0.02, fixed and the halved-dt reference-dt0.025;
+- rerun-20261204/: the same four cases on the former geometry;
 - recheck-20261029/: the superseded 2026-10-29 re-check (its reference
   predates O12);
 - adaptive-fallback-r4-nz20.json: the August 2026 calibration.
@@ -176,7 +177,7 @@ axs[1].legend(fontsize=6, loc="lower right")
 axs[1].set_xscale("symlog", linthresh=10)
 axs[1].set_xlim(0, 210)
 R.save_fig(fig, "guard_activity")
-# ============================================ 2026-12-04 rerun (current record)
+# ============================================ 2026-12-04 rerun (former geometry)
 RR = R.root / "rerun-20261204"
 RJOBS = {"reference": "531653-reference", "guarded-0.02": "531654-guarded-0.02",
          "fixed": "531655-fixed", "reference-dt0.025": "531656-reference-dt0.025"}
@@ -344,7 +345,89 @@ R.number("rrStallRef", EVID["ref"]["flagged"])
 R.number("rrStallHalf", EVID["half"]["flagged"])
 R.number("rrStallOld", EVID["old"]["flagged"])
 R.number("rrJump", vv.e(abs(jump).mean(), 1))
+
+# ============================================ 2026-12-31, published geometry (current record)
+CR = R.root / "rerun-20261231"
+CREC = {k: json.loads((CR / v / "record.json").read_text()) for k, v in {
+    "reference": "1543306-reference", "guarded-0.02": "1552465-guarded-0.02", "fixed": "1552466-fixed",
+    "reference-dt0.025": "1543309-reference-dt0.025"}.items()}
+C1 = json.loads((CR / "summary-1s.json").read_text())["cases"]
+ct, cp = history(CREC["reference"])
+
+
+def current_error(k, base="reference"):
+    """Error of case k against ``base`` at the step times both share."""
+    t, p = history(CREC[k])
+    t0, p0 = history(CREC[base])
+    j = np.clip(np.searchsorted(t0, t - 1e-9), 0, len(t0) - 1)
+    ok = (np.abs(t0[j] - t) < 1e-9) & (t > 0)
+    return t[ok], p[ok] / p0[j[ok]] - 1.0
+
+
+CERR = {k: current_error(k) for k in ("guarded-0.02", "fixed")}
+CERR["reference-dt0.025"] = current_error("reference", "reference-dt0.025")     # of the 0.05 s reference
+for k in ("guarded-0.02", "fixed"):
+    assert abs(worst(*CERR[k])[0] - C1[k]["max_abs_relative_error_unstalled"]) < 1e-9, k
+late = {k: worst(*CERR[k], lo=5.0) for k in CERR}
+hot = {k: float(np.abs(np.array(CREC[k]["peak_temperature"]) - np.array(CREC["reference"]["peak_temperature"])).max())
+       for k in ("guarded-0.02", "fixed")}
+
+
+def comma(x):
+    return f"{x:,.0f}".replace(",", "{,}")
+
+
+order = ("reference", "guarded-0.02", "fixed", "reference-dt0.025")
+work = lambda k, name: str(CREC[k]["counters"].get(name, 0)) if k in iqs else "--"    # noqa: E731
+R.table("current.tex", "|l|r|r|r|r|",
+        ["quantity", "full diffusion", "guarded", "fixed cadence", "full diffusion, half step"],
+        [["time step, end time"] + [f"{CREC[k]['args']['dt']:g} s, {CREC[k]['args']['t_end']:g} s" for k in order],
+         ["largest power error, every step (\\%)"] + ["reference"] + [f"{100 * worst(*CERR[k])[0]:.3f}" for k in iqs]
+         + ["--"],
+         ["same, after the ramp ($t > 5$ s) (\\%)"] + ["reference"] + [f"{100 * late[k][0]:.3f}" for k in iqs] + ["--"],
+         ["largest error of the peak temperature (K)"] + ["reference"] + [f"{hot[k]:.3f}" for k in iqs] + ["--"],
+         ["peak $P/P_0$"] + [f"{max(CREC[k]['power']):.4f}" for k in order],
+         ["$P/P_0$ at the end"] + [f"{CREC[k]['power'][-1]:.4f}" for k in order],
+         ["shape solves"] + [work(k, "iqs_shape_solves") for k in order],
+         ["adjoint solves"] + [work(k, "adjoint_eigen_solves") for k in order],
+         ["full-diffusion fallbacks"] + [work(k, "full_diffusion_fallbacks") for k in order],
+         ["transient time (s)"] + [comma(CREC[k]["transient_seconds"]) for k in order]], size="\\small")
+sec = {k: CREC[k]["transient_seconds"] for k in order}
+inner = lambda rec: rec["counters"]["neutron_inner_iterations"]                      # noqa: E731
+R.number("cuGuard", f"{100 * worst(*CERR['guarded-0.02'])[0]:.3f}")
+R.number("cuGuardK", f"{hot['guarded-0.02']:.3f}")
+R.number("cuFixed", f"{100 * worst(*CERR['fixed'])[0]:.1f}")
+R.number("cuFixedT", f"{worst(*CERR['fixed'])[1]:.2f}")
+R.number("cuDt", f"{100 * worst(*CERR['reference-dt0.025'])[0]:.1f}")
+R.number("cuDtLate", f"{100 * late['reference-dt0.025'][0]:.2f}")
+R.number("cuRefWall", comma(sec["reference"]))
+R.number("cuGuardWall", comma(sec["guarded-0.02"]))
+R.number("cuFixedWall", comma(sec["fixed"]))
+R.number("cuSpeed", f"{sec['reference'] / sec['guarded-0.02']:.0f}")
+R.number("cuPeak", f"{cp.max():.2f}")
+R.number("cuPeakT", f"{ct[cp.argmax()]:.1f}")
+R.number("cuInner", f"{inner(CREC['reference']) / inner(RREC['reference']):.1f}")
 R.write_numbers()
+
+fig, axs = plt.subplots(3, 1, figsize=(8.6, 7.0), sharex=True)
+for k in ("reference", "fixed", "guarded-0.02"):
+    axs[0].plot(*history(CREC[k]), color=COL[k], lw=1.6 if k == "reference" else 1.0,
+                ls="--" if k == "reference" else "-", label=LAB[k].replace(" 0.02", ""))
+for ax in axs[1:]:
+    for k, name in (("reference-dt0.025", "time-step error of full diffusion"), ("fixed", "fixed cadence"),
+                    ("guarded-0.02", "guarded")):
+        ax.plot(CERR[k][0], 100 * CERR[k][1], color=COL[k], lw=1.0, label=name)
+    ax.axhline(0, color="k", lw=0.5)
+axs[1].set(ylim=(-9, 2), ylabel="power error (%)")
+axs[2].set(ylim=(-0.25, 0.25), ylabel="same, zoom (%)", xlabel="time (s), linear to 10 s, then logarithmic")
+for ax in axs:
+    ax.axvspan(1, 5, color="0.9", zorder=0, label="drums turn" if ax is axs[0] else None)
+    ax.set_xscale("symlog", linthresh=10)
+    ax.set_xlim(0, 200)
+axs[0].set(ylabel="$P/P_0$")
+axs[0].legend(fontsize=8)
+axs[1].legend(fontsize=8, loc="lower right")
+R.save_fig(fig, "current_history")
 
 # ------------------------------------------------------------- rerun figures
 fig, axs = plt.subplots(3, 1, figsize=(8.6, 7.4), sharex=True,

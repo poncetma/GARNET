@@ -122,7 +122,8 @@ and limitations are recorded in
 This profile was calibrated under the explicit-shape IQS that preceded the
 2026-10-29 predictor–corrector fix. It was re-checked on the GH200 under the
 new IQS and kept: 0.181% maximum error where the full-diffusion reference is
-reliable, against 8.2% for fixed cadence. `iqs_predictor_tol` never binds at
+reliable, against 8.2% for fixed cadence. On the published geometry (2026-12-31) the
+maximum is 0.002%, against 7.5%. `iqs_predictor_tol` never bound at
 0.01 or 0.02 (audit item O3 in
 [code_audit_2026-10-28.md](qa/code_audit_2026-10-28.md)).
 

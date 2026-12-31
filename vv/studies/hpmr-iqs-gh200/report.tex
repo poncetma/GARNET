@@ -4,11 +4,10 @@
 \input{tables/numbers}
 
 \title{\textbf{Guarded Adaptive IQS for HP-MR Coupled Transients}\\
-\large 3D HP-MR drum transient on one GH200: August 2026 calibration,
-October re-check and December rerun}
+\large 3-D HP-MR drum transient with thermal feedback on one GH200}
 \author{\garnet{} benchmark record}
-\date{Calibrated 20 August 2026, re-checked 29--30 October 2026, rerun
-4 December 2026 (V\&V item 6); rendered 4 December 2026}
+\date{31 December 2026, published HP-MR geometry;\\
+earlier runs of August, October and December on the former geometry}
 
 \begin{document}
 \sloppy
@@ -17,61 +16,56 @@ October re-check and December rerun}
 
 \section*{Summary}
 
-\textbf{Decision (kept after the December rerun):} guarded adaptive IQS with
-the $0.002/0.01/0.02$ guard profile (shape residual / fallback residual /
-predictor tolerance) is the preferred method for production HP-MR coupled
-transients; fixed-cadence IQS is a reference mode, full diffusion the
-accuracy reference.
+\textbf{Decision (unchanged):} guarded adaptive IQS with the guard profile
+$0.002/0.01/0.02$ (shape residual, fallback residual, predictor tolerance) is
+the method for production HP-MR coupled transients. Fixed-cadence IQS is a
+reference mode, full diffusion the accuracy reference.
 
 \begin{itemize}
-\item \textbf{Accuracy} (December, every one of 4000 steps, against a
-  converged full-diffusion reference at the same $\Delta t = 0.05$~s):
-  guarded \rrGuardMax\pct{} (at \rrGuardMaxT~s), fixed cadence
-  \rrFixedMax\pct{} (at \rrFixedMaxT~s, end of the drum ramp). October:
-  \guardMax\pct{} against \fixedMax\pct{}; August: \augGuard\pct{} against
-  \augFixed\pct{}.
-\item \textbf{Like for like, not absolute}: the reference's own time-step
-  error, measured against a $\Delta t = 0.025$~s run to 60~s, reaches
-  \rrDtGrid\pct{} on the first step after a drum-frame switch
-  (\rrDtGridT~s) and at most \rrDtLate\pct{} after the ramp, the same
-  size as the guarded method error.
-\item \textbf{Cost}: guarded takes \rrCostRatio$\times$ the fixed-cadence
-  transient time (\rrGuardWall~s against \rrFixedWall~s); full diffusion at
-  \code{tol\_step} $10^{-8}$ takes \rrRefRatio$\times$ the guarded time
-  (\rrRefWall~s). All runs are 4.4--6.5$\times$ faster than in October,
-  mostly through the O12 step fix.
-\item \textbf{Reference stalls are gone}: the converged reference completed
-  200~s. The stall heuristic still flags \rrStallRef{} of its steps
-  (\rrStallHalf{} at $\Delta t = 0.025$~s), but these are genuine plateaus
-  of the 0.5~s feedback staircase, not unconverged steps
-  (Section~\ref{sec:stalls}). October's reference had \rrStallOld, 79 of
-  them exactly unchanged.
+\item \textbf{Accuracy:} at each of the 4000 steps the guarded power is within
+  \cuGuard\pct{} of full diffusion, the peak temperature within \cuGuardK~K. Fixed
+  cadence is off by up to \cuFixed\pct{} (at \cuFixedT~s, the end of the drum motion).
+\item \textbf{Cost:} guarded took \cuGuardWall~s, full diffusion \cuRefWall~s
+  (\cuSpeed{} times longer), fixed cadence \cuFixedWall~s.
+\item \textbf{The time step matters more than the method:} halving it changes full
+  diffusion by up to \cuDt\pct{} while the drums turn and by at most \cuDtLate\pct{}
+  afterwards.
 \end{itemize}
-
-\textbf{Caveats.}
-(1) One run per configuration on one shared node (gpu002, overlapping
-times): wall times carry contention; solve counts are exact.
-(2) Guarded drifts slowly to $-0.10\pct$ by 200~s; beyond 60~s the
-reference's own time-step error is not measured.
-(3) The re-check and rerun insert $+0.309$\,\$ against $+0.248$\,\$ in August
-(exact drum absorber areas changed the worth curve), so they are not
-comparable with August number for number.
 
 \section{Workload}
 
-3D HP-MR, radial refine 4, 20 axial layers (105\,600 active cells), 11-group
-ENDF/B-VIII data; all 12 drums from $90^\circ$ (October and December: to
-$90.345^\circ$, on 13 tabulated frames, i.e.\ a new frame every 1/3~s), 4~s
-ramp from 1~s, to 200~s; $\Delta t = 0.05$~s, thermal (feedback) exchange
-every 0.5~s, maximum shape interval 2~s, adjoint every 5; one NVIDIA GH200
-120~GB. \code{examples/hpmr\_coupled\_transient.py --refine 4 --nz 20
---groups 11 --t-end 200 --dt 0.05 --dt-thermal 0.5 --drum-from 90 --dollars
-0.3077 --t-start 1 --t-ramp 4 --quasistatic-shape-dt 2 --shape-method iqs
---adjoint-every 5 --residual-tol 0.002 --fallback-residual 0.01
---iqs-predictor-tol <tol>}; the December references omit the IQS options
-and add \code{--tol-step 1e-8} (October: the default $10^{-6}$).
+3-D HP-MR in its published geometry, radial refine 4, 20 axial layers (105\,600
+active cells), 11 groups of ENDF/B-VIII data. All 12 drums turn from $90^\circ$ to
+$90.257^\circ$ between 1 and 5~s, on 13 tabulated angles, which inserts $+0.308$\,\$.
+$\Delta t = 0.05$~s to 200~s, thermal exchange every 0.5~s, largest shape interval 2~s,
+adjoint every 5. Full diffusion runs backward Euler with \code{tol\_step} $10^{-8}$, the
+IQS steps with the default $10^{-6}$. The drums are volume-mixed on the standard mesh,
+whose error at small angles all runs share: this record compares time integration, not
+the drum worth.
 
-\section{Rerun with a converged reference (December 2026)}
+\section{Results on the published geometry (31 December 2026)}
+
+\tablefile{current.tex}
+
+\fig{current_history.pdf}{0.95}{Power history (top) and its error at every step: of the
+two IQS runs against full diffusion, and of full diffusion itself against half the time
+step, to 60~s. Grey: the drums turn.}{fig:current}
+
+\begin{itemize}
+\item All 12 fallbacks to full diffusion lie in the drum motion, where the shape changes
+  fastest. Fixed cadence has none and makes its error there.
+\item The runs took 2 to 3 times as long as those of 4 December: the reference needed
+  \cuInner{} times as many inner iterations, at about the same time each. The published
+  geometry is the reason, not the code. With the same code, the first 5~s took
+  2.6~million inner iterations and 568~s on it, 0.5~million and 135~s on the former
+  one, which had no air around the drums and in the central channel.
+\item One run per case on a shared node: the times are approximate.
+\end{itemize}
+
+\clearpage
+\section{Former geometry: converged reference (4 December 2026)}
+
+The same four cases, with the drums turning to $90.345^\circ$ ($+0.309$\,\$).
 
 Slurm jobs 531653--531656 on gh-daily, all on gpu002, all exit status 0; one
 staged snapshot of \code{main} at 97b1fa6, which contains the O12 fix and
@@ -167,7 +161,7 @@ October and December $|\Delta P/P|$ coincide; the dips are the first step
 after each exchange.}{fig:stair}
 
 \clearpage
-\section{Re-check under predictor--corrector IQS (October 2026, superseded)}
+\section{Former geometry: re-check under predictor--corrector IQS (October 2026, superseded)}
 
 \emph{Superseded by the December rerun: this reference and these IQS runs
 predate the O12 fix. Kept as the record of that date.}
@@ -204,7 +198,7 @@ shape update (right). The December guarded run has the same shape updates,
 fallback times and a largest disagreement of 0.66\pct.}{fig:guard}
 
 \clearpage
-\section{Original calibration (August 2026)}
+\section{Former geometry: original calibration (August 2026)}
 
 Explicit-shape IQS before the audit, \code{adaptive-fallback-r4-nz20.json}.
 The full-diffusion reference (job 196622) was cancelled after 110~s of
@@ -224,9 +218,9 @@ to gh-daily with
 \noindent and compare them with
 
 \code{python tools/assess\_hpmr\_iqs\_guards.py}
-\code{vv/studies/hpmr-iqs-gh200/rerun-20261204 --sample 1}
+\code{vv/studies/hpmr-iqs-gh200/rerun-20261231 --sample 1}
 
-\noindent (or \code{recheck-20261029} for October). \code{make} rebuilds
+\noindent (or \code{rerun-20261204} and \code{recheck-20261029} for the earlier runs). \code{make} rebuilds
 this PDF from the stored records; nothing is recomputed (there is no
 \code{make data}).
 

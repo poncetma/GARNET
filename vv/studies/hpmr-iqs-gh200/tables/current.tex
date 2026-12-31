@@ -1,0 +1,18 @@
+{\small
+\begin{tabular}{|l|r|r|r|r|}
+\hline
+quantity & full diffusion & guarded & fixed cadence & full diffusion, half step \\
+\hline
+time step, end time & 0.05 s, 200 s & 0.05 s, 200 s & 0.05 s, 200 s & 0.025 s, 60 s \\
+largest power error, every step (\%) & reference & 0.002 & 7.515 & -- \\
+same, after the ramp ($t > 5$ s) (\%) & reference & 0.002 & 7.275 & -- \\
+largest error of the peak temperature (K) & reference & 0.002 & 0.194 & -- \\
+peak $P/P_0$ & 6.6655 & 6.6655 & 6.6640 & 6.6661 \\
+$P/P_0$ at the end & 1.3085 & 1.3085 & 1.3092 & 5.4429 \\
+shape solves & -- & 131 & 100 & -- \\
+adjoint solves & -- & 39 & 21 & -- \\
+full-diffusion fallbacks & -- & 12 & 0 & -- \\
+transient time (s) & 19{,}651 & 1{,}790 & 1{,}321 & 12{,}601 \\
+\hline
+\end{tabular}
+}

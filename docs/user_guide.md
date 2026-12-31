@@ -651,10 +651,10 @@ fixed-cadence IQS. The r4, 11-group GH200 calibration uses
 `residual_tol=2e-3`, `fallback_residual=1e-2`,
 `iqs_predictor_tol=2e-2`, and `adjoint_every=5`: it reduced maximum sampled
 power error against the available full-diffusion reference from 5.708% to
-0.173% at a 25.5% transient-time cost. A re-check under the 2026-10-29
-predictor–corrector IQS kept the profile. On a stronger +0.309 $ insertion,
-the guarded error was 0.181% where the full-diffusion reference is reliable,
-against 8.2% for fixed cadence, at 2.0× the fixed-cadence time. The HPMR example applies this guard
+0.173% at a 25.5% transient-time cost. On the published geometry (2026-12-31,
++0.308 $), the guarded power stays within 0.002% of full diffusion at every step,
+against 7.5% for fixed cadence, at 1.4× the fixed-cadence time and a tenth of
+that of full diffusion. The HPMR example applies this guard
 profile automatically when IQS is selected; pass `--unguarded-iqs` only for
 fixed-cadence benchmark comparisons. See
 [`vv/studies/hpmr-iqs-gh200`](../vv/studies/hpmr-iqs-gh200/README.md).

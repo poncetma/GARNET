@@ -5,14 +5,38 @@
 Decision date: 2026-08-20. Re-checked 2026-10-29/30 under the
 predictor–corrector IQS (audit item O3), and rerun on 2026-12-04 after the
 O12 and step-target fixes, with a converged reference (V&V review item 6).
-The decision is unchanged.
+Repeated on 2026-12-31 on the published HP-MR geometry. The decision is unchanged.
 
 Decision: **guarded adaptive IQS is the preferred method for production HP-MR
 coupled transients**, with the `0.002/0.01/0.02` guard profile.
 Fixed-cadence IQS remains a benchmark/reference mode, and full diffusion
 remains the accuracy reference.
 
-## Rerun with a converged reference (2026-12-04, V&V item 6)
+## Published geometry (2026-12-31): the current record
+
+Drums 90° → 90.257° (+0.308 $) over 1–5 s, otherwise the settings of the
+2026-12-04 rerun below. Errors at every step, against full diffusion at the same
+time step:
+
+| | full diffusion | guarded | fixed cadence |
+|---|---:|---:|---:|
+| largest power error | reference | **0.002 %** | 7.5 % (4.95 s) |
+| largest error of the peak temperature | reference | 0.002 K | 0.19 K |
+| shape solves / fallbacks | – | 131 / 12 | 100 / 0 |
+| transient time | 19,651 s | 1,790 s | 1,321 s |
+
+- Halving the time step changes full diffusion by up to 1.0 % while the drums turn
+  and by at most 0.14 % afterwards (to 60 s).
+- The runs took 2 to 3 times as long as on 2026-12-04, at the same time per inner
+  iteration. The geometry is the reason, not the code: with the same code the first
+  5 s took 568 s on the published core and 135 s on the former one, which had no air.
+- The drums are volume-mixed on the standard mesh. Its error at small angles is the
+  same in all runs: this record compares time integration, not the drum worth.
+
+Data: [rerun-20261231/](rerun-20261231/), code c37b725 with the pending changes of
+that day. The two IQS runs were given the reference's end angle (`--drum-to`).
+
+## Former geometry: rerun with a converged reference (2026-12-04, V&V item 6)
 
 The 2026-10-29 re-check below predates the O12 fix: its full-diffusion
 reference stalled in three windows (498 flagged steps), and the IQS runs

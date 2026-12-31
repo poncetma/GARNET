@@ -1,0 +1,125 @@
+=== GARNET HP-MR IQS case fixed started at 2026-12-31T21:17:30+01:00 on gpu002 ===
+job=1552466 partition=gh-daily repo=/data/scratch/shared/poncet_m/garnet-stage-hpmr-iqs-0311/repo python=/data/scratch/shared/poncet_m/garnet-gh-py313-v1/bin/python results=/data/user/poncet_m/GARNET/results/hpmr-iqs-2026-12-31/out/1552466-fixed done=/data/user/poncet_m/GARNET/results/hpmr-iqs-2026-12-31/out/fixed.done
+name, driver_version, memory.total [MiB]
+NVIDIA GH200 120GB, 595.91.07, 97871 MiB
+preflight: numpy=2.3.2 scipy=1.16.3 cupy=13.6.0 devices=1 device0=NVIDIA GH200 120GB
+HP-MR coupled transient — 3D, refine 4, nz 20, 11 groups, 105,600 active cells
+  drums 90° → 90.26° over 4 s starting at t = 1 s   (angle override; reactivity not measured)   (2 MWt rated)
+  200 s at dt = 0.05 s → 4,000 neutronics steps; thermal step 0.5 s
+  fuel thermal time constant rho*cp/h = 268 s (1.3x the run length)
+
+  diffusion step tol_step 1e-06 (library default)
+
+  t =   10.000 s   P/P0 = 2.54207   T_fuel = 799.06 K   shape updates = 5
+  t =   20.000 s   P/P0 = 4.52175   T_fuel = 803.60 K   shape updates = 10
+  t =   30.000 s   P/P0 = 6.14557   T_fuel = 811.35 K   shape updates = 15
+  t =   40.000 s   P/P0 = 6.66296   T_fuel = 820.71 K   shape updates = 20
+  t =   50.000 s   P/P0 = 6.24245   T_fuel = 829.66 K   shape updates = 25
+  t =   60.000 s   P/P0 = 5.45026   T_fuel = 837.05 K   shape updates = 30
+  t =   70.000 s   P/P0 = 4.64752   T_fuel = 842.66 K   shape updates = 35
+  t =   80.000 s   P/P0 = 3.96090   T_fuel = 846.69 K   shape updates = 40
+  t =   90.000 s   P/P0 = 3.40606   T_fuel = 849.45 K   shape updates = 45
+  t =  100.000 s   P/P0 = 2.96406   T_fuel = 851.21 K   shape updates = 50
+  t =  110.000 s   P/P0 = 2.61104   T_fuel = 852.20 K   shape updates = 55
+  t =  120.000 s   P/P0 = 2.32679   T_fuel = 852.60 K   shape updates = 60
+  t =  130.000 s   P/P0 = 2.09591   T_fuel = 852.53 K   shape updates = 65
+  t =  140.000 s   P/P0 = 1.90703   T_fuel = 852.11 K   shape updates = 70
+  t =  150.000 s   P/P0 = 1.75182   T_fuel = 851.40 K   shape updates = 75
+  t =  160.000 s   P/P0 = 1.62407   T_fuel = 850.48 K   shape updates = 80
+  t =  170.000 s   P/P0 = 1.51911   T_fuel = 849.40 K   shape updates = 85
+  t =  180.000 s   P/P0 = 1.43337   T_fuel = 848.19 K   shape updates = 90
+  t =  190.000 s   P/P0 = 1.36411   T_fuel = 846.91 K   shape updates = 95
+  t =  200.000 s   P/P0 = 1.30920   T_fuel = 845.57 K   shape updates = 100
+
+  steady state (before t=0)       : 5 coupling iterations, 218.7 s
+  k_eff at the initial state      : 1.036027
+  transient treatment             : iqs quasi-static, shape dt 2 s
+  peak P/P0                       : 6.6640 at t = 39.50 s
+  final P/P0                      : 1.3092
+  fuel temperature rise           : +47.66 K mean, +79.15 K peak
+  peak fuel temperature           : 918.4 K
+
+  problem build + drum frames     : 1.0 s
+  transient                       : 1320.7 s  (4,000 steps, 330.2 ms/step)
+  device                          : gpu
+  shape / adjoint solves          : 100 / 21
+  max IQS predictor disagreement  : 5.9% at t = 6.00 s
+
+  transient phase timings (overlap-free CUDA events on GPU):
+    adjoint_shape_solve            414.551 s
+    amplitude_solve                  0.317 s
+    feedback_update                  0.006 s
+    initial_adjoint_solve           15.685 s
+    initial_coupled_solve          218.684 s
+    iqs_shape_solve                583.207 s
+    operator_rebuild                56.943 s
+    power_edit                       0.161 s
+    power_shape                      0.666 s
+    quasistatic_total             1084.821 s
+    reactivity_projection            8.426 s
+    result_transfer                  0.000 s
+    shape_operator_rebuild          13.765 s
+    telemetry_transfer               0.225 s
+    thermal_solve                    0.949 s
+  counters:
+    adjoint_eigen_solves         21
+    adjoint_residual_evaluations 0
+    adjoint_residual_refreshes   0
+    adjoint_shape_inner_iterations 1,623,044
+    adjoint_shape_outer_iterations 303
+    amplitude_steps              4,120
+    feedback_updates             512
+    forward_shape_solves         0
+    full_diffusion_fallbacks     0
+    iqs_corrector_iterations     3
+    iqs_corrector_substeps       100
+    iqs_fixed_point_sweeps       2,475
+    iqs_inner_iterations         1,994,618
+    iqs_interval_rejections      0
+    iqs_max_amplitude_error_ppm  58,955
+    iqs_max_iteration_change_ppm 0
+    iqs_max_precursor_shape_change_ppm 1,320
+    iqs_precursor_shape_corrections 100
+    iqs_predictor_checks         100
+    iqs_predictor_interval_recoveries 0
+    iqs_predictor_interval_reductions 0
+    iqs_predictor_tol_accepts    0
+    iqs_shape_solves             100
+    iqs_unconverged_accepts      0
+    iqs_unconverged_rejections   0
+    max_adjoint_residual_ppm     0
+    max_shape_derivative_correction_ppm 149
+    operator_rebuilds            965
+    reactivity_projections       634
+    residual_evaluations         0
+    result_transfers             1
+    shape_derivative_corrections 100
+    shape_updates                100
+    telemetry_transfers          512
+    thermal_diagnostics          0
+    thermal_iterations           3,268
+    thermal_redos                100
+    thermal_steps                512
+
+  t =    0.00 s   P/P0 =  1.0000   T_fuel =  797.92 K  
+  t =   10.00 s   P/P0 =  2.5421   T_fuel =  799.06 K  #############
+  t =   20.00 s   P/P0 =  4.5217   T_fuel =  803.60 K  #############################
+  t =   30.00 s   P/P0 =  6.1456   T_fuel =  811.35 K  ##########################################
+  t =   40.00 s   P/P0 =  6.6630   T_fuel =  820.71 K  ##############################################
+  t =   50.00 s   P/P0 =  6.2424   T_fuel =  829.66 K  ###########################################
+  t =   60.00 s   P/P0 =  5.4503   T_fuel =  837.05 K  ####################################
+  t =   70.00 s   P/P0 =  4.6475   T_fuel =  842.66 K  ##############################
+  t =   80.00 s   P/P0 =  3.9609   T_fuel =  846.69 K  ########################
+  t =   90.00 s   P/P0 =  3.4061   T_fuel =  849.45 K  ####################
+  t =  100.00 s   P/P0 =  2.9641   T_fuel =  851.21 K  ################
+  t =  110.00 s   P/P0 =  2.6110   T_fuel =  852.20 K  #############
+  t =  120.00 s   P/P0 =  2.3268   T_fuel =  852.60 K  ###########
+  t =  130.00 s   P/P0 =  2.0959   T_fuel =  852.53 K  #########
+  t =  140.00 s   P/P0 =  1.9070   T_fuel =  852.11 K  #######
+  t =  150.00 s   P/P0 =  1.7518   T_fuel =  851.40 K  ######
+  t =  160.00 s   P/P0 =  1.6241   T_fuel =  850.48 K  #####
+  t =  170.00 s   P/P0 =  1.5191   T_fuel =  849.40 K  ####
+  t =  180.00 s   P/P0 =  1.4334   T_fuel =  848.19 K  ####
+  t =  190.00 s   P/P0 =  1.3641   T_fuel =  846.91 K  ###
+  t =  200.00 s   P/P0 =  1.3092   T_fuel =  845.57 K  ###
+=== GARNET HP-MR IQS case fixed finished at 2026-12-31T21:39:35+01:00 with status 0 ===
