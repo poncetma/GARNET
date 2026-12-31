@@ -130,3 +130,17 @@ def test_moments_on_a_refined_mesh(method):
                             steady_kwargs=TIGHT).power for device in ("cpu", "gpu")]
     assert power[0][-1] > 1.1
     np.testing.assert_allclose(power[1], power[0], rtol=1e-7)
+
+
+@pytest.mark.parametrize("cls", [MeshSP3EigenSolver, MeshSDP1EigenSolver])
+def test_moment_solvers_take_the_lu_on_a_gpu(cls):
+    """On a mesh of equal cells too, where a GPU took Jacobi until 2026-12-31. Same k, several
+    times fewer inner iterations."""
+    mesh, cells = rectangles([1.0] * 24, 2.0), [0, 1] * 12
+    runs = {}
+    for choice in ("auto", "jacobi"):
+        s = cls(mesh, materials(), cells, device="gpu", block_preconditioner=choice)
+        assert s.block_preconditioner == ("lu" if choice == "auto" else "jacobi")
+        runs[choice] = s.solve(**TIGHT)
+    assert runs["auto"].k_eff == pytest.approx(runs["jacobi"].k_eff, abs=1e-9)
+    assert 2 * runs["auto"].inner_iterations < runs["jacobi"].inner_iterations

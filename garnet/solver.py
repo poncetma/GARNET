@@ -1513,13 +1513,12 @@ class _MeshSolverMixin:
     ``block_preconditioner`` (SP_N/SDP_N): "jacobi", or "lu", a sparse LU per
     group of the block without its non-orthogonal correction, on the host.
     "auto" (default): "lu" on 2-D meshes up to :attr:`LU_MAX_UNKNOWNS`
-    unknowns per group, on a GPU only when the largest cell is
-    :attr:`LU_VOLUME_RATIO` times the smallest; "jacobi" with a
-    ``precond_degree``. With thin cells next to large ones (0.02 cm rings in
-    B4C, HP-MR) Jacobi does not converge. Same answer either way."""
+    unknowns per group, "jacobi" with a ``precond_degree``. With thin cells
+    next to large ones (0.02 cm rings in B4C, HP-MR) Jacobi does not converge.
+    On a GPU too the LU, on the host, is the faster one: 5 to 18 times on the
+    2-D HP-MR with 7,000 to 44,000 cells (GH200, 2026-12-31). Same answer either way."""
 
     LU_MAX_UNKNOWNS = 1_000_000
-    LU_VOLUME_RATIO = 1000.0
 
     def _use_block_lu(self, choice, grid):
         if choice not in ("auto", "jacobi", "lu"):
@@ -1530,10 +1529,8 @@ class _MeshSolverMixin:
             return False
         if choice != "auto":
             return choice == "lu"
-        volume = np.asarray(grid.cell_volume)
         return (np.shape(grid.mesh.centroid)[-1] == 2 and self._precond_degree == 0
-                and self.ops[0].M * volume.size <= self.LU_MAX_UNKNOWNS
-                and (self.xp is np or volume.max() > self.LU_VOLUME_RATIO * volume.min()))
+                and self.ops[0].M * grid.n_cells <= self.LU_MAX_UNKNOWNS)
 
     def __init__(self, mesh, materials, cell_material=None, *,
                  boundary_conditions=None, bc=None, material_map=None,

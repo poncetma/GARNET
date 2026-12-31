@@ -401,6 +401,10 @@ The work plan and its rationale are in
 
 ### Changed
 
+- **SP_N and SDP_N on a GPU are faster, same k.** On 2-D unstructured meshes they take the sparse LU
+  preconditioner that the CPU has (HP-MR drums along the arc: SP3 169 s to 19 s, SDP1 198 s to 17 s); GMRES
+  projects on its whole basis at once instead of reading every dot product (SDP1 and SDP2 on the
+  3-D HP-MR: 137 s to 77 s and 128 s to 55 s). CPU runs are unchanged.
 - **A tight `tol_k` is enough for a tight k** in diffusion, SP_N, SDP_N and mesh
   diffusion: `inner_rtol_floor` now follows `tol_k` (`tol_k / 1000`, at most the
   former value). At `tol_k=1e-10` and plain outers k was 66 times the tolerance
