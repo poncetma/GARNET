@@ -2281,6 +2281,7 @@ class MeshModel:
         # one law per boundary face and its report line (Model.refine), or None
         self._face_bc = self._bc_text = None
         self._dim = self.mesh.coords.shape[1]
+        self.axial_diffusion_limit = None       # as TriReactor's
 
     def _index(self, material):
         checked_materials([material], groups=self._materials[0].n_groups)
@@ -2827,6 +2828,9 @@ class TriReactor(_CoupledModel):
         self._geometry = geometry_line or (
             f"{int(self.active.sum()):,} active triangular cells")
         self.drum_rims = self.material_slot = None   # garnet.drum_mesh.DrumRims
+        #: the core's own axial_diffusion_limit of 2D/1D (see
+        #: garnet.sn_2d1d.TriSN2D1DSolver); solver_kwargs takes precedence
+        self.axial_diffusion_limit = None
         self._thermal_config = None
 
     @property
@@ -2969,6 +2973,7 @@ class TriReactor(_CoupledModel):
         # partial replacement (hot fuel) keeps the corrected regions and
         # their boundary factors
         out._sph_corrected, out._sph_bcf = self._sph_corrected, self._sph_bcf
+        out.axial_diffusion_limit = self.axial_diffusion_limit
         return out
 
     def steady(self, method="diffusion", device="auto", adjoint=False,

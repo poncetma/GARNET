@@ -20,8 +20,6 @@ from matplotlib.ticker import LogLocator, NullFormatter  # noqa: E402
 from vvtools import plt  # noqa: E402
 
 K_LIMIT = 2e-8
-# Drums in: ANL/NEAMS-24/3, pin-resolved
-GRIFFIN, SERPENT = 0.940171, 0.935949
 # method: label, colour, marker (colours: a checked colour-blind-safe order)
 METHODS = {
     "diffusion": ("diffusion", "#257de0", "o"), "sp3": (r"SP$_3$", "#f47230", "s"),
@@ -32,19 +30,23 @@ METHODS = {
 
 def load(folder):
     """({(method, refine, nz, device, dtype): row}, the fastest engine of each;
-    [the rows with another number of polar angles])."""
-    rows, polar = {}, []
+    [the rows with another number of polar angles],
+    [2D/1D rows with another axial limit than the core's own])."""
+    rows, polar, limited = {}, [], []
     for path in sorted(Path(folder).glob("*.json")):
         d = json.loads(path.read_text())
         if not d["converged"]:
             raise SystemExit(f"{path.name}: not converged")
-        if d.get("polar", 0) not in (0, 2):
+        if d["axial_limit"] not in (None, "core"):
+            limited.append(d)
+            continue
+        if d["polar"] not in (0, 2):
             polar.append(d)
             continue
         key = tuple(d[k] for k in ("method", "refine", "nz", "device", "dtype"))
         if key not in rows or d["seconds"] < rows[key]["seconds"]:
             rows[key] = d
-    return rows, polar
+    return rows, polar, limited
 
 
 def meshes(rows):
@@ -90,7 +92,9 @@ def lines(ax, series, ylabel):
 def main():
     a = argparse.ArgumentParser(description=__doc__)
     a.add_argument("--runs", type=Path, default=HERE / "data" / "runs")
-    rows, polar = load(a.parse_args().runs)
+    a.add_argument("--power", type=Path, default=HERE / "data" / "power")
+    o = a.parse_args()
+    rows, polar, limited = load(o.runs)
     R = vv.Report(__file__)
     both = pairs(rows)
 
@@ -137,13 +141,15 @@ def main():
             finest = [c for c in meshes(rows) if c[0] == case[0] and main_mesh(c)
                       and (*c, "gpu", "float64") in rows][-1]
             own = 1e5 * (d["k"] - rows[(*finest, "gpu", "float64")]["k"])
-            table.append([METHODS[case[0]][0], case[1], case[2], f"{d['cells']:,}", f"{d['k']:.5f}",
-                          vv.sf(1e5 * (d["k"] - GRIFFIN), 0), vv.sf(1e5 * (d["k"] - SERPENT), 0),
+            sn = rows.get(("sn", *case[1:], "gpu", "float64"))
+            to_sn = "reference" if case[0] == "sn" else vv.sf(1e5 * (d["k"] - sn["k"]), 0) if sn else "--"
+            table.append([METHODS[case[0]][0], case[1], case[2], f"{d['cells']:,}", f"{d['k']:.5f}", to_sn,
                           "finest" if case == finest else vv.sf(own, 0), seconds(d), f"{d['gpu_gb']:.1f}"])
-    R.table("accuracy.tex", "|l|r|r|r|r|r|r|r|r|r|",
-            ["method", "refine", "layers", "prisms", "$k$", "$-$ Griffin (pcm)", "$-$ Serpent (pcm)",
+    R.table("accuracy.tex", "|l|r|r|r|r|r|r|r|r|",
+            ["method", "refine", "layers", "prisms", "$k$", "$-$ S$_N$ (pcm)",
              "$-$ own finest (pcm)", "GPU (s)", "GPU memory (GB)"], table)
 
+    gains32, shifts32 = [], []
     table = []
     for case in meshes(rows):
         single, double = (rows.get((*case, "gpu", t)) for t in ("float32", "float64"))
@@ -154,6 +160,11 @@ def main():
                           f"{single['inners']:,} / {double['inners']:,}", seconds(single),
                           seconds(double), f"{double['seconds'] / single['seconds']:.2f}",
                           f"{single['gpu_gb']:.1f} / {double['gpu_gb']:.1f}"])
+            gains32.append(double["seconds"] / single["seconds"])
+            shifts32.append(abs(1e5 * (single["k"] - double["k"])))
+    if gains32:
+        R.number("floatGain", f"{max(gains32):.1f}")
+        R.number("floatShift", f"{max(shifts32):.0f}")
     R.table("float32.tex", "|l|r|r|r|r|r|r|r|r|r|",
             ["method", "refine", "layers", "float32 $-$ float64 (pcm)", "outers", "inners",
              "float32 (s)", "float64 (s)", "gain", "GPU memory (GB)"], table)
@@ -168,6 +179,32 @@ def main():
     R.table("polar.tex", "|l|r|r|r|r|r|r|",
             ["method", "refine", "layers", "polar angles", "$k$", "$-$ two angles (pcm)", "GPU (s)"],
             table)
+
+    # 2D/1D with other limits of the axial diffusion coefficient
+    table = []
+    for d in sorted(limited, key=lambda d: (d["refine"], d["nz"], d["axial_limit"] != "none",
+                                            d["axial_limit"] == "none" or -float(d["axial_limit"]))):
+        case = (d["refine"], d["nz"], d["device"], d["dtype"])
+        sn, own = (rows.get((method, *case)) for method in ("sn", "2d1d"))
+        if sn and own:
+            table.append([d["refine"], d["nz"], d["axial_limit"], vv.sf(1e5 * (d["k"] - sn["k"]), 0),
+                          vv.sf(1e5 * (own["k"] - sn["k"]), 0), seconds(d)])
+    R.table("limit.tex", "|r|r|r|r|r|r|",
+            ["refine", "layers", "limit everywhere (cm)", "2D/1D $-$ S$_N$ (pcm)",
+             "with the core's limits (pcm)", "GPU (s)"], table)
+
+    # fission power of 2D/1D against S_N (compare_power.py)
+    table = []
+    label = {"none": "none", "core": "central cell, gaps", "9 cm": "9 cm everywhere"}
+    cases = [json.loads(p.read_text()) for p in o.power.glob("*.json")]
+    for d in sorted(cases, key=lambda d: (d["refine"], d["nz"])):
+        for name, r in d["rows"].items():
+            table.append([d["refine"], d["nz"], label[name], vv.sf(r["k_pcm"], 0),
+                          *(vv.f(r[key], 2) for key in ("assembly_max", "triangle_rms", "triangle_max",
+                                                        "layer_max"))])
+    R.table("power.tex", "|r|r|l|r|r|r|r|r|",
+            ["refine", "layers", "axial limit", "$k$ (pcm)", r"assembly, max (\%)",
+             r"triangle, RMS (\%)", r"triangle, max (\%)", r"layer, max (\%)"], table)
 
     # layers alone refined, at one in-plane mesh
     table = []
@@ -190,7 +227,6 @@ def main():
         R.number("gainHigh", f"{gains[high]:.0f}")
         R.number("gainHighMethod", METHODS[high[0]][0])
         R.number("largestKDifference", vv.e(max(abs(g["k"] - c["k"]) for _, c, g in both)))
-        R.number("longestCpuHours", f"{max(c['seconds'] for _, c, _ in both) / 3600:.1f}")
     days = sorted(r["provenance"]["date"][:10] for r in rows.values())
     R.number("runDates", f"Run {days[0]} to {days[-1]}" if days[0] != days[-1] else f"Run {days[0]}")
     R.write_numbers()

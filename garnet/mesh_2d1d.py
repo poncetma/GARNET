@@ -41,6 +41,8 @@ class MeshSN2D1DSolver(MeshSNTransportSolver):
     axial_solver : ``"diffusion"``, ``"sp3"``, ``"sp5"``, ``"sdp1"``, ``"sdp2"``.
     axial_discretization : ``"fd"`` (diffusion and sp3) or ``"nodal"``.
     axial_diffusion : ``"auto"``, ``"total"``, ``"outscatter"``, ``"material"``.
+    axial_diffusion_limit : largest axial diffusion coefficient in cm, for columns
+        of near-void (None: no limit), a number or an array, as in :class:`garnet.sn_2d1d.TriSN2D1DSolver`.
     axial_drift_relaxation, nodal_sweeps, nodal_transverse : as for
         :class:`~garnet.sn_2d1d.TriSN2D1DSolver`.
 
@@ -52,6 +54,7 @@ class MeshSN2D1DSolver(MeshSNTransportSolver):
 
     def __init__(self, mesh, materials, material_map=None, *, axial_solver="diffusion",
                  axial_discretization="fd", axial_diffusion="auto",
+                 axial_diffusion_limit=None,
                  axial_drift_relaxation="auto", nodal_sweeps=3, nodal_transverse="quadratic",
                  **kw):
         if axial_solver not in AXIAL_ORDER:
@@ -73,7 +76,7 @@ class MeshSN2D1DSolver(MeshSNTransportSolver):
         if kw.pop("axial_corners", 1) != 1:
             raise ValueError("axial_corners does not apply to 2D/1D")
         self.axial_solver, self.axial_discretization = axial_solver, axial_discretization
-        self.axial_diffusion = axial_diffusion
+        self.axial_diffusion, self.axial_diffusion_limit = axial_diffusion, axial_diffusion_limit
         self.axial_drift_relaxation = axial_drift_relaxation
         self.nodal_sweeps, self.nodal_transverse = int(nodal_sweeps), nodal_transverse
         self.drifts = axial_discretization == "nodal" or axial_solver != "diffusion"
@@ -145,7 +148,7 @@ class MeshSN2D1DSolver(MeshSNTransportSolver):
         st = np.stack([self.st[g].reshape(-1)[cols] for g in range(G)])
         _, D, sigma_l = axial_cross_sections(
             materials, st, self.axial_diffusion, order, self.grid, np.asarray(cells),
-            mix, weight, cols)
+            mix, weight, cols, self.axial_diffusion_limit)
         bc = tuple(self._end_law)
         operator = AxialDiffusionOperator(D, 0.0, heights, bc)
         closure = None

@@ -57,6 +57,15 @@ def test_equals_the_triangular_2d1d(prisms, scheme, axial, discretization):
     np.testing.assert_allclose(fa / fa.sum(), fb / fb.sum(), rtol=1e-6)
 
 
+def test_the_axial_diffusion_limit_is_the_triangular_one(prisms):
+    """A limit below the materials' D moves k by the same amount in both."""
+    _, reactor, mesh = prisms
+    a, b, free = (_solve(m, "step", "sp3", "nodal", axial_diffusion_limit=limit)
+                  for m, limit in ((mesh, 0.3), (reactor, 0.3), (mesh, None)))
+    assert a.k_eff == pytest.approx(b.k_eff, rel=2e-9)
+    assert abs(a.k_eff - free.k_eff) > 1e-4
+
+
 def _open_box(nz, height, fuel_top):
     """Vacuum sides: the streaming matrices do not hold a mirror's inflow."""
     box = _box(nz, height=height, fuel=(0.0, fuel_top))

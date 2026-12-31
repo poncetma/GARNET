@@ -252,6 +252,13 @@ def tri_solver(reactor, method, device, adjoint, transport, region, solver_kwarg
                                       **options)
 
 
+def _axial_limit(model, method):
+    """The model's own ``axial_diffusion_limit``, a 2D/1D option (solver_kwargs
+    takes precedence)."""
+    limit = model.axial_diffusion_limit if method == SN2D1D_METHOD else None
+    return {} if limit is None else dict(axial_diffusion_limit=limit)
+
+
 def mesh_solver(model, device, adjoint, transport, solver_kwargs, method="sn"):
     """MeshSNTransportSolver, or for 2D/1D MeshSN2D1DSolver, for a MeshModel (steady)."""
     from .mesh_2d1d import MeshSN2D1DSolver
@@ -262,6 +269,7 @@ def mesh_solver(model, device, adjoint, transport, solver_kwargs, method="sn"):
         refuse(model, method, "adjoint")
     law, kw = _mesh_sn_kw(model, device, transport, method)
     _no_overlap(kw, solver_kwargs)
+    kw.update(_axial_limit(model, method))
     options = solver_options(dict(kw, boundary_conditions=law, adjoint=bool(adjoint),
                                   mix_material=model._mix_material,
                                   mix_weight=model._mix_weight), solver_kwargs)
@@ -279,6 +287,7 @@ def mesh_transient_solver(model, at, device, transport, solver_kwargs, method="s
 
     law, kw = _mesh_sn_kw(model, device, transport, method)
     _no_overlap(kw, solver_kwargs)
+    kw.update(_axial_limit(model, method))
     cls = TransientMeshSN2D1DSolver if method == SN2D1D_METHOD else TransientMeshSNSolver
     return cls(MeshGrid(model.mesh, law), at, model._kinetics,
                **solver_options(kw, solver_kwargs))
@@ -358,7 +367,9 @@ def sn2d1d_options(model, device, transport, solver_kwargs):
             axial = axial[2]                          # a per-axis spec: the z entry
         options = solver_options(dict(kw, active=model.active, axial_bc=axial,
                                       mix_material=model.mix_material,
-                                      mix_weight=model.mix_weight), solver_kwargs)
+                                      mix_weight=model.mix_weight,
+                                      axial_diffusion_limit=model.axial_diffusion_limit),
+                                 solver_kwargs)
         return TriSN2D1DSolver, options
     from .cart_2d1d import CartSN2D1DSolver
     if getattr(model.grid, "geometry", "cartesian") != "cartesian" or model.ndim != 3:

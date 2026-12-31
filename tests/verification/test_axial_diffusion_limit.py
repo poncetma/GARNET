@@ -1,0 +1,142 @@
+"""``axial_diffusion_limit`` of the 2D/1D solvers against 3-D S_N (2026-12-30).
+
+In a column of near-void the axial diffusion coefficient 1 / (3 Sigma_t) is
+metres long, and diffusion along z leaks far more than the directions of the
+neutrons allow. Free streaming in a long channel of width d has D of about
+d / 3.
+"""
+
+import numpy as np
+import pytest
+
+from garnet import Material, TriGrid, TriSN2D1DSolver, TriSNTransportSolver
+
+FUEL = Material(name="fuel", diffusion=[1 / 1.2], sigma_a=[0.02], nu_sigma_f=[0.03],
+                sigma_s=[[0.38]], chi=[1.0], total=[0.4])
+AIR = Material(name="air", diffusion=[1 / 0.006], sigma_a=[1e-5], nu_sigma_f=[0.0],
+               sigma_s=[[0.00199]], chi=[0.0], total=[0.002])
+SIDE = 6.0
+WIDTH = 2 * SIDE * np.sqrt(3) / 2                     # flat to flat of the channel, cm
+KW = dict(n_polar=2, n_azi=8, engine="lu")
+TOL = dict(tol_k=1e-7, tol_source=1e-6)
+CLOSURES = [("diffusion", "fd"), ("sp3", "fd"), ("sp3", "nodal"), ("sdp1", "nodal")]
+
+
+def _core(channel):
+    grid = TriGrid((6, 6, 2, 10), SIDE, 60.0)
+    mmap = np.zeros(grid.shape, int)
+    if channel:
+        mmap[2:4, 2:4] = 1
+    return grid, [FUEL, AIR], mmap
+
+
+def _k(channel, limit, closure=("sp3", "nodal")):
+    r = TriSN2D1DSolver(*_core(channel), axial_solver=closure[0], axial_discretization=closure[1],
+                        axial_diffusion_limit=limit, **KW).solve(**TOL)
+    assert r.converged
+    return r.k_eff
+
+
+@pytest.fixture(scope="module")
+def k_sn():
+    r = TriSNTransportSolver(*_core(True), bc="vacuum", **KW).solve(**TOL)
+    assert r.converged
+    return r.k_eff
+
+
+@pytest.mark.parametrize("closure", CLOSURES, ids="-".join)
+def test_an_air_channel_against_3d_sn(k_sn, closure):
+    """Without the limit SP3 (nodal) is 4225 pcm below 3-D S_N, with d / 3
+    917 pcm above it. Without a channel the methods differ by 197 pcm."""
+    free, limited = (1e5 * (_k(True, limit, closure) - k_sn) for limit in (None, WIDTH / 3))
+    print("pcm", closure, round(free), round(limited))
+    assert free < -3000.0
+    assert abs(limited) < 0.4 * abs(free)
+
+
+def test_a_limit_above_every_coefficient_changes_nothing():
+    """The fuel's D is 0.83 cm: a limit of 3 cm must not touch it, one below
+    it does (broken on purpose)."""
+    k = _k(False, None)
+    assert _k(False, 3.0) == k
+    assert abs(_k(False, 0.4) - k) > 1e-3
+
+
+@pytest.mark.parametrize("limit", [0.0, -1.0, np.nan])
+def test_a_limit_must_be_a_length(limit):
+    with pytest.raises(ValueError, match="axial_diffusion_limit"):
+        TriSN2D1DSolver(*_core(True), axial_diffusion_limit=limit, **KW)
+
+
+def test_a_limit_per_cell():
+    """One value in the channel and inf elsewhere is the plain limit, as that
+    is above the fuel's D; in the fuel instead, it changes nothing."""
+    grid, _, mmap = _core(True)
+    channel = np.where(mmap == 1, WIDTH / 3, np.inf)
+    k = _k(True, WIDTH / 3)
+    assert _k(True, channel) == k
+    assert _k(True, np.stack([channel])) == k                       # by group
+    assert abs(_k(True, np.where(mmap == 0, WIDTH / 3, np.inf)) - k) > 1e-2
+
+
+@pytest.mark.parametrize("refine", [1, 8])
+def test_the_limits_of_the_hpmr(refine):
+    """Volumes at exact area: the central cell 620 cm2 on every mesh, the pure
+    air around the drums only where the mesh resolves it."""
+    from garnet.benchmarks import hpmr
+    from garnet.benchmarks.hpmr_thermal import hpmr_endfb8_builtin
+    p = hpmr.build_hpmr3d(refine, 10, 0.0, hpmr_endfb8_builtin(True), absorber="polar")
+    limit = hpmr.hpmr_axial_diffusion_limit(p, 9.0, 0.7)
+    assert limit.shape == (11, *p.grid.shape)
+    area = np.sqrt(3) / 4 * p.grid.side ** 2
+    central = limit[0] == 9.0
+    assert area * central[..., 0].sum() == pytest.approx(np.sqrt(3) / 2 * hpmr.PITCH ** 2)
+    air = np.asarray(p.material_map) == hpmr.CENTRAL
+    assert (air & ~central).any() == (refine == 8)
+    body = np.asarray(p.materials[hpmr.DRUM_BE].diffusion)
+    assert body[0] > 0.7 > body[-1]
+    around = np.isfinite(limit[0]) & ~central
+    assert around[air & ~central].all()
+    for g in (0, 10):
+        assert np.all(limit[g][around] == max(0.7, body[g]))
+    fuel = np.asarray(p.material_map) == hpmr.FUEL
+    assert np.isinf(limit[:, fuel]).all()
+    with pytest.raises(ValueError, match="published"):
+        hpmr.hpmr_axial_diffusion_limit(hpmr.build_hpmr3d(4, 10, geometry="former"))
+
+
+def test_the_published_hpmr_carries_its_limits():
+    """to_model() of the published 3-D core sets the limits, which 2D/1D takes
+    unless solver_kwargs says otherwise, also after a change of materials, on a
+    refined mesh and in a transient. Broken on purpose (attribute dropped): the
+    solver's limit is None. The former core and other reactors have none."""
+    from garnet import SN2D1D
+    from garnet import _model_transport as mt
+    from garnet.benchmarks import hpmr
+    from garnet.benchmarks.hpmr_thermal import hpmr_endfb8_builtin
+    p = hpmr.build_hpmr3d(1, 10, 0.0, hpmr_endfb8_builtin(True), absorber="polar")
+    p.kinetics = None                                   # the default has two groups
+    limit = hpmr.hpmr_axial_diffusion_limit(p)
+    core = p.to_model()
+    planes = SN2D1D(n_polar=1, n_azi=4, engine="levels")
+
+    def used(model, **solver_kwargs):
+        return mt.sn2d1d_solver(model, "cpu", False, planes, solver_kwargs).axial_diffusion_limit
+    np.testing.assert_array_equal(used(core), limit)
+    np.testing.assert_array_equal(used(core.with_materials(list(core.materials))), limit)
+    assert used(core, axial_diffusion_limit=None) is None
+    assert used(core, axial_diffusion_limit=5.0) == 5.0
+    _, options = mt.sn2d1d_options(core, "cpu", planes, None)             # the transient's too
+    np.testing.assert_array_equal(options["axial_diffusion_limit"], limit)
+
+    fine = core.refine(where=["central"], levels=1)
+    solver = mt.mesh_solver(fine, "cpu", False, planes, None, "sn-2d1d")
+    np.testing.assert_array_equal(solver.axial_diffusion_limit,
+                                  limit.reshape(11, -1)[:, fine.parent])
+    assert mt.mesh_solver(fine, "cpu", False, planes, dict(axial_diffusion_limit=None),
+                          "sn-2d1d").axial_diffusion_limit is None
+    mt.mesh_solver(fine, "cpu", False, None, None)                        # S_N has no such option
+
+    former = hpmr.build_hpmr3d(4, 10, absorber="polar", geometry="former").to_model()
+    assert former.axial_diffusion_limit is None
+    assert hpmr.build_hpmr2d(4, absorber="polar").to_model().axial_diffusion_limit is None

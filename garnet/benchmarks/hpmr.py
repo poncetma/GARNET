@@ -666,6 +666,8 @@ class HpmrProblem:
                          mix_weight=self.mix_weight, kinetics=self.kinetics,
                          raster=self.raster, name="HP-MR")
         out.drum_rims, out.material_slot = self.drum_rims, self.material_slot
+        if len(self.grid.shape) == 4 and self.drum_rims is not None:
+            out.axial_diffusion_limit = hpmr_axial_diffusion_limit(self)
         return out
 
 
@@ -1077,6 +1079,38 @@ def build_hpmr3d(refine: int = 4, nz: int = 20, drum_angle_deg=0.0,
                        # coupling-mesh vertices) can be placed in 3D too.
                        raster=raster, geometry=geometry, material_slot=slot,
                        drum_rims=rims)
+
+
+#: Largest axial diffusion coefficients in the air of the published core, cm: a
+#: third of the channel width. The central cell is PITCH wide. The space between
+#: the drums and their hexagons has 4 area / perimeter = 1.5 cm for a drum's six
+#: corners each on its own and 3.3 cm where three drums meet.
+CENTRAL_AXIAL_LIMIT, GAP_AXIAL_LIMIT = PITCH / 3.0, 0.7
+
+
+def hpmr_axial_diffusion_limit(problem, central: float = CENTRAL_AXIAL_LIMIT,
+                               gap: float = GAP_AXIAL_LIMIT) -> np.ndarray:
+    """``axial_diffusion_limit`` of the 2D/1D solvers for a :func:`build_hpmr3d`
+    core of the published geometry, (G, *grid.shape) in cm.
+
+    ``central`` holds in the central cell, ``gap`` in the air around the drums
+    and in the cells a drum's rim cuts, there never below the drum body's own
+    diffusion coefficient: neutrons that cross the wall are not held by the
+    channel's width. inf (no limit) elsewhere.
+    """
+    if not _is_published(problem.geometry) or problem.drum_rims is None:
+        raise ValueError("the axial diffusion limit is for the published geometry "
+                         "with absorber='polar'")
+    mmap = np.asarray(problem.material_map)
+    R, C = cell_sites(problem.raster, PITCH)
+    centre = ((R == 0) & (C == 0))[..., None] & (mmap == CENTRAL)
+    rims = list(problem.drum_rims.outside_share)
+    around = np.isin(mmap, [CENTRAL, *rims]) & ~centre
+    body = np.asarray(problem.materials[DRUM_BE].diffusion, dtype=float)
+    out = np.full((body.size, *mmap.shape), np.inf)
+    out[:, centre] = central
+    out[:, around] = np.maximum(gap, body)[:, None]
+    return out
 
 
 def hpmr_sn_homogenization(refine: int = 6, n_polar: int = 2, n_azi: int = 12,

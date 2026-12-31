@@ -7,7 +7,7 @@ Diffusion, SP3, SP5, SDP1, SDP2, S_N and 2D/1D on the published HP-MR geometry
 `colab_cpu_gpu_benchmarks` and `colab_hpmr3d_sn_vs_diffusion`.
 
 One case: `python run_cases.py METHOD REFINE LAYERS cpu|gpu [--dtype float32]`,
-stored in `data/runs/`. `make data` is not available: the CPU cases take up to a
+stored in `data/runs/`. `cases.txt` lists the study's cases; `run_study.sh` runs one in a Slurm array. `make data` is not available: the CPU cases take up to a
 day each and run as cluster jobs.
 
 `make_figures.py` stops if a case did not converge or if CPU and GPU differ in k

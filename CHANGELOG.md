@@ -980,7 +980,17 @@ The work plan and its rationale are in
   `cmfd_coarsening="auto"` finds no block size, the CMFD per cell is solved with
   the Wielandt shift (`cmfd_wielandt`) instead of one host factorization per
   group and outer. HP-MR at refine 4 with 40 layers had not finished its first
-  outer after 16 minutes on a GH200. Solves that did not need it take the same outers; HP-MR 2-D without
+  outer after 16 minutes on a GH200.
+- `axial_diffusion_limit` (cm) of the 2D/1D solvers, off by default: the largest
+  axial diffusion coefficient, for columns of near-void, where diffusion along z
+  leaks far too much. Free streaming in a channel of width d has about d / 3. On
+  a small core with a 10 cm air channel 2D/1D is 4225 pcm below 3-D S_N without
+  it and 917 pcm above with d / 3. A value per
+  cell and group is allowed; `hpmr_axial_diffusion_limit(problem)` gives the
+  HP-MR's, 8.9 cm in the central cell and 0.7 cm in the gaps around the drums
+  (there not below the drum body's own coefficient). `to_model()` of the
+  published 3-D HP-MR sets it: 2D/1D on that core uses it unless
+  `solver_kwargs` gives another `axial_diffusion_limit` (None: no limit). Solves that did not need it take the same outers; HP-MR 2-D without
   the CMFD 39 instead of 74 (tests/verification/test_eigen_driver.py).
 
 - **Long SP_N/SDP_N fixed-point steps with BiCGStab** (SDP_N with a vacuum

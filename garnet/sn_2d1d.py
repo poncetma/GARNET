@@ -84,14 +84,20 @@ AXIAL_ORDER = {"diffusion": 0, "sp3": 1, "sdp1": 1, "sp5": 2, "sdp2": 2}
 
 
 def axial_cross_sections(mats, st, rule, order, grid, material_map, mix_material,
-                         mix_weight, cells):
+                         mix_weight, cells, limit=None):
     """(rule, D, sigma_l) of the axial equations. ``st``: Sigma_t of the cells
     ``cells`` (an index into fields of ``grid.shape``), (G, ...). ``rule``:
     ``axial_diffusion``, resolved when "auto"; ``order`` N gives sigma_l for
     l = 2 .. 2N + 1: Sigma_l = Sigma_t - sum_g' Sigma_s,l[g -> g'], the
     out-scatter rule of D1 carried to the higher moments when the data have them
-    (and the D rule is "outscatter"), else Sigma_t."""
+    (and the D rule is "outscatter"), else Sigma_t. ``limit``: largest D in cm
+    (``axial_diffusion_limit``, broadcast to (G, *grid.shape)); Sigma_l is then at least 1 / (3 limit) too."""
     G = len(st)
+    if limit is not None:
+        limit = np.asarray(limit, dtype=float)
+        if not np.all(limit > 0.0):                    # NaN fails too
+            raise ValueError("axial_diffusion_limit must be positive lengths in cm")
+        limit = np.stack([x[cells] for x in np.broadcast_to(limit, (G, *grid.shape))])
     if rule == "auto":
         rule = ("outscatter" if any(m.sigma_s_moments is not None and m.scattering_order >= 1
                                     for m in mats) else "total")
@@ -118,7 +124,11 @@ def axial_cross_sections(mats, st, rule, order, grid, material_map, mix_material
             raise ValueError(f"{rule!r} axial transport cross section "
                              "is not positive in some cell")
         D = 1.0 / (3.0 * sigma_tr)
-    return rule, D, {l: corrected(l) for l in range(2, 2 * order + 2)}
+    sigma_l = {l: corrected(l) for l in range(2, 2 * order + 2)}
+    if limit is not None:
+        D = np.minimum(D, limit)
+        sigma_l = {l: np.maximum(s, 1.0 / (3.0 * limit)) for l, s in sigma_l.items()}
+    return rule, D, sigma_l
 
 
 class _LayeredEngine(_TriSNEngine):
@@ -410,6 +420,14 @@ class TriSN2D1DSolver:
                       "material": the materials' own diffusion coefficients.
                       Mixed cells blend Sigma_t and Sigma_s1 linearly (as the
                       transport solver does), "material" D harmonically.
+    axial_diffusion_limit : None (default) or the largest axial diffusion
+                      coefficient in cm, for columns of near-void: there
+                      diffusion along z leaks far more than the neutrons'
+                      directions allow. Free streaming in a long channel of
+                      width d corresponds to about d / 3. A number, or an array
+                      that broadcasts to (G, *grid.shape), e.g. channels of
+                      several widths (inf: no limit in that cell); for the
+                      HP-MR :func:`garnet.benchmarks.hpmr.hpmr_axial_diffusion_limit`.
     axial_solver    : "diffusion" (default), "sp3", "sp5", "sdp1" or "sdp2". "sp3" replaces the axial
                       diffusion leakage by the leakage of the 1D SP3 (= P3)
                       axial solution of each column's scalar flux
@@ -496,7 +514,8 @@ class TriSN2D1DSolver:
                  scheme: str = "scb", scb_form: str | None = None, engine: str | None = None,
                  device: str = "auto", acceleration: str = "dsa",
                  max_inner: int = 800, scattering_order: int = 0,
-                 axial_diffusion: str = "auto", axial_coupling: str = "implicit",
+                 axial_diffusion: str = "auto", axial_diffusion_limit=None,
+                 axial_coupling: str = "implicit",
                  inner: str = "auto", inner_sweeps: int = 1, cmfd_solver: str = "lu",
                  cmfd_eigen: str = "wielandt", cmfd_shift: float = 0.03,
                  cmfd_precond: str = "auto", cmfd_options: dict | None = None,
@@ -632,8 +651,9 @@ class TriSN2D1DSolver:
         st = np.stack([np.asarray(fields.sigma_t[g])[footprint] for g in range(G)])
         order = AXIAL_ORDER[axial_solver]
         axial_diffusion, D, sigma_l = axial_cross_sections(
-            mats, st, axial_diffusion, order, grid, mmap, mix_material, mix_weight, footprint)
-        self.axial_diffusion = axial_diffusion
+            mats, st, axial_diffusion, order, grid, mmap, mix_material, mix_weight, footprint,
+            axial_diffusion_limit)
+        self.axial_diffusion, self.axial_diffusion_limit = axial_diffusion, axial_diffusion_limit
         removal = np.stack([np.asarray(fields.removal[g])[footprint] for g in range(G)])
         self.axial = AxialDiffusionOperator(D, np.maximum(removal, 0.0), self.dz, axial_bc)
         self.axial_sp3 = None

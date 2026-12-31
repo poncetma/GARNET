@@ -303,6 +303,10 @@ def refine_triangular(reactor, where, levels, axial, finer=None):
     out._materials = list(reactor.materials)
     out._cellmat, out._mix_material, out._mix_weight = fields
     out._kinetics = reactor.kinetics
+    limit = reactor.axial_diffusion_limit
+    if limit is not None:                              # (G, *grid.shape) to (G, cells)
+        limit = np.broadcast_to(limit, (reactor.n_groups, *shape))
+        out.axial_diffusion_limit = limit.reshape(reactor.n_groups, -1)[:, parent]
     # the z law on the two ends, the core-edge law on every other exposed face
     law = [reactor.mask_bc] * len(mesh.bfaces)
     if prisms:
