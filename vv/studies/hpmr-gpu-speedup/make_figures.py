@@ -178,6 +178,22 @@ def main():
             ["method", "refine", "layers", "float32 $-$ float64 (pcm)", "outers", "inners",
              "float32 (s)", "float64 (s)", "gain", "GPU memory (GB)"], table)
 
+    # cost per iteration on shared nodes against one case per node (data/own_node.json)
+    def cost(d):
+        return d["seconds"] / (d["inners"] or d["sweeps"])
+    table, slower = [], []
+    for d in json.loads((HERE / "data" / "own_node.json").read_text()):
+        shared = rows.get((d["method"], d["refine"], d["nz"], "cpu", "float64"))
+        if shared and shared["seconds"] != d["seconds"]:
+            slower.append(cost(shared) / cost(d))
+            table.append([METHODS[d["method"]][0], d["refine"], seconds(shared), f"{1e3 * cost(shared):.1f}",
+                          f"{1e3 * cost(d):.1f}", f"{slower[-1]:.2f}"])
+    table.sort(key=lambda r: ([m[0] for m in METHODS.values()].index(r[0]), r[1]))
+    R.table("own_node.tex", "|l|r|r|r|r|r|",
+            ["method", "refine", "CPU (s)", "ms per iteration", "own node", "ratio"], table)
+    if slower:
+        R.number("sharedSlower", f"{np.mean(slower):.1f}")
+
     # more polar angles
     table = []
     for d in sorted(polar, key=lambda d: (d["method"], d["refine"], d["nz"], d["polar"])):

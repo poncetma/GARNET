@@ -20,7 +20,8 @@
   \gainHigh{} (\gainHighMethod) times faster than one CPU core on the same mesh.
 \item CPU and GPU agree in $k$ to \largestKDifference{} in double precision.
 \item Single precision makes the moment methods up to \floatGain{} times faster
-  again and changes $k$ by at most \floatShift{}~pcm.
+  again, but its error in $k$ grows with the mesh, to \floatShift{}~pcm at refine 12:
+  it is for coarse meshes and scoping only.
 \item \SN{} is the reference for accuracy. The moment methods are not converged
   in the mesh on this core (Appendix~\ref{app:mesh}). They and 2D/1D run with a limit on the
   axial diffusion coefficient in the air (Appendix~\ref{app:air}).
@@ -52,7 +53,10 @@ speed-up is not that over a full CPU node.
 \tablefile{float32.tex}
 
 The gain comes from faster arithmetic and from fewer inner iterations, which
-stop at the round-off of single precision. \SN{} and 2D/1D have no single
+stop at the round-off of single precision. That round-off limits the accuracy:
+at refine 8, $k$ was off by 3 to 13~pcm for all five methods, at refine 12 by more
+than 100~pcm for diffusion and SP$_3$, although the outer iteration met its
+tolerances. \SN{} and 2D/1D have no single
 precision.
 
 \section{Accuracy}
@@ -87,9 +91,16 @@ Times are those of the solve, without the setup. The CPU cases ran on shared
 nodes, the three solves of a case as separate jobs. Other jobs on a node slow
 the solves down, so the CPU times and the speed-ups are approximate: the slowest
 and fastest solve of a case differ by up to \cpuSpread{}~\% of the mean on the
-CPU and \gpuSpread{}~\% on the GPU. The finest mesh of a method is the largest whose CPU run stays below one day. \SN{} and 2D/1D use
+CPU and \gpuSpread{}~\% on the GPU. The finest mesh of a method is the largest whose CPU run stays below one day; \SN{} at refine 8 ran out of memory on
+a CPU node. \SN{} and 2D/1D use
 the same level-by-level sweep on both devices; stored factorizations need more
 than 64~GB on the CPU for \SN{} already at refine 4.
+
+On a node of its own a case needs less time per inner iteration (\SN{}, 2D/1D: per
+sweep); the shared nodes were slower by a factor of \sharedSlower{} on average, and
+the speed-ups are larger by as much:
+
+\tablefile{own_node.tex}
 
 \section{Mesh dependence}\label{app:mesh}
 
