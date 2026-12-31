@@ -241,3 +241,50 @@ term dropped from the device fold it fails (GH200, job 349751). The full
 tri-S_N, 2D/1D, axial and transient test files on GH200 with these changes,
 including the chunked corner-sum test: 326 passed, 2 deselected, 6.5 min
 (job 353221).
+
+## Memory on large prism meshes
+
+The pin-resolved HP-MR ran out of 96 GB at refine 16 (2,059,680 prisms, 48
+directions) and at refine 8 with 3 x 24 angles (515,640 prisms, 144 directions,
+second solver of a script). Bytes on the GPU, six corners, corner form, P0,
+11 groups, 95 cross-section fields:
+
+| Array | Before | Now |
+|---|---|---|
+| per direction and prism | | |
+| gather indices and weights of the levels sweep | 248 | 0 |
+| its work buffers | 296 | 0 |
+| source per corner, for time steps only | 48 | 0 |
+| angular flux | 48 | 48 |
+| cell means and order of the fused sweep | 14 | 6 |
+| per prism | | |
+| cross sections kept for the corners | 4560 | 760 |
+| DSA matrices of all groups | 1350 | 1350 |
+| one set of corner fluxes, all groups | 528 | 528 |
+| sets of corner fluxes at the peak of the mixing (history of six) | 28 | 18 |
+
+Refine 16: about 96 GB at the third or fourth mixing before (the log: 96.2 GB
+allocated), about 30 GB now (computed; a GPU run is prepared, not done).
+
+- The prism level tables, work buffers and the source per corner are deferred,
+  as in 2-D: `sweep="fused"` never builds them. The levels sweep refuses more
+  than 2^31 - 1 angular flux values, which its 32-bit indices cannot address.
+- `_cfield` keeps one value per prism and repeats it at every use.
+- `mix_source_history` forms the residual differences two at a time.
+- The solver is in no reference cycle: `del solver` frees its arrays at once. A
+  script that rebinds the name (`solver = TriSNTransportSolver(...)`) still holds
+  both while the second is built: delete the first before.
+
+What scales with directions is now the angular flux itself. The next step would
+be to reduce it direction by direction inside the kernel (flux, moments and
+currents), which leaves a few directions in memory; the mixing history could
+move to the host.
+
+**Tall meshes and the host LU.** HP-MR with 40 layers ended in a segmentation
+fault after 48 minutes: no CMFD block size fitted, so every group's CMFD was
+factorized on the host. Since then such meshes take the Wielandt CMFD
+(`cmfd_wielandt`). SciPy's SuperLU counts the entries of the factors with 32
+bits; measured with 40 layers, L + U has 6.2e6, 7.6e7 and 2.3e8 entries at
+refine 1, 2 and 3 (13,200, 52,800 and 118,800 prisms, 65 s for the last), which
+extrapolates to 2e9 to 4e9 at refine 8. A CMFD that still factorizes more than
+200,000 prisms (adjoint, `cmfd_solver="lu"` with stated blocks of one cell) warns.

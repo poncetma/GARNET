@@ -8,6 +8,12 @@ The work plan and its rationale are in
 
 ### Added
 
+- **Less memory for 3-D S_N on prisms on a GPU:** the tables of the levels sweep
+  are no longer built for the fused one (about 12 times fewer bytes per direction
+  and prism), cross sections are kept per prism and the outer mixing holds fewer
+  copies; same k. The Wielandt CMFD, also that of 2D/1D, keeps its Krylov
+  vectors on the active cells only, and the large space only after a stall. `del solver` frees its arrays at once. A host LU of the CMFD on
+  more than 200,000 prisms warns (SuperLU's 32-bit counts). See `docs/fused_sweep.md`.
 - **HP-MR drums meshed along the arc, at any angle, in 2-D and 3-D:** `hpmr_core(mesh="conforming")`
   mixes only the cells at the two ends of the arc, takes `layers=` (so does `mesh="local"`) and uses
   the corrected absorber materials of `garnet.drum_mesh.correct_absorber`, which serves any core with

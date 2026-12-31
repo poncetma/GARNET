@@ -161,6 +161,8 @@ class StackedCMFD:
         self._amg = [None] * self.G
         self.iterations = dict(shifted=0, fgmres=0, group_solves=0)
         self._act = xp.asarray(np.where(act, 1.0, 0.0))
+        # the Krylov vectors hold the active cells only (HP-MR: half of the raster)
+        self._cells = None if np.all(act) else xp.asarray(np.flatnonzero(act))
         self._undefined = {}             # group -> last matrix() had an undefined drift
 
     def drift_defined(self):
@@ -404,6 +406,21 @@ class StackedCMFD:
                     Z[g] = solves[g](rhs) * self._act
             return Z
 
+        cells = self._cells
+
+        def pack(Y):
+            return Y if cells is None else Y[:, cells]
+
+        def unpack(Y):
+            if cells is None:
+                return Y.copy()
+            out = xp.zeros_like(X)
+            out[:, cells] = Y
+            return out
+
+        def on_cells(function):
+            return function if cells is None else lambda Y: pack(function(unpack(Y)))
+
         it = 0
         fgmres0 = self.iterations["fgmres"]
         shift_eff, escalations = shift, 0
@@ -430,12 +447,18 @@ class StackedCMFD:
             # (batched projections) instead of one per stored vector
             if self._ws is None or self._ws.restart < self.restart:
                 from .linalg import FGMRESWorkspace
-                self._ws = FGMRESWorkspace.like(X, restart=max(self.restart, self.restart_max))
-            Y, n = fgmres(apply, b, xp.zeros_like(X), None, xp, rtol=rtol, restart=self.restart,
-                          maxiter=self.maxiter, precond=precondition, raise_on_fail=False,
-                          workspace=self._ws)
-            Y = Y.copy()                         # the workspace buffer is reused
-            Y = Y * self._act[None, :]          # exact zeros off the active cells
+                # restart_max only after a stall (below): 2 restart fields of G values per active cell
+                if self._ws is not None:
+                    self._ws = None                 # the smaller one back to the device first:
+                    if xp is not np:                # its blocks do not fit the larger one
+                        xp.get_default_memory_pool().free_all_blocks()
+                self._ws = FGMRESWorkspace.like(pack(X), restart=self.restart)
+            b = pack(b)
+            Y, n = fgmres(on_cells(apply), b, xp.zeros_like(b), None, xp, rtol=rtol,
+                          restart=self.restart, maxiter=self.maxiter, precond=on_cells(precondition),
+                          raise_on_fail=False, workspace=self._ws)
+            Y = unpack(Y)                        # a copy (the workspace buffer is reused), exact
+            #                                      zeros off the active cells
             self.iterations["fgmres"] += n
             if n >= self.maxiter and shift_eff < 1.0:
                 # the shifted solve stalled at its cap: the step is biased, and

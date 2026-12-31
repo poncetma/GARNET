@@ -38,6 +38,8 @@ On NumPy the same algorithm runs in Python, one direction and level at a time
 
 from __future__ import annotations
 
+import weakref
+
 import numpy as np
 
 from .backend import asnumpy
@@ -272,7 +274,7 @@ class FusedSweep:
         s = solver
         if s.engine != "levels":
             raise ValueError("the fused sweep runs on the levels engine")
-        self.s, self.xp = s, s.xp
+        self.s, self.xp = weakref.proxy(s), s.xp    # weak: the solver owns this object
         self.M = s.M
         self.scb = s.scheme == "scb"
         self.corner = bool(getattr(s, "_corner", False))

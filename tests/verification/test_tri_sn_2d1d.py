@@ -638,8 +638,9 @@ def test_wielandt_cmfd_escalates_the_shift_when_shifted_solves_stall(escalate, m
                                          scat, [ones] * G, 0.05, 1e-12)
     real = linalg.fgmres
     # a fixed additive error, as a capped Krylov solve leaves (it does not
-    # scale with the solution); positive, on the active cells
-    pattern = (1.0 + np.cos(np.arange(G * p.N))).reshape(G, p.N) * ones
+    # scale with the solution); positive, on the active cells, which are all
+    # that the Krylov vectors hold
+    pattern = (1.0 + np.cos(np.arange(G * p.N))).reshape(G, p.N)[:, ones > 0.0]
 
     def stalling(apply_A, b, x0, inv_diag, xp, **kw):
         x, n = real(apply_A, b, x0, inv_diag, xp, **kw)

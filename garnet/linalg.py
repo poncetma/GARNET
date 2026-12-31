@@ -1398,19 +1398,27 @@ def mix_source_history(history, raw, xp, *, copy_raw=False, weights=None):
     """
     if len(history) < 2:
         return raw
-    residuals = [output - source for source, output in history]
-    differences = [residual - residuals[-1] for residual in residuals[:-1]]
-    count = len(differences)
+    # two differences at a time: all of them, and the residuals, would take as
+    # much memory again as the history
+    count = len(history) - 1
+    last = history[-1][1] - history[-1][0]
+
+    def difference(index):
+        source, output = history[index]
+        return (output - source) - last
 
     def inner(left, right):
         product = left * right
         return float(xp.sum(product if weights is None else product * weights))
 
-    gram = np.array([
-        [inner(left, right) for right in differences]
-        for left in differences])
-    rhs = np.array([-inner(delta, residuals[-1])
-                    for delta in differences])
+    gram, rhs = np.empty((count, count)), np.empty(count)
+    for i in range(count):
+        left = difference(i)
+        rhs[i] = -inner(left, last)
+        gram[i, i] = inner(left, left)
+        for j in range(i + 1, count):
+            gram[i, j] = gram[j, i] = inner(left, difference(j))
+    del left, last
     # Scale the Tikhonov floor with the residual energy to regularize
     # nearly dependent history vectors without imposing an absolute scale.
     regularization = 1e-12 * (np.trace(gram) + 1e-300)
