@@ -469,8 +469,13 @@ def hpmr_tabulated_feedback(strict: bool = True):
 
 def hpmr_drum_worth(angle_from, angles, *, refine: int = 4, nz: int = 0,
                     materials=None, device: str = "cpu", samples: int = 10,
-                    geometry: str = DEFAULT_GEOMETRY):
+                    geometry: str = DEFAULT_GEOMETRY, core=None, method: str = "diffusion"):
     """Reactivity in pcm of each angle relative to ``angle_from``.
+
+    ``core``: a problem of :func:`~garnet.benchmarks.hpmr_problem` with ``mesh="conforming"`` or
+    ``"local"``, solved with ``method`` in place of the standard mesh that the other arguments
+    describe. Take the conforming one for small rotations: the standard mesh is up to several
+    hundred pcm off there with 11 groups.
 
     Measured, not assumed: two static eigenvalue solves per point. Worth this
     cost because drum worth is strongly non-linear in angle, so a manoeuvre
@@ -501,6 +506,11 @@ def hpmr_drum_worth(angle_from, angles, *, refine: int = 4, nz: int = 0,
     from .hpmr import _extruded_problem, _plane_problem
 
     def k_of(a):
+        if core is not None:
+            result = core.turned(float(a)).to_model().steady(method, device=device, tol_k=1e-9, tol_source=1e-8)
+            if not result.converged:
+                raise RuntimeError(f"the steady solve at {a:g} degrees did not converge")
+            return result.k_eff
         p = (_extruded_problem(refine=refine, nz=nz, drum_angle_deg=float(a),
                           absorber="polar", materials=materials, geometry=geometry)
              if nz else
@@ -618,12 +628,21 @@ def hpmr_drum_ramp(problem, *, angle_from: float, angle_to: float,
 
     Note the total absorber area is conserved as the drum turns; what changes
     is where it sits relative to the core, which is the whole mechanism.
+
+    ``problem`` on the locally refined or the arc-conforming mesh
+    (:func:`~garnet.benchmarks.hpmr_problem`): its own refinement, layers, materials and corrections
+    are used, and ``refine``, ``nz`` and ``materials`` ignored. Pass the result as ``at=`` of
+    ``problem.to_model().transient``.
     """
-    from .hpmr import _extruded_problem, _plane_problem
+    from .hpmr import HpmrMeshProblem, _extruded_problem, _plane_problem
 
     if n_angles < 2:
         raise ValueError("n_angles must be at least 2")
     angles = np.linspace(angle_from, angle_to, n_angles)
+    if isinstance(problem, HpmrMeshProblem):
+        turned = [problem.turned(float(a)) for a in angles]
+        frames = [(q.materials, q.cell_material, q.mix_material, q.mix_weight) for q in turned]
+        return _ramp_over(frames, angles, t_start, t_ramp)
     build = ((lambda a: _extruded_problem(refine=refine, nz=nz, drum_angle_deg=a,
                                      absorber="polar", materials=materials,
                                      geometry=problem.geometry))
@@ -637,6 +656,12 @@ def hpmr_drum_ramp(problem, *, angle_from: float, angle_to: float,
         frames.append((q.mix_material, q.mix_weight))
 
     mats, mmap = problem.materials, problem.material_map
+    return _ramp_over([(mats, mmap, *mix) for mix in frames], angles, t_start, t_ramp)
+
+
+def _ramp_over(frames, angles, t_start, t_ramp):
+    """The frame nearest to the angle at time t of a linear sweep."""
+    n_angles = len(frames)
 
     def problem_at(t):
         if t <= t_start:
@@ -645,8 +670,7 @@ def hpmr_drum_ramp(problem, *, angle_from: float, angle_to: float,
             i = n_angles - 1
         else:
             i = int(round((n_angles - 1) * (t - t_start) / t_ramp))
-        mixm, mixw = frames[i]
-        return mats, mmap, mixm, mixw
+        return frames[i]
 
     problem_at.angles = angles
     return problem_at

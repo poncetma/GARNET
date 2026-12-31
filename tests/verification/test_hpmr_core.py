@@ -87,8 +87,8 @@ def test_the_model_carries_everything():
 
 
 @pytest.mark.parametrize("kw, error, match", [
-    (dict(layers=10, mesh="local"), ValueError, "2-D"),
-    (dict(layers=10, mesh="conforming"), ValueError, "2-D"),
+    (dict(layers=10, mesh="conforming", pins=True), ValueError, "homogenized"),
+    (dict(layers=12, mesh="conforming"), ValueError, "multiple of 10"),
     (dict(pins=True, mesh="local"), ValueError, "homogenized"),
     (dict(pins=True, absorber="raster"), ValueError, "absorber"),
     (dict(mesh="local", absorber="smeared"), ValueError, "absorber"),
@@ -103,3 +103,78 @@ def test_the_model_carries_everything():
 def test_what_does_not_go_together_is_refused(kw, error, match):
     with pytest.raises(error, match=match):
         hpmr_core(2, **kw)
+
+
+@pytest.mark.parametrize("layers", [None, 10])
+@pytest.mark.parametrize("method", ["diffusion", "sp3", "sdp1"])
+def test_the_unrefined_mesh_is_the_standard_core(method, layers):
+    """The triangular raster and the same cells as an (extruded) unstructured mesh: two
+    solvers, one k. Until 2026-12-31 a mesh model gave SP_N and SDP_N the Robin vacuum
+    instead of the coupled Marshak one: 0.7 pcm off in 2-D, 7 to 10 in 3-D."""
+    k = [hpmr_core(2, layers, 90.0, data="placeholder", **kw).steady(method, device="cpu", tol_k=1e-9, tol_source=1e-8).k_eff
+         for kw in ({}, dict(mesh="local", levels=0))]
+    assert k[1] == pytest.approx(k[0], abs=2e-8)
+
+
+@pytest.mark.parametrize("geometry", ["published", "former"])
+def test_the_extruded_arc_mesh_holds_the_same_core(geometry):
+    """Volume of every material against the standard 3-D core, and the axial limits: in the
+    central channel and around the drums only."""
+    core = hpmr_problem(4, 10, 30.0, mesh="conforming", sectors=24, absorber_rings=1, geometry=geometry)
+    raster = hpmr_problem(4, 10, 30.0, geometry=geometry)
+    stands_for = core.material_slot[core.cell_material]
+    volume = lambda i: core.mesh.area[stands_for == i].sum()
+    cell = np.sqrt(3) / 4 * raster.grid.side ** 2 * 20.0
+    slot = np.arange(len(raster.materials)) if raster.material_slot is None else raster.material_slot
+    for i in (H.FUEL, H.BE_REFLECTOR, H.AXIAL_REFLECTOR):
+        assert volume(i) == pytest.approx(cell * (slot[raster.material_map] == i).sum(), rel=1e-9)
+    arcs = 12 * np.pi / 4 * (H.DRUM_RADIUS ** 2 - H.DRUM_ABSORBER_INNER ** 2) * 200.0
+    assert volume(H.DRUM_ABSORBER) == pytest.approx(arcs, rel=1e-9)
+    height = core.mesh.centroid[:, 2]
+    assert height[stands_for == H.FUEL].min() > 20.0 and height[stands_for == H.FUEL].max() < 180.0
+    limit = core.axial_diffusion_limit
+    if geometry == "former":
+        assert limit is None
+        return
+    assert np.array_equal(np.isfinite(limit).all(axis=0), stands_for == H.CENTRAL)
+    assert set(np.round(np.unique(limit), 3)) >= {0.7, round(H.CENTRAL_AXIAL_LIMIT, 3)}
+    assert np.array_equal(core.to_model().axial_diffusion_limit, limit)
+
+
+@pytest.mark.parametrize("layers", [None, 10])
+def test_turning_the_drums_keeps_the_mesh(layers):
+    """``turned`` gives the core built at that angle, on the same mesh object."""
+    kw = dict(layers=layers, mesh="conforming", sectors=24, absorber_rings=1, data="placeholder")
+    core, built = hpmr_problem(2, drums=90.0, **kw), hpmr_problem(2, drums=97.0, **kw)
+    there = core.turned(97.0)
+    assert there.mesh is core.mesh and np.array_equal(built.mesh.centroid, core.mesh.centroid)
+    assert np.array_equal(there.cell_material, built.cell_material)
+    assert not np.array_equal(there.cell_material, core.cell_material)
+    for a, b in zip(there.materials, built.materials):
+        assert np.array_equal(a.sigma_a, b.sigma_a) and np.array_equal(a.diffusion, b.diffusion)
+    with pytest.raises(ValueError, match="turn"):
+        dataclasses.replace(core, rebuild=None).turned(97.0)
+
+
+def test_a_drum_transient_on_the_arc_mesh_follows_its_static_worth():
+    """All drums from 90 to 94 degrees in 0.5 s, between two sector lines: P(1 s) against point
+    kinetics with the static k of every frame. 1.0797 against 1.0780; with the linear mix, whose
+    static worth is 18 pcm instead of 45, 1.032: the reactivity of the other one misses by 60 %."""
+    from scipy.integrate import solve_ivp
+    from garnet.benchmarks.hpmr_thermal import hpmr_drum_ramp, hpmr_drum_worth
+    core = hpmr_problem(2, drums=90.0, data="placeholder", mesh="conforming", sectors=24, absorber_rings=2)
+    ramp = hpmr_drum_ramp(core, angle_from=90.0, angle_to=94.0, t_ramp=0.5, n_angles=5)
+    worth = hpmr_drum_worth(90.0, ramp.angles, core=core)
+    rho = 1e-5 * np.array([worth[a] for a in ramp.angles])
+    assert (np.diff(rho) > 0).all() and 40e-5 < rho[-1] < 50e-5
+    result = core.to_model().transient(1.0, 0.025, at=ramp, device="cpu")
+    # adjoint-weighted, from the standard mesh: mesh models have no effective_kinetics
+    beta, decay, generation = 0.0065, np.ravel(core.kinetics.decay)[0], 3.77e-5
+
+    def rate(t, y):
+        r = rho[min(4, int(round(4 * t / 0.5)))]
+        return [(r - beta) / generation * y[0] + decay * y[1], beta / generation * y[0] - decay * y[1]]
+    expected = solve_ivp(rate, (0, 1), [1.0, beta / generation / decay], method="BDF", rtol=1e-9,
+                         atol=1e-12, max_step=2e-3).y[0, -1] - 1.0
+    rise = result.power[-1] / result.power[0] - 1.0
+    assert rise == pytest.approx(expected, rel=0.05)

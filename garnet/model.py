@@ -2622,7 +2622,11 @@ class MeshModel:
         from .mesh import MeshGrid
         options = dict(solver_kwargs or {})
         correction = options.pop("nonorthogonal_correction", True)
-        return MeshGrid(self.mesh, self._boundary_law(), bool(correction)), options
+        # by its name: SP_N/SDP_N apply the coupled Marshak condition to a "vacuum" face,
+        # not to the Robin coefficient 0.5
+        named = self._face_bc is None and self._bc == "vacuum"
+        law = "vacuum" if named else self._boundary_law()
+        return MeshGrid(self.mesh, law, bool(correction)), options
 
     def _wrap_result(self, result, method="diffusion", adjoint=False, *, problem=None):
         materials, cells, mix, weight = (

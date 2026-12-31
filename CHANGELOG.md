@@ -8,6 +8,13 @@ The work plan and its rationale are in
 
 ### Added
 
+- **HP-MR drums meshed along the arc, at any angle, in 2-D and 3-D:** `hpmr_core(mesh="conforming")`
+  mixes only the cells at the two ends of the arc, takes `layers=` (so does `mesh="local"`) and uses
+  the corrected absorber materials of `garnet.drum_mesh.correct_absorber`, which serves any core with
+  `conform_drums`. With 96 sectors k stays within 16 pcm (diffusion) and 21 pcm (S_N) of a smooth
+  curve between mesh lines; on the standard mesh small rotations are up to 470 pcm off in diffusion
+  and 54 pcm in S_N (11 groups). `problem.turned(angle)`, `hpmr_drum_ramp` and
+  `hpmr_drum_worth(core=)` turn the drums on the same mesh, for transients.
 - **`garnet.benchmarks.hpmr_core`:** one function for every HP-MR core (2-D or 3-D, homogenized or
   pin-resolved, uniform, locally refined or arc-conforming mesh, 11-group library or
   placeholder data), which returns a model with matching kinetics and, in 3-D, the axial
@@ -996,6 +1003,12 @@ The work plan and its rationale are in
 
 ### Fixed
 
+- **SP_N and SDP_N on a `MeshModel` with vacuum boundaries** took the Robin condition of each moment
+  instead of the coupled Marshak one that the guide names and the other models use: k was 0.7 pcm
+  low on the 2-D HP-MR at refine 2 and 7 to 10 pcm in 3-D.
+- **Diffusion on `conform_drums` meshes** gave far too low a drum worth (HP-MR 5287 pcm, S_N 8779): the
+  air around the drums was a short circuit, and thick B4C cells hid their absorber. Corrected
+  8620 to 8720 pcm, from 2 absorber rings on.
 - **HP-MR against FEMFFUSION in both geometries:** `tools/export_femffusion.py` and
   `tools/assess_garnet_vs_femffusion.py` take `--geometry published` (default) or
   `former` (the report of November 2026), and `export_femffusion.hpmr_core` builds

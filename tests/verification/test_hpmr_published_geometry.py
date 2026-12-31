@@ -97,7 +97,7 @@ def test_the_drum_hexagons_hold_the_published_areas(refine, angle):
 @pytest.mark.parametrize("angle", [0.0, 37.0])
 def test_so_do_the_refined_and_the_conforming_mesh(angle):
     _same(_mesh_areas(hpmr_problem(3, drums=angle, mesh="local", data=_tracers(), levels=1)), PUBLISHED)
-    conforming = hpmr_problem(3, drums=7.5 * round(angle / 7.5), mesh="conforming", data=_tracers())
+    conforming = hpmr_problem(3, drums=7.5 * round(angle / 7.5), mesh="conforming", corrected=False, data=_tracers())
     assert conforming.mix_material is None and len(conforming.materials) == 6
     _same(_mesh_areas(conforming), PUBLISHED, atol=1e-6 * 12 * HEX)     # nodes rounded to 1e-6 cm
 

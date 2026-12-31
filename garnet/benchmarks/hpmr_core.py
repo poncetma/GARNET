@@ -15,15 +15,16 @@ object of a model. The former builders (``build_hpmr2d``, ``build_hpmr3d``, thei
 
 from __future__ import annotations
 
-from .hpmr import (DEFAULT_GEOMETRY, HPMR_KINETICS, _conforming_problem, _extruded_problem,
-                   _is_published, _local_problem, _plane_problem)
+from .hpmr import (DEFAULT_GEOMETRY, HPMR_KINETICS, _conforming_problem, _extruded_mesh_problem,
+                   _extruded_problem, _is_published, _local_problem, _materials_3d, _plane_problem)
 from .hpmr_core_pins import _extruded_pins, _plane_pins
 
 DATA = ("endfb8", "placeholder")
 MESHES = ("uniform", "local", "conforming")
 _PIN_OPTIONS = ("pin_materials", "core_materials", "mixing", "transport_correction", "absorption")
 _MESH_OPTIONS = {"uniform": (), "local": ("levels", "band_margin"),
-                 "conforming": ("sectors", "absorber_rings", "gap_rings", "size")}
+                 "conforming": ("sectors", "absorber_rings", "gap_rings", "size", "blend",
+                                "corrected")}
 
 
 def _kinetics(materials):
@@ -43,6 +44,12 @@ def hpmr_problem(refine=4, layers=None, drums=0.0, *, data="endfb8", pins=False,
     is the model. A solver built from the parts of a 3-D core needs
     ``axial_diffusion_limit=problem.axial_diffusion_limit`` besides the maps.
     """
+    return _problem(refine, layers, drums, data=data, pins=pins, mesh=mesh, absorber=absorber,
+                    geometry=geometry, **options)
+
+
+def _problem(refine, layers, drums, *, data, pins, mesh, absorber, geometry, same_mesh=None, **options):
+    """:func:`hpmr_problem`; ``same_mesh``: the mesh object of the same core at other angles."""
     if mesh not in MESHES:
         raise ValueError(f"mesh must be one of {MESHES}, got {mesh!r}")
     named = isinstance(data, str)
@@ -54,8 +61,8 @@ def hpmr_problem(refine=4, layers=None, drums=0.0, *, data="endfb8", pins=False,
     if unknown:
         raise TypeError(f"hpmr_core(pins={pins}, mesh={mesh!r}) takes no {', '.join(unknown)}; "
                         f"it takes {', '.join(allowed) or 'no further options'}")
-    if mesh != "uniform" and layers is not None:
-        raise ValueError(f"mesh={mesh!r} is 2-D: layers must be None")
+    if mesh != "uniform" and layers is not None and pins:
+        raise ValueError(f"a 3-D core with mesh={mesh!r} has homogenized assemblies, not pins")
     if mesh == "local" and pins:
         raise ValueError('mesh="local" has homogenized assemblies: pins needs "uniform" or '
                          '"conforming"')
@@ -80,6 +87,8 @@ def hpmr_problem(refine=4, layers=None, drums=0.0, *, data="endfb8", pins=False,
                                 **pin_options)
         if mesh == "conforming":
             problem = _conforming_problem(core=problem, geometry=geometry, **mesh_options)
+            if same_mesh is not None:
+                problem.mesh = same_mesh
     else:
         if not named:
             materials = list(data)
@@ -89,6 +98,8 @@ def hpmr_problem(refine=4, layers=None, drums=0.0, *, data="endfb8", pins=False,
             from .hpmr_thermal import hpmr_endfb8_builtin
             materials = hpmr_endfb8_builtin(three_d=layers is not None, geometry=geometry)
         common = dict(refine=refine, drum_angle_deg=drums, materials=materials, geometry=geometry)
+        if mesh != "uniform" and layers is not None:
+            common["materials"] = _materials_3d(materials, geometry)
         if mesh == "local":
             problem = _local_problem(absorber=absorber, **common, **mesh_options)
         elif mesh == "conforming":
@@ -97,7 +108,15 @@ def hpmr_problem(refine=4, layers=None, drums=0.0, *, data="endfb8", pins=False,
             problem = _plane_problem(absorber=absorber, **common)
         else:
             problem = _extruded_problem(nz=layers, absorber=absorber, **common)
+        if mesh != "uniform" and layers is not None:
+            problem = _extruded_mesh_problem(problem, layers, common["materials"], geometry, same_mesh)
+        elif same_mesh is not None:
+            problem.mesh = same_mesh
     problem.kinetics, problem.pins = _kinetics(problem.materials), layout
+    if mesh != "uniform":
+        problem.rebuild = lambda angles, same: _problem(
+            refine, layers, angles, data=data, pins=pins, mesh=mesh, absorber=absorber,
+            geometry=geometry, same_mesh=same, **options)
     return problem
 
 
@@ -119,9 +138,11 @@ def hpmr_core(refine=4, layers=None, drums=0.0, *, data="endfb8", pins=False, me
         and the scattering moments, for S_N with ``scattering_order``; diffusion and
         SP_N need ``transport_correction="outscatter"``. Further options:
         ``pin_materials``, ``core_materials``, ``mixing``, ``absorption``.
-    mesh : "uniform"; "local", 2-D, the band that the arcs sweep split ``levels`` times
-        (``band_margin``); "conforming", 2-D, drum hexagons meshed along the arc
-        (``sectors``, ``absorber_rings``, ``gap_rings``, ``size``).
+    mesh : "uniform"; "local", the band that the arcs sweep split ``levels`` times
+        (``band_margin``); "conforming", drum hexagons meshed along the arc
+        (``sectors``, ``absorber_rings``, ``gap_rings``, ``size``), at any drum angle, with the
+        materials of :func:`garnet.drum_mesh.correct_absorber` (``corrected=False``: plain ones).
+        For drum worths and small rotations. With ``layers`` both are extruded.
     absorber : "polar" (default), the arc's exact area in every cell. "raster"
         (uniform) and "centroid" (local) paint whole cells, which loses worth and moves in
         steps; "smeared" (uniform) mixes the arc into the whole hexagon.

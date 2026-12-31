@@ -358,17 +358,22 @@ def _drum_rings(inner, outer, size, absorber_rings):
 
 def conform_drums(raster, materials, drums, pitch: float, sectors: int = 96,
                   absorber_rings: int = 6, gap_rings: int = 2,
-                  size: float | None = None, refine: int | None = None) -> TriMeshProblem:
-    """The raster with every drum hexagon replaced by a polar mesh in which each
-    cell is pure absorber or pure drum body: no volume mixing.
+                  size: float | None = None, refine: int | None = None,
+                  blend: bool = False) -> TriMeshProblem:
+    """The raster with every drum hexagon replaced by a polar mesh whose rings follow
+    the faces of the absorber. Every cell is pure absorber or pure drum body, except
+    those that an end of the arc crosses: they are volume-mixed, at their exact share.
 
     raster    : :class:`garnet.hexraster.TriRaster`, drum bodies painted, no
                 absorber. Its other cells are kept, materials included.
     drums     : as for :func:`refine_drum_band`, each with its ``site``. With
                 ``outside_id`` the cells beyond the rim are that material.
     pitch     : flat-to-flat width of the hexagons, cm.
-    sectors   : azimuthal cells of a drum, a multiple of 12. The ends of the arc
-                must lie on sector lines (else ``ValueError``).
+    sectors   : azimuthal cells of a drum, a multiple of 12. At angles that put the
+                ends of the arc on sector lines nothing is mixed; at any other angle
+                one sector at each end is, on the same mesh.
+    blend     : True puts all of the absorber in ``mix_material`` and ``mix_weight``, so
+                that mesh and material map are the same at every angle (transients).
     absorber_rings, gap_rings : rings across the absorber, and between the drum's
                 rim and the hexagon.
     size      : largest ring thickness in the drum body (default: the raster's
@@ -418,6 +423,7 @@ def conform_drums(raster, materials, drums, pitch: float, sectors: int = 96,
         return i
 
     cells, cmat, parent = [], [], []
+    share = {}                              # cell: (absorber material, area share)
     for a, b, t in np.argwhere(mm > 0):
         if (int(R[a, b, t]), int(C[a, b, t])) in body:
             continue
@@ -430,11 +436,12 @@ def conform_drums(raster, materials, drums, pitch: float, sectors: int = 96,
         x0, y0 = d["centre"]
         base = body[tuple(d["site"])]
         ends = [((d["arc_az"] + s * d["arc_half"]) / step) for s in (-1, 1)]
-        if any(abs(e - round(e)) > 1e-6 for e in ends):
-            raise ValueError("the ends of the absorber arc must lie on sector lines: "
-                             f"multiples of {360.0 / sectors:g} degrees")
-        first, width = round(ends[0]), round(ends[1]) - round(ends[0])
-        inside = (np.arange(sectors) - first) % sectors < width
+        ends = [round(e) if abs(e - round(e)) < 1e-6 else e for e in ends]
+        # share of every sector that the arc covers; it may pass the x axis
+        first = math.floor(ends[0])
+        j = np.arange(first, math.ceil(ends[1]))
+        covered = np.zeros(sectors)
+        np.add.at(covered, j % sectors, np.minimum(j + 1, ends[1]) - np.maximum(j, ends[0]))
         radii, n_abs = _drum_rings(d["inner"], d["outer"], size, absorber_rings)
 
         def ring(rho, every=1):
@@ -451,7 +458,13 @@ def conform_drums(raster, materials, drums, pitch: float, sectors: int = 96,
                 else:
                     out = [outer[2 * j], outer[2 * j + 1], outer[(2 * j + 2) % n]]
                 cells.append(tuple([inner[j]] + out + [inner[(j + 1) % m]]))
-                cmat.append(d["absorber_id"] if absorber and inside[j] else base)
+                w = covered[j] if absorber else 0.0
+                if w == 1.0 and not blend:
+                    cmat.append(d["absorber_id"])
+                    continue
+                if w > 0.0:
+                    share[len(cmat)] = (d["absorber_id"], w)
+                cmat.append(base)
 
         rim = scale * radii[-1]
         rings = [ring(rim + (side - rim) * i / gap_rings) for i in range(gap_rings + 1)]
@@ -478,8 +491,113 @@ def conform_drums(raster, materials, drums, pitch: float, sectors: int = 96,
     near = cKDTree([raster.cell_centroid(*c) for c in active]).query(mesh.centroid[kept:])[1]
     a, b, t = active[near].T
     parent = np.concatenate([np.array(parent, dtype=np.int64), (a * mm.shape[1] + b) * 2 + t])
+    mix = weight = None
+    if share or blend:
+        mix, weight = np.full(len(cmat), -1, dtype=np.int64), np.zeros(len(cmat))
+        for c, (m, w) in share.items():
+            mix[c], weight[c] = m, w
     return TriMeshProblem(mesh=mesh, cell_material=np.array(cmat, dtype=np.int64),
                           materials=list(materials), alpha_boundary=_VACUUM_ALPHA,
-                          mix_material=None, mix_weight=None,
+                          mix_material=mix, mix_weight=weight,
                           refine=int(refine) if refine is not None else -1, levels=0,
                           parent=parent, drums=[dict(d) for d in drums])
+
+
+def correct_absorber(problem, gap_limit=None):
+    """``problem`` of :func:`conform_drums` with materials that make its absorber and
+    the space around its drums right for the mesh. Without them small rotations carry
+    errors of up to several hundred pcm (HP-MR, 11 groups).
+
+    - **Ends of the arc.** A cell that an end crosses holds the share w of absorber. Spread
+      evenly it absorbs too much; it counts as f = w / (1 + Sa l (1 - w)), with l twice the
+      absorber's thickness, the mean chord of a layer. Every method.
+    - **Absorber cells in diffusion, SP_N and SDP_N.** With D = 0.001 cm the half cell d / D
+      between a cell's centre and its face hides the absorber, the more the thicker the
+      ring. D becomes D x / tanh(x), x = d sqrt(Sr / D), which is exact for the
+      exponential flux of a uniform layer and D itself on a fine mesh. S_N does not use D.
+    - **Space around the drums** (``outside_id``), for diffusion, SP_N and SDP_N: D at most
+      ``gap_limit`` (cm), never below the drum body's. In air D is 30 to 160 cm and the gap a
+      short circuit around the drum. None: as it is.
+
+    Returns a new problem without ``mix_material``: the mixed cells have materials of their
+    own, which depend on the drum angle. ``material_slot`` names the material each one stands
+    for, the drum body for the mixed cells.
+    """
+    import copy
+
+    if not problem.drums or any(problem.drums[0][k] != d[k] for d in problem.drums
+                                for k in ("inner", "outer", "absorber_id")):
+        raise ValueError("correct_absorber needs drums with the same absorber")
+    drum, mesh = problem.drums[0], problem.mesh
+    absorber, chord = drum["absorber_id"], 2.0 * (drum["outer"] - drum["inner"])
+    materials, cells = list(problem.materials), np.array(problem.cell_material)
+    slot = list(range(len(materials))) if problem.material_slot is None else list(problem.material_slot)
+    centres = np.array([d["centre"] for d in problem.drums], dtype=float)
+    nearest = np.min(np.hypot(*(mesh.centroid[:, None] - centres[None]).transpose(2, 0, 1)), axis=1)
+
+    dark = {absorber}
+    if problem.mix_weight is not None:
+        weight, mix, known = np.asarray(problem.mix_weight), np.asarray(problem.mix_material), {}
+        for c in np.flatnonzero((mix >= 0) & (weight > 0.0)):
+            key = (int(cells[c]), round(float(weight[c]), 12))
+            if key not in known:
+                known[key] = absorber if key[1] == 1.0 else len(materials)
+                if key[1] < 1.0:
+                    materials.append(_shielded(materials[key[0]], materials[absorber], key[1], chord))
+                    slot.append(slot[key[0]])
+                    dark.add(known[key])
+            cells[c] = known[key]
+
+    # distance from every absorber cell's centre to its nearest face
+    half = np.full(mesh.n_cells, np.inf)
+    inside = np.isin(cells, list(dark))
+    for (i, j, *_), n, x in zip(mesh.faces, mesh.face_normal, mesh.face_center):
+        for c in (i, j):
+            if inside[c]:
+                half[c] = min(half[c], abs(n @ (x - mesh.centroid[c])))
+    known = {}
+    for c in np.flatnonzero(inside):
+        key = (int(cells[c]), round(float(half[c]), 9))
+        if key not in known:
+            m = materials[key[0]]
+            removal = np.maximum(m.sigma_a, 0.0) + m.sigma_s.sum(axis=1) - np.diag(m.sigma_s)
+            x = np.maximum(key[1] * np.sqrt(removal / m.diffusion), 1e-6)
+            known[key] = len(materials)
+            materials.append(m.replace(diffusion=m.diffusion * x / np.tanh(x), total=m.sigma_t))
+            slot.append(slot[key[0]])
+        cells[c] = known[key]
+
+    outside = {d.get("outside_id") for d in problem.drums} - {None}
+    if gap_limit is not None and outside:
+        body = np.max([materials[i].diffusion for i in
+                       {int(problem.cell_material[np.argmin(np.hypot(*(mesh.centroid - c).T))]) for c in centres}], axis=0)
+        for i in outside:
+            m = materials[i]
+            around = (cells == i) & (nearest < drum["pitch"] / math.sqrt(3.0))
+            cells[around] = len(materials)
+            materials.append(m.replace(diffusion=np.minimum(m.diffusion, np.maximum(gap_limit, body)),
+                                       total=m.sigma_t))
+            slot.append(slot[i])
+    out = copy.copy(problem)
+    out.materials, out.cell_material, out.mix_material, out.mix_weight = materials, cells, None, None
+    out.material_slot = np.array(slot, dtype=np.int64)
+    return out
+
+
+def _shielded(body, absorber, w, chord):
+    """A cell with the share w of absorber behind its own surface: see
+    :func:`correct_absorber`."""
+    from .blend import blend_material
+    plain = blend_material(body, absorber, w)
+    sigma = np.maximum(absorber.sigma_a, 0.0)
+    counted = 1.0 / (1.0 + sigma * chord * (1.0 - w))
+
+    def cell(of_body, of_absorber):
+        """The blend of a total or transport cross section with that part of the absorption;
+        some data give an absorber less of it than its absorption."""
+        rest = np.maximum(of_absorber - sigma, 0.0)
+        return (1.0 - w) * of_body + w * (rest + counted * np.minimum(sigma, of_absorber))
+    transport = cell(1.0 / (3.0 * body.diffusion), 1.0 / (3.0 * absorber.diffusion))
+    return plain.replace(diffusion=1.0 / (3.0 * transport), total=cell(body.sigma_t, absorber.sigma_t),
+                         sigma_a=(1.0 - w) * body.sigma_a + w * (absorber.sigma_a - sigma + counted * sigma),
+                         name=f"{w:.4f}*{absorber.name}, shielded")

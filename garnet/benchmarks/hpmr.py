@@ -507,7 +507,7 @@ def _add_drum_rims(raster, mmap, mats, absorber_fraction, slot=None):
 
 @dataclass
 class HpmrMeshProblem(TriMeshProblem):
-    """A 2-D HP-MR on an unstructured (locally refined) triangular mesh: a
+    """An HP-MR on an unstructured mesh, 2-D or extruded (:func:`_extruded_mesh_problem`): a
     :class:`garnet.drum_mesh.TriMeshProblem` that also records the drum
     angles. cell_material is the base material of each cell; with the
     volume-mixed absorber, drum cells carry ``mix_material = DRUM_ABSORBER`` and
@@ -521,13 +521,76 @@ class HpmrMeshProblem(TriMeshProblem):
     kinetics: object = None
     pins: object = None
 
-    #: No axial leakage in a plane.
-    axial_diffusion_limit = None
+    #: (G, n_cells) on an extruded core, as :attr:`HpmrProblem.axial_diffusion_limit`; None in a plane.
+    axial_diffusion_limit: np.ndarray = None
+    #: Layers over the height; None in a plane. Cells are numbered layer by layer from the bottom.
+    layers: int = None
+    #: drum angles -> the problem with them, set by :func:`~garnet.benchmarks.hpmr_problem`
+    rebuild: object = None
+
+    def turned(self, drums) -> "HpmrMeshProblem":
+        """This core with the drums at other angles (degrees), on the same mesh object.
+        Materials and maps are new ones: the corrections of the arc mesh depend on the
+        angle, and a transient takes both (:func:`~garnet.benchmarks.hpmr_thermal.hpmr_drum_ramp`)."""
+        if self.rebuild is None:
+            raise ValueError("only a problem of hpmr_problem or hpmr_core can turn its drums")
+        return self.rebuild(drums, self.mesh)
 
     def to_model(self):
-        """As :meth:`garnet.drum_mesh.TriMeshProblem.to_model`, with the kinetics."""
+        """As :meth:`garnet.drum_mesh.TriMeshProblem.to_model`, with the kinetics and the
+        axial diffusion limits."""
         out = super().to_model()
+        out.axial_diffusion_limit = self.axial_diffusion_limit
         return out if self.kinetics is None else out.set_kinetics(self.kinetics)
+
+
+def _extruded_mesh_problem(plane: HpmrMeshProblem, layers: int, materials: list,
+                           geometry: str = DEFAULT_GEOMETRY, mesh=None) -> HpmrMeshProblem:
+    """The 2-D core ``plane`` in ``layers`` equal layers over 200 cm, as :func:`_extruded_problem`:
+    160 cm of fuel between 20 cm reflectors, drums and their arcs over the full height, vacuum
+    outside. ``plane`` was built with the 3-D list ``materials``; the published core gets the
+    axial diffusion limits of :func:`hpmr_axial_diffusion_limit`. ``mesh``: the extruded mesh, if
+    it is there already.
+    """
+    from dataclasses import replace as replaced
+
+    from ..mesh import extrude_mesh
+    if layers % 10 != 0:
+        raise ValueError("layers must be a multiple of 10 so layer boundaries "
+                         "align with the 20 cm axial reflectors")
+    published, n = _is_published(geometry), plane.mesh.n_cells
+    slot = (np.arange(len(plane.materials)) if plane.material_slot is None
+            else np.array(plane.material_slot))
+    stands_for = slot[plane.cell_material]
+    middle = (np.arange(layers) + 0.5) * TOTAL_HEIGHT / layers
+    cells = np.tile(plane.cell_material, (layers, 1))
+    fuel = stands_for == FUEL
+    lower = middle < AXIAL_REFLECTOR_HEIGHT
+    upper = middle > TOTAL_HEIGHT - AXIAL_REFLECTOR_HEIGHT
+    limit = None
+    if published:
+        cells[np.ix_(lower, fuel)] = AXIAL_REFLECTOR
+        cells[np.ix_(upper, fuel)] = UPPER_REFLECTOR
+        slot[UPPER_REFLECTOR] = AXIAL_REFLECTOR
+        rims = [] if plane.drum_rims is None else list(plane.drum_rims.outside_share)
+        centre = (stands_for == CENTRAL) & (np.hypot(*plane.mesh.centroid.T) < PITCH / math.sqrt(3.0))
+        around = ((stands_for == CENTRAL) | np.isin(plane.cell_material, rims)) & ~centre
+        body = np.asarray(materials[DRUM_BE].diffusion, dtype=float)
+        limit = np.full((body.size, n), np.inf)
+        limit[:, centre] = CENTRAL_AXIAL_LIMIT
+        limit[:, around] = np.maximum(GAP_AXIAL_LIMIT, body)[:, None]
+        limit = np.tile(limit, (1, layers))
+    else:
+        cells[np.ix_(lower | upper, fuel | (stands_for == CENTRAL))] = AXIAL_REFLECTOR
+
+    def tile(a):
+        return None if a is None else np.tile(a, layers)
+    if mesh is None:
+        mesh = extrude_mesh(plane.mesh, np.linspace(0.0, TOTAL_HEIGHT, layers + 1))
+    return replaced(plane, mesh=mesh,
+                    cell_material=cells.ravel(), mix_material=tile(plane.mix_material),
+                    mix_weight=tile(plane.mix_weight), parent=tile(plane.parent), material_slot=slot,
+                    axial_diffusion_limit=limit, layers=layers)
 
 
 def hpmr_drum_specs(drum_angle_deg, geometry: str = DEFAULT_GEOMETRY) -> list:
@@ -576,10 +639,16 @@ def _local_problem(refine: int = 3, drum_angle_deg=0.0, levels: int = 1,
 
 def _conforming_problem(refine: int = 8, drum_angle_deg=0.0, materials=None,
                             core=None, geometry: str = DEFAULT_GEOMETRY,
+                            corrected: bool = True,
                             **drum_mesh) -> HpmrMeshProblem:
-    """2-D HP-MR whose drum hexagons are meshed along the B4C arc: every cell is
-    pure absorber or pure beryllium (:func:`garnet.drum_mesh.conform_drums`,
-    which takes ``sectors``, ``absorber_rings`` ...). For mesh S_N.
+    """2-D HP-MR whose drum hexagons are meshed along the B4C arc: only the cells at the
+    arc's ends are mixed, none at angles on sector lines (:func:`garnet.drum_mesh.conform_drums`,
+    which takes ``sectors``, ``absorber_rings`` ...).
+
+    corrected : the materials of :func:`garnet.drum_mesh.correct_absorber`, with
+        :data:`GAP_AXIAL_LIMIT` in the air around the drums. False: the plain ones, with the
+        linear mix at the arc's ends; also the default with ``blend=True``, whose material map
+        stays the same as the drums turn.
 
     core : a problem of :func:`~garnet.benchmarks.hpmr_core_pins.build_hpmr2d_pins`,
         whose cells outside the drums, materials and angles are used; ``refine`` and
@@ -604,8 +673,11 @@ def _conforming_problem(refine: int = 8, drum_angle_deg=0.0, materials=None,
         angles = np.broadcast_to(np.asarray(drum_angle_deg, dtype=float), (len(_DRUM_SITES),))
         mats = _placeholder_materials(geometry=geometry) if materials is None else list(materials)
         raster = hpmr_raster(refine, angles, paint_absorber=False)
+    from ..drum_mesh import correct_absorber
     q = conform_drums(raster, mats, hpmr_drum_specs(angles, geometry), PITCH, refine=refine,
                       **drum_mesh)
+    if corrected and not drum_mesh.get("blend"):
+        q = correct_absorber(q, gap_limit=GAP_AXIAL_LIMIT)
     return HpmrMeshProblem(**{f: getattr(q, f) for f in q.__dataclass_fields__},
                            drum_angle_deg=np.array(angles))
 
@@ -1018,6 +1090,23 @@ def hpmr_transport_mask(problem: HpmrProblem, region: str = "drum") -> np.ndarra
     return mask & (mmap > 0)                        # never mark excised void cells
 
 
+def _materials_3d(materials, geometry) -> list:
+    """The 3-D material list, with the upper reflector of the published core as its last entry."""
+    published = _is_published(geometry)
+    mats = (_placeholder_materials(three_d=True, geometry=geometry) if materials is None
+            else list(materials))
+    n = len(MATERIAL_NAMES_3D)
+    if len(mats) != n and not (published and len(mats) == n + 1):
+        raise ValueError(f"expected {n} materials "
+                         f"({', '.join(MATERIAL_NAMES_3D)}), got {len(mats)}")
+    if published and len(mats) == n:
+        axial = mats[AXIAL_REFLECTOR]                  # its own name: regions go by name
+        name = axial.name or "axial_reflector"
+        mats.append(replace(axial, name=name.replace("axial", "upper") if "axial" in name
+                            else name + "-upper"))
+    return mats
+
+
 def _extruded_problem(refine: int = 4, nz: int = 20, drum_angle_deg=0.0,
                  materials: list | None = None,
                  absorber: str = "raster", samples: int = 10,
@@ -1060,17 +1149,7 @@ def _extruded_problem(refine: int = 4, nz: int = 20, drum_angle_deg=0.0,
     angles = np.broadcast_to(np.asarray(drum_angle_deg, dtype=float),
                              (len(_DRUM_SITES),))
     published, slot = _is_published(geometry), None
-    mats = (_placeholder_materials(three_d=True, geometry=geometry) if materials is None
-            else list(materials))
-    n = len(MATERIAL_NAMES_3D)
-    if len(mats) != n and not (published and len(mats) == n + 1):
-        raise ValueError(f"expected {n} materials "
-                         f"({', '.join(MATERIAL_NAMES_3D)}), got {len(mats)}")
-    if published and len(mats) == n:
-        axial = mats[AXIAL_REFLECTOR]                  # its own name: regions go by name
-        name = axial.name or "axial_reflector"
-        mats.append(replace(axial, name=name.replace("axial", "upper") if "axial" in name
-                            else name + "-upper"))
+    mats = _materials_3d(materials, geometry)
     raster, mmap, mats, mix_material, mix_weight, rims = _radial_core(
         refine, angles, mats, absorber, geometry)
     if published:

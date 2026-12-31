@@ -256,36 +256,56 @@ discontinuity factors, tables in drum angle) see `garnet.equivalence` and the
 model API guide. The absorber area fraction of
 each triangle is computed exactly.
 
-**Method for drum worths.** Diffusion, SP_N and SDP_N without SPH factors
-underestimate the drum worth of the 3-D HP-MR: next to a near-black absorber the
-flux is too anisotropic for them. Against S_N on the same mesh (11 groups,
-published geometry, axial diffusion limits, refine 4 to 16, 2026-12-31) diffusion
-is 7 to 15 % low, SP3 11 to 19 %, SDP1 14 % (refine 8); 2D/1D is within about
-1 %. With the drums in, diffusion also gives the assemblies beside them up to 20 % too much
-power. Use S_N or 2D/1D for drum worths, or diffusion with SPH factors where
-they exist (2-D). Close agreement of plain diffusion without the axial limits is a cancellation
-of errors: its k is then 3400 pcm low.
+**Method for drum worths.** What limits diffusion and SP_N here is first of all the mesh.
+3-D HP-MR, drums in to drums out, 11 groups, published geometry with its axial
+diffusion limits, refine 4 with 20 layers (2026-12-31):
 
-**Mesh for worth curves and drum transients: refine ≥ 12 in the drum cells.**
-The exact area fraction keeps the absorber area right, but each cell the arc
-cuts holds a linear volume mix of the near-black absorber, which misses its
-self-shielding. How much is missed depends on how the arc sits in the cut
-cells, so `k` carries an angular ripple as the drum turns. On the 2-D HP-MR
-core (polar drums) the ripple, RMS / max, is 25 / 57 pcm at refine 4,
-18 / 50 at refine 6, 12 / 32 at refine 8 and 1.8 / 4.7 pcm at refine 12
-(2026-12-04). It grows with absorber strength. Flux-weighted mixing only
-halves it. For drum-worth curves, differential worths and drum transients,
-use refine ≥ 12. Below that, a transient that rotates the drums sees the
-ripple as a spurious reactivity oscillation. For steady solves at given drum
-angles the drum band alone can be refined instead, with
-`lattice.build_mesh(levels=...)` so that `refine * 2**levels >= 12` (for
-example refine 6 with `levels=1`, or refine 4 with `levels=2`; this gives the
-same drum-cell size, but its ripple was not measured separately). The drum-band mesh is a 2-D, vacuum-bounded `MeshModel`
-(`build_mesh(...).to_model()`) with the drums fixed at their current angles,
-so it serves steady solves and fixed-drum transients at one angle each:
-`drum_worth`, `critical_angle`, drum-rotation transients (`state_at`), 3-D
-lattices and the SP_N/S_N methods run on the raster, where only a higher
-`refine` reduces the ripple.
+| Method | Standard mesh | Drums meshed along the arc |
+|---|---|---|
+| 2D/1D (reference) | 10064 pcm | 9993 pcm |
+| diffusion | 8441 pcm | 9813 pcm |
+| SP3 | 8106 pcm | 9459 pcm (48 sectors) |
+
+On the standard mesh they are 7 to 19 % low at refine 4 to 16, without converging,
+because their B4C cells hide the absorber. Along the arc diffusion is 2 % low and SP3 5 %,
+and from 90 to 91 degrees diffusion gives 100 pcm and 2D/1D 99. So take
+`hpmr_core(..., mesh="conforming")` for drum worths with diffusion or SP_N, S_N or 2D/1D on
+either mesh, or diffusion with SPH factors where they exist (2-D). With the drums in,
+diffusion on the standard mesh also gives the assemblies beside them up to 20 % too much
+power; along the arc this has not been compared yet. Without the axial limits the worth of
+plain diffusion comes close by a cancellation of errors: its k is then 3400 pcm low.
+
+**Mesh for worth curves, small rotations and drum transients: mesh the drums along
+the arc.** On the standard mesh a cell that the arc cuts holds an even mix of absorber
+and drum body. A little B4C spread over a cell absorbs too much; in diffusion a cell full
+of B4C absorbs too little, because its tiny D hides it. Both errors change as the drum
+turns, so `k` ripples with the angle. Largest deviation from a smooth curve between 88 and
+95 degrees, 2-D HP-MR, 11 groups (2026-12-31):
+
+| Mesh | Diffusion | S_N |
+|---|---|---|
+| standard, refine 4 / 6 / 8 / 12 | 467 / 228 / 272 / 201 pcm | - / - / 54 / 40 pcm |
+| along the arc, 96 sectors, between sector lines | 16 pcm | 21 pcm |
+
+A finer standard mesh does not cure it. (The 57 to 4.7 pcm quoted here before were for two
+groups in steps of 15 degrees.) The slope is about 75 pcm per degree.
+
+```python
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr_thermal import hpmr_drum_ramp, hpmr_drum_worth
+
+core = hpmr_problem(4, drums=90.0, mesh="conforming", sectors=96, absorber_rings=3)   # layers=20: 3-D
+worth = hpmr_drum_worth(90.0, [90.5, 91.0, 92.0], core=core, method="diffusion")
+ramp = hpmr_drum_ramp(core, angle_from=90.0, angle_to=91.0, t_start=1.0, t_ramp=4.0, n_angles=41)
+result = core.to_model().transient(20.0, 0.05, at=ramp)
+```
+
+`hpmr_drum_ramp` moves in `n_angles` steps: take them small against the reactivity that matters.
+For another hexagonal core, build the mesh with `garnet.drum_mesh.conform_drums` and give it
+the materials of `correct_absorber`. `drum_worth`, `critical_angle` and `state_at` of a
+`HexLattice` run on the standard mesh and carry its ripple, as does
+`lattice.build_mesh(levels=...)`. Comparing methods or time steps on one standard
+mesh stays valid, because they share the error.
 
 ## 3. Run steady and adjoint calculations
 

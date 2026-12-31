@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from garnet import SN, HexLattice, Material
-from garnet.drum_mesh import conform_drums, refine_drum_band
+from garnet.drum_mesh import conform_drums, correct_absorber, refine_drum_band
 
 PITCH, INNER, OUTER, ARC = 12.0, 4.7, 5.7, 90.0
 FUEL = Material(diffusion=[1.3, 0.5], sigma_a=[0.010, 0.085], nu_sigma_f=[0.006, 0.135],
@@ -58,10 +58,81 @@ def test_areas_and_materials(angle, sectors, rings):
 
 
 def test_refusals():
-    with pytest.raises(ValueError, match="sector lines"):
-        _conformed(2, 7.0, sectors=24)
     with pytest.raises(ValueError, match="multiple of 12"):
         _conformed(2, 0.0, sectors=32)
+
+
+@pytest.mark.parametrize("angle", [7.0, 180.3, 359.9])
+def test_any_angle_mixes_only_the_ends_of_the_arc(angle):
+    """24 sectors of 15 degrees: only the two that an end crosses are mixed, one cell per
+    absorber ring. Broken on purpose: covered shares rounded to 0 or 1 leave no mixed cell."""
+    q = _conformed(2, angle, (0, 1), sectors=24, absorber_rings=3)
+    (d,) = q.drums
+    absorber = np.where(q.cell_material == d["absorber_id"], 1.0, q.mix_weight)
+    assert ((absorber > 0) & (absorber < 1)).sum() == 2 * 3
+    area = absorber * q.mesh.area
+    assert area.sum() == pytest.approx(math.radians(ARC) / 2 * (OUTER ** 2 - INNER ** 2), rel=1e-12)
+    x, y = area @ (q.mesh.centroid - d["centre"])
+    turned = math.atan2(y, x) - d["arc_az"]
+    assert abs(math.degrees(math.remainder(turned, 2 * math.pi))) < 0.05
+
+
+def test_blend_keeps_mesh_and_map_while_the_drum_turns():
+    a, b = (_conformed(2, x, (0, 1), sectors=24, absorber_rings=2, blend=True) for x in (0.0, 41.0))
+    assert np.array_equal(a.cell_material, b.cell_material)
+    assert np.array_equal(a.mesh.coords, b.mesh.coords)
+    assert not np.array_equal(a.mix_weight, b.mix_weight)
+    # on sector lines the same core as without it
+    assert _k(a) == pytest.approx(_k(_conformed(2, 0.0, (0, 1), sectors=24, absorber_rings=2)), abs=2e-8)
+
+
+def _diffusion(problem):
+    r = problem.to_model().steady("diffusion", device="cpu", tol_k=1e-9, tol_source=1e-8)
+    assert r.converged
+    return -1e5 / r.k_eff
+
+
+def test_the_absorber_does_not_depend_on_its_rings_in_diffusion():
+    """One ring against 24, drum in the middle of a small core: 970 pcm apart with
+    correct_absorber, 9200 without it (2 rings: 160 and 5400)."""
+    def spread(corrected):
+        a, b = (_conformed(2, 0.0, sectors=48, absorber_rings=n) for n in (1, 24))
+        return abs(_diffusion(corrected(a)) - _diffusion(corrected(b)))
+    plain, right = spread(lambda q: q), spread(correct_absorber)
+    assert right < 0.15 * plain, (right, plain)
+
+
+@pytest.mark.parametrize("method", ["diffusion", "sn"])
+def test_small_rotations_are_smooth(method):
+    """Between two sector lines (24 sectors, 15 degrees) against the parabola through three
+    of them, in pcm: linear mix 1150 off in diffusion and 650 in S_N, corrected 130 and 42."""
+    solve = _diffusion if method == "diffusion" else (lambda q: -1e5 / _k(q))
+    kw = dict(sectors=24, absorber_rings=2)
+    def off(corrected):
+        rho = {a: solve(corrected(_conformed(2, a, (0, 1), **kw))) for a in (75.0, 90.0, 105.0, 94.0, 97.5, 101.0)}
+        line = np.polyfit([-15, 0, 15], [rho[a] for a in (75.0, 90.0, 105.0)], 2)
+        return max(abs(rho[a] - np.polyval(line, a - 90)) for a in (94.0, 97.5, 101.0))
+    plain, right = off(lambda q: q), off(correct_absorber)
+    assert right < 0.2 * plain, (right, plain)
+
+
+def test_correct_absorber_leaves_transport_alone_on_sector_lines():
+    """S_N reads no diffusion coefficient: the same k. The gap's limit holds around the drum
+    only, not in the same material elsewhere."""
+    q = _conformed(2, 15.0, (0, 1), sectors=24, absorber_rings=2)
+    fixed = correct_absorber(q)
+    assert _k(fixed) == pytest.approx(_k(q), abs=2e-8)
+    assert np.array_equal(fixed.material_slot[fixed.cell_material], q.cell_material)
+    from garnet.benchmarks import hpmr_problem
+    from garnet.benchmarks.hpmr import CENTRAL, GAP_AXIAL_LIMIT
+    core = hpmr_problem(2, mesh="conforming", sectors=24, absorber_rings=2)
+    air = core.material_slot[core.cell_material] == CENTRAL
+    D = np.array([m.diffusion[5] for m in core.materials])[core.cell_material]
+    middle = np.hypot(*core.mesh.centroid.T) < 16.0
+    assert (D[air & ~middle] <= GAP_AXIAL_LIMIT + 1e-12).all() and (air & ~middle).sum() > 200
+    assert (D[air & middle] > 30.0).all()
+    plain = hpmr_problem(2, mesh="conforming", sectors=24, absorber_rings=2, corrected=False)
+    assert plain.material_slot is None and len(plain.materials) == 6
 
 
 def test_symmetry_of_the_core():
@@ -97,7 +168,7 @@ def test_hpmr_problem():
                            absorber_rings=2),
               hpmr_problem(4, drums=angles, pins=True, mesh="conforming", sectors=48,
                            absorber_rings=2)):
-        arcs = q.mesh.area[q.cell_material == DRUM_ABSORBER].sum()
+        arcs = q.mesh.area[q.material_slot[q.cell_material] == DRUM_ABSORBER].sum()
         assert arcs == pytest.approx(12 * math.pi / 4 * (DRUM_RADIUS ** 2 - DRUM_ABSORBER_INNER ** 2))
         assert q.refine == 4 and len(q.drums) == 12
     fissile = np.array([m.nu_sigma_f.sum() > 0 for m in q.materials])[q.cell_material]
