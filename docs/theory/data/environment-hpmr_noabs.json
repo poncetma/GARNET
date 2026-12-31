@@ -1,0 +1,8 @@
+{
+ "host": "gpu003",
+ "machine": "aarch64",
+ "python": "3.13.7",
+ "numpy": "2.3.2",
+ "processor": "aarch64",
+ "date": "2026-12-31"
+}

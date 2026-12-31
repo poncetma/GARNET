@@ -1,7 +1,7 @@
 """Temperature feedback, power edit and the coupled neutronics/thermal fixed
 point: exact limits, convergence histories, conservation and transients.
 
-    OMP_NUM_THREADS=1 PYTHONPATH=../../../.. python run_cases.py      # ~5 min on CPU
+    OMP_NUM_THREADS=1 PYTHONPATH=../../../.. python run_cases.py      # ~1 min on CPU
 
 Covers tests/verification/test_feedback.py, test_feedback_mixed_cells.py,
 test_thermal_mixed_cells.py, test_coupling.py, test_coupling_convergence.py,
@@ -171,8 +171,7 @@ with vv.Timer() as t:
     plain = TransientSolver(p.grid, pa, p.kinetics, bc=p.bc, active=p.active, mask_bc=p.mask_bc,
                             mix_material=p.mix_material, mix_weight=p.mix_weight,
                             group_operator=TriGroupOperator, eig_solver=ctxi.solver_cls, precond_degree=1,
-                            device="cpu").solve(t_end=0.5, dt=0.05, initial_steady=cpl.steady.neutronics,
-                                                linsolve_kwargs={"check_every": 4})
+                            device="cpu").solve(t_end=0.5, dt=0.05, initial_steady=cpl.steady.neutronics)
 tr["no_feedback"] = dict(times=cpl.times.tolist(), coupled=cpl.power.tolist(), plain=list(map(float, plain.power)),
                          max_rel_diff=float(np.max(np.abs(cpl.power - np.asarray(plain.power)) / np.asarray(plain.power))),
                          seconds=t.s)

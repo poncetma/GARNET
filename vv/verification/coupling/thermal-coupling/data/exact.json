@@ -1,12 +1,12 @@
 {
  "provenance": {
-  "date": "2026-12-04T09:14:29",
-  "commit": "eedab93",
-  "branch": "main",
+  "date": "2026-12-31T19:55:08",
+  "commit": "677f510",
+  "branch": "unify",
   "host": "PC15901",
   "cpu": "x86_64",
   "python": "3.12.3",
-  "numpy": "2.5.5",
+  "numpy": "2.6.0",
   "scipy": "1.18.1",
   "threads": "1"
  },
@@ -69,40 +69,40 @@
   },
   {
    "name": "HP-MR fixed point: energy-balance residual",
-   "value": 2.6017005438916383e-13,
+   "value": 1.713578967610374e-13,
    "ref": 0.0,
-   "diff": 2.6017005438916383e-13,
+   "diff": 1.713578967610374e-13,
    "tol": 1e-10,
    "kind": "abs"
   },
   {
    "name": "HP-MR: Picard / relaxed / Anderson, cold / warm: spread in $k$",
-   "value": 1.8171464333249787e-11,
+   "value": 1.0891731960782636e-11,
    "ref": 0.0,
-   "diff": 1.8171464333249787e-11,
+   "diff": 1.0891731960782636e-11,
    "tol": 2e-08,
    "kind": "abs"
   },
   {
    "name": "HP-MR: zero feedback, coupled $k$ = isothermal $k$",
-   "value": 1.028364343431129,
-   "ref": 1.028364343431129,
+   "value": 1.0277765786507247,
+   "ref": 1.0277765786507247,
    "diff": 0.0,
    "tol": 2e-08,
    "kind": "abs"
   },
   {
    "name": "HP-MR: zero power, energy-balance residual",
-   "value": 5.710525771669674e-12,
+   "value": 5.934699625233941e-12,
    "ref": 0.0,
-   "diff": 5.710525771669674e-12,
+   "diff": 5.934699625233941e-12,
    "tol": 1e-10,
    "kind": "abs"
   },
   {
    "name": "HP-MR: zero power, $k$ = $k(T)$ uncoupled",
-   "value": 1.0294231604784394,
-   "ref": 1.0294231604784394,
+   "value": 1.0288372544186506,
+   "ref": 1.0288372544186506,
    "diff": 0.0,
    "tol": 2e-08,
    "kind": "abs"
@@ -133,9 +133,9 @@
   },
   {
    "name": "slab: power edit with expansion vs independent edit (rel.)",
-   "value": 3.25104616852353e-16,
+   "value": 3.251046168540002e-16,
    "ref": 0.0,
-   "diff": 3.25104616852353e-16,
+   "diff": 3.251046168540002e-16,
    "tol": 1e-10,
    "kind": "abs"
   }

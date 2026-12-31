@@ -6,7 +6,7 @@
 \title{\textbf{Temperature Feedback and Neutronics--Thermal Coupling}\\
 \large Exact limits, fixed-point convergence, conservation and coupled transients}
 \author{\garnet{} V\&V report}
-\date{4 December 2026}
+\date{31 December 2026}
 
 \begin{document}
 \sloppy
@@ -35,11 +35,11 @@
   thermal mass). On the real thermal mass the fuel heats by only \dTreal{}~K
   in 3~s. Thermal sub-stepping from 0.05 to 0.5~s moves $P(2\,{\rm s})$ by
   at most \subDev.
-\item \textbf{Caveat}: the feedback test problem (\code{test\_feedback.py}) has
-  $k = 0.0175$. It is a $120\times120\times1$~cm slab with vacuum on the 1~cm
-  $z$ faces, so its pcm/K values (Doppler $-6.4$, expansion $-935$~pcm/K) have
-  no physical meaning. Only the relations between them (sign, linearity,
-  additivity, calibration) are tested.
+\item \textbf{Core}: the HP-MR cases use the published geometry since
+  31~December 2026 (air around the drums, central channel). Against the former
+  core the coupled $k$ is 59~pcm lower and the peak temperature 11~K lower;
+  iteration counts and all relations are the same. The cases test the coupling:
+  2~groups, 2-D, a coarse mesh whose drum worth is not converged.
 \end{itemize}
 
 \section{Exact identities}
@@ -48,8 +48,8 @@
 
 \section{Steady coupled fixed point (HP-MR 2D)}
 
-Problem: \code{build\_hpmr2d(refine=3, drum\_angle\_deg=180, absorber="polar")},
-2 groups, with \code{build\_hpmr\_coupling} (heat-pipe sinks, Doppler feedback,
+Problem: \code{hpmr\_problem(3, drums=180, data="placeholder")}, the published
+core with 2 groups, with \code{build\_hpmr\_coupling} (heat-pipe sinks, Doppler feedback,
 conduction with an ambient vessel boundary); \code{tol}~$=10^{-9}$.
 
 \tablefile{steady.tex}
@@ -112,15 +112,13 @@ Thermal sub-stepping (withdrawal to 154$^\circ$, 2~s):
 \section*{Review notes}
 
 \begin{itemize}
-\item \textbf{Non-physical feedback test problem.} \code{test\_feedback.py}
-  solves a $120\times120\times1$~cm slab with \code{bc="vacuum"} on every face,
-  including the 1~cm $z$ faces: $k = 0.0175$. Its pcm/K values are therefore
-  57 times larger than they would be near criticality. Sign, linearity and
-  additivity are still valid relations, but a near-critical problem (reflective
-  $z$) would make the numbers meaningful.
+\item \textbf{Feedback test problem: replaced (resolved).} \code{test\_feedback.py}
+  used a slab with vacuum on its 1~cm $z$ faces, $k = 0.0175$. It is now a
+  50~cm square core with $k = 1.00237$, so the pcm/K values above are of the size
+  of a real core's.
 \item \textbf{Loose tolerances.} Doppler/expansion additivity is asserted to
-  5\%; the measured cross term is $10^{-7}$ of the total. Linearity is asserted
-  to 2\% and holds to $8\times10^{-6}$. These tests would still pass with a
+  5\%; the measured cross term is $4\times10^{-6}$ of the total. Linearity is asserted
+  to 2\% and holds to $1.2\times10^{-5}$. These tests would still pass with a
   sizeable error.
 \item \textbf{Hold test docstring.} \code{test\_coupled\_transient\_holds\_the\_steady\_state}
   quotes a $2\times10^{-9}$ round-off envelope. On this CPU the power stays at
@@ -131,7 +129,7 @@ Thermal sub-stepping (withdrawal to 154$^\circ$, 2~s):
 \section*{Reproducibility}
 
 Data computed on \runDate{} at commit \code{\runCommit} (CPU, one thread,
-about 5 minutes). From this directory: \code{make data} reruns the cases,
+about 1 minute). From this directory: \code{make data} reruns the cases,
 \code{make} rebuilds the figures, tables and this PDF from \code{data/}. The
 problems are imported from the tests themselves. Tests covered:
 \code{tests/verification/test\_feedback.py}, \code{test\_feedback\_mixed\_cells.py},

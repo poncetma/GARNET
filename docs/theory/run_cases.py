@@ -290,40 +290,44 @@ def study_twigl():
     save("twigl", dict(k_ref=K_REFERENCE, static=static, transient=transient))
 
 
-def study_hpmr():
-    """2-D HP-MR, 11-group ENDF/B-VIII.0 (flat-flux assembly homogenization)."""
-    from garnet.benchmarks import hpmr_problem
-    from garnet.benchmarks.hpmr_thermal import hpmr_endfb8_builtin
-    mats = hpmr_endfb8_builtin()
-    angles = (0, 30, 60, 90, 120, 150, 180)
-    out = {}
-    for refine in (4, 8, 16):
-        rows = []
-        for a in angles:
-            p = hpmr_problem(refine, drums=float(a), data=mats or "placeholder")
-            r = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map, bc=p.bc,
-                                        active=p.active, mask_bc=p.mask_bc,
-                                        mix_material=p.mix_material, mix_weight=p.mix_weight,
-                                        device="cpu").solve(**TOL)
-            assert r.converged
-            rows.append(dict(angle=a, k=float(r.k_eff), outers=int(r.outer_iterations),
-                             inners=int(r.inner_iterations), seconds=float(r.solve_seconds),
-                             cells=int(p.active.sum())))
-        out[str(refine)] = rows
-    save("hpmr", dict(groups=11, rows=out))
-
-
-def _hpmr_k(refine, angle, mats):
-    from garnet.benchmarks import hpmr_problem
-    p = hpmr_problem(refine, drums=float(angle), data=mats or "placeholder")
-    r = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map, bc=p.bc,
-                                active=p.active, mask_bc=p.mask_bc,
-                                mix_material=p.mix_material, mix_weight=p.mix_weight,
-                                device=os.environ.get("GARNET_THEORY_DEVICE", "cpu")).solve(**TOL)
+def _hpmr_solve(refine, angle, method="diffusion", data="endfb8", **mesh):
+    """One eigenvalue solve of the 2-D HP-MR (published geometry, 11 groups)."""
+    from garnet import SN
+    from garnet.benchmarks import hpmr_core
+    core = hpmr_core(refine, drums=float(angle), data=data, **mesh)
+    extra = dict(transport=SN(n_polar=2, n_azi=12)) if method == "sn" else {}
+    # 1e-8: k to 0.01 pcm, against mesh effects of tens of pcm
+    r = core.steady(method, device=os.environ.get("GARNET_THEORY_DEVICE", "cpu"), tol_k=1e-8,
+                    tol_source=1e-7, **extra)
     assert r.converged
-    return dict(refine=refine, angle=angle, device=r.device, k=float(r.k_eff), outers=int(r.outer_iterations),
-                inners=int(r.inner_iterations), seconds=float(r.solve_seconds),
-                cells=int(p.active.sum()))
+    cells = core.mesh.n_cells if mesh.get("mesh") else int(core.active.sum())
+    return dict(refine=refine, angle=angle, method=method, mesh=mesh, k=float(r.k_eff), device=r.device,
+                outers=int(r.outer_iterations), inners=int(r.inner_iterations),
+                seconds=float(r.solve_seconds), cells=cells)
+
+
+ARC = dict(mesh="conforming", sectors=96, absorber_rings=3)
+
+
+def study_hpmr():
+    """2-D HP-MR, 11-group ENDF/B-VIII.0: worth curves on the standard mesh and with the
+    drums meshed along the arc, in diffusion, and S_N on the latter."""
+    angles = (0, 30, 60, 90, 120, 150, 180)
+    curves = {str(r): [_hpmr_solve(r, a) for a in angles] for r in (4, 8, 16)}
+    curves["arc"] = [_hpmr_solve(4, a, **ARC) for a in angles]
+    curves["arc-sn"] = [_hpmr_solve(4, a, "sn", **ARC) for a in angles]
+    save("hpmr", dict(groups=11, rows=curves))
+
+
+def study_hpmr_series():
+    """The end angles against the mesh, and small steps around 90 degrees."""
+    series = [_hpmr_solve(32, a) for a in (0, 180)]
+    for rings in (2, 8):
+        series += [_hpmr_solve(4, a, **{**ARC, "absorber_rings": rings}) for a in (0, 180)]
+    series += [_hpmr_solve(8, a, **ARC) for a in (0, 180)]
+    near = [88, 89, 90, 90.5, 91, 92, 93, 94, 95]
+    steps = {"8": [_hpmr_solve(8, a) for a in near], "arc": [_hpmr_solve(4, a, **ARC) for a in near]}
+    save("hpmr_series", dict(rows=series, steps=steps))
 
 
 def study_hpmr_noabs():
@@ -332,14 +336,7 @@ def study_hpmr_noabs():
     from garnet.benchmarks.hpmr_thermal import hpmr_endfb8_builtin
     mats = list(hpmr_endfb8_builtin())
     mats[DRUM_ABSORBER] = mats[DRUM_BE]
-    save("hpmr_noabs", dict(rows=[_hpmr_k(r, 0, mats) for r in (4, 8, 16, 32)]))
-
-
-def study_hpmr32():
-    """Refinement 32 (0.48 cm triangles) at the two end angles."""
-    from garnet.benchmarks.hpmr_thermal import hpmr_endfb8_builtin
-    mats = hpmr_endfb8_builtin()
-    save("hpmr32", dict(rows=[_hpmr_k(32, a, mats) for a in (0, 180)]))
+    save("hpmr_noabs", dict(rows=[_hpmr_solve(r, 0, data=mats) for r in (4, 8, 16, 32)]))
 
 
 STUDIES = {n[6:]: f for n, f in globals().items() if n.startswith("study_")}

@@ -538,23 +538,18 @@ term; a zeroed feedback is **bit-identical** to no hook at all.
 |---|---|---|
 | mapping is the identity | data crossing preCICE is bit-exact | equal as strings, every iteration |
 | same fixed-point iteration | constant relaxation 0.5 both sides, lockstep | `max\|Δk\| < 1e-10` and peak-temperature agreement < 1e-6 K (asserted) at every one of 33 iterations, 2-D and 3-D; measured 4.9e-13 and 4.9e-10 K (the traces' print precision), recorded in `lockstep.csv` |
-| same fixed point, different accelerator | IQN-ILS vs Anderson | same `k` to < 2e-8; **6 iterations vs 33** for constant relaxation |
+| same fixed point, different accelerator | IQN-ILS vs Anderson | same `k` to < 2e-8; **5 iterations vs 33** for constant relaxation |
 
-Record: 6/6 passed on merlin7 CPU node cn014, 2026-12-04 (job 11858160,
-preCICE 3.5.0). The JUnit file and the participant traces are in
-`vv/verification/coupling/precice-coupling/data/hpmr-20261204/`. Both
-constant-relaxation runs (2-D and 3-D) take 33 coupling iterations and IQN-ILS
-takes 6, all converged to a relative residual of 1e-10 (since 2026-12-30 the power
-to 1e-8: the eigenvalue solve does not repeat it to 1e-10). The internal driver is
-run with `max_iter` equal to the preCICE count, so the equal iteration count in
-the lockstep is a condition of the test, not a result. That record predates
-the stored internal history: since 2026-12-04 the lockstep tests write
-`lockstep.csv` next to the participants' traces (per iteration: `k` of both
-couplings, and the peak of the evaluated temperature and of its conduction
-response on both sides) and the worst differences as JUnit testsuite
-properties. A local run (WSL CPU, the same `envs/precice`, 6/6 in 377 s)
-measured `max|Δk|` 4.9e-13 (2-D) and 4.7e-13 (3-D) and peak temperatures
-within 4.9e-10 K. No GH200 run of this test exists yet.
+Record, on the published HP-MR geometry: 6/6 passed on 2026-12-31 on a merlin7 CPU node
+(job 12803188) and on a GH200 (job 1550759), preCICE 3.5.0. The JUnit files and the
+participants' traces are in
+`vv/verification/coupling/precice-coupling/data/hpmr-20261231/` and
+`hpmr-gh200-20261231/`. Both constant-relaxation runs (2-D and 3-D) take 33 coupling
+iterations and IQN-ILS takes 5, converged to a relative residual of 1e-10 in
+temperature and 1e-8 in power (the eigenvalue solve does not repeat the power to
+1e-10). The internal driver is run with `max_iter` equal to the preCICE count, so the
+equal iteration count in the lockstep is a condition of the test, not a result.
+`lockstep.csv` holds `k` and the peak temperatures of both couplings per iteration.
 
 The lockstep tier is the sharp one. Two different iterations can share a fixed
 point, so agreeing only at convergence proves little; agreeing at *every* step

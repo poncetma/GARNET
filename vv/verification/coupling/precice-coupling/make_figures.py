@@ -1,5 +1,5 @@
 """Tables and figures of the preCICE report, from data/records.json (S_N records,
-stored suite runs) and data/hpmr-20261204/ (first recorded HP-MR pass: junit,
+stored suite runs) and data/hpmr-20261231/ (HP-MR in its published geometry: junit,
 pytest log, participant traces).
 
     MPLCONFIGDIR=/tmp/garnet-matplotlib python make_figures.py
@@ -62,9 +62,9 @@ rows = []
 for r in D["hpmr_suite"]:
     st = ", ".join(sorted({c["status"] for c in r["cases"]})) or "not collected"
     rows.append([esc(r["file"]), r["host"], r["timestamp"][:16].replace("T", " "), st])
-rows.append(["data/hpmr-20261204/junit.xml (job 11858160)", "cn014 (merlin7 CPU)", "2026-12-04 15:42",
+rows.append(["data/hpmr-20261231/junit.xml (job 12803188)", "cn042 (merlin7 CPU)", "2026-12-31 20:11",
              "passed (6/6)"])
-rows.append(["data/hpmr-gh200-20261207/junit.xml (job 639457)", "GH200 (gmerlin7)", "2026-12-07 10:30",
+rows.append(["data/hpmr-gh200-20261231/junit.xml (job 1550759)", "GH200 (gmerlin7)", "2026-12-31 20:13",
              "passed (6/6)"])
 R.table("hpmr_suite.tex", "|l|l|l|l|", ["record", "node", "date", "test\\_coupled\\_precice"], rows)
 
@@ -76,10 +76,10 @@ rows = [["implicit window, no acceleration", f"{a['implicit_iterations']} iterat
 R.table("archived_sn.tex", "|l|p{0.55\\textwidth}|", ["S$_N$ steady case (2026-12-03, CPU)", "archived value"], rows,
         size="\\small")
 
-# ------------------------------------------------------------------ HP-MR record of 2026-12-04
-# Copied from results/precice-hpmr/ (merlin7 cn014, job 11858160, envs/precice, preCICE 3.5.0):
+# ------------------------------------------------------------------ HP-MR record of 2026-12-31
+# From request 0304 (merlin7 cn042, job 12803188, envs/precice, preCICE 3.5.0):
 # junit.xml, the pytest log and the per-test participant traces of the pytest basetemp.
-HP = R.data / "hpmr-20261204"
+HP = R.data / "hpmr-20261231"
 RUNS = [  # (key, label, pytest tmp dir, colour, linestyle)
     ("c2", "2-D, constant relaxation 0.5", "precice_const0", vv.C["blue"], "-"),
     ("q2", "2-D, IQN-ILS", "test_quasi_newton_reaches_the_0", vv.C["red"], "-"),
@@ -98,13 +98,13 @@ def read_conv(p):
     return np.array([[float(x) for x in r[1:4]] for r in rows])
 
 
-hj = R.data.joinpath("hpmr-20261204", "junit.xml").read_text()
+hj = R.data.joinpath("hpmr-20261231", "junit.xml").read_text()
 suite = dict(re.findall(r'(\w+)="([^"]*)"', re.search(r"<testsuite ([^>]*)>", hj).group(1)))
 cases = [dict(name=n, seconds=float(t), status="passed" if body in ("/>", "") else
               ("skipped" if "<skipped" in body else "failed"))
          for n, t, body in re.findall(r'<testcase classname="[^"]*" name="([^"]+)" time="([^"]+)"\s*(/>|>.*?</testcase>)',
                                       hj, re.S)]
-hlog = (HP / "pytest-11858160.log").read_text()
+hlog = (HP / "pytest-12803188.log").read_text()
 hsetup = {c.split("::")[-1]: float(s) for s, c in re.findall(r"([\d.]+)s setup\s+(\S+)", hlog)}
 hcall = {c.split("::")[-1]: float(s) for s, c in re.findall(r"([\d.]+)s call\s+(\S+)", hlog)}
 assert len(cases) == 6 and all(c["status"] == "passed" for c in cases), cases
@@ -168,23 +168,6 @@ rows = [["coupling iterations (neutronics / thermal / preCICE)"] + [f"{len(r['n'
 R.table("hpmr_runs.tex", "|l|r|r|r|",
         ["", "2-D, constant 0.5", "2-D, IQN-ILS", "3-D ($n_z=10$), constant 0.5"], rows, size="\\small")
 
-# docs/coupling.md section 6 against the record
-rows = [["mapping is the identity", "equal as strings, every iteration",
-         f"equal: {T['c2']['exact']}/{nc} (2-D const.), {T['q2']['exact']}/{nq} (IQN-ILS), {T['c3']['exact']}/{n3} (3-D)",
-         "confirmed"],
-        ["same fixed-point iteration (lockstep)", "max $|\\Delta k|$ = 5.0e-13 over all 33 iterations, same count",
-         f"{nc} iterations (2-D) and {n3} (3-D) on both participants; $\\max|\\Delta k|<10^{{-10}}$ asserted and "
-         "passed; the internal $k$ history is not written, so the value 5.0e-13 is not in the record",
-         "count and bound confirmed; value not recorded"],
-        ["same fixed point, different accelerator", "$k$ within 2e-8 (IQN-ILS vs Anderson); 6 iterations vs 33",
-         f"IQN-ILS {nq} iterations, constant relaxation {nc}, both to rel. residual $10^{{-10}}$; "
-         f"2e-8 asserted and passed; final $k$ of IQN-ILS and constant relaxation equal to "
-         f"{'all 12 printed decimals' if dk_cq == 0 else vv.e(dk_cq, 1)}",
-         "confirmed"]]
-RR = ">{\\raggedright\\arraybackslash}"
-R.table("archived_hpmr.tex", f"|{RR}p{{0.16\\textwidth}}|{RR}p{{0.22\\textwidth}}|{RR}p{{0.40\\textwidth}}|{RR}p{{0.14\\textwidth}}|",
-        ["tier", "docs/coupling.md \\S6 (as it stood)", "record 2026-12-04 (job 11858160)", "status"], rows, size="\\small")
-
 R.number("hpmrPassed", f"{sum(c['status'] == 'passed' for c in cases)}/{len(cases)}")
 R.number("hpmrTotal", f"{float(suite['time']):.0f}")
 R.number("hpmrHost", suite["hostname"])
@@ -222,10 +205,10 @@ fig.legend(h, lab, loc="lower center", ncol=3, fontsize=7.5, bbox_to_anchor=(0.5
 fig.tight_layout(rect=(0, 0.03, 1, 1))
 R.save_fig(fig, "hpmr_convergence")
 
-# ------------------------------------------------------------------ HP-MR on a GH200 (2026-12-07)
-# Copied from results/precice-hpmr-gh200/ (gmerlin7, job 639457, envs/precice-aarch64,
+# ------------------------------------------------------------------ HP-MR on a GH200 (2026-12-31)
+# From request 0304 (gmerlin7, job 1550759, envs/precice-aarch64,
 # preCICE 3.5.0 from source, CuPy 13.6; participants and internal driver on device "auto").
-HG = R.data / "hpmr-gh200-20261207"
+HG = R.data / "hpmr-gh200-20261231"
 gj = HG.joinpath("junit.xml").read_text()
 gsuite = dict(re.findall(r'(\w+)="([^"]*)"', re.search(r"<testsuite ([^>]*)>", gj).group(1)))
 gcases = [dict(name=n, seconds=float(t), status="passed" if body in ("/>", "") else
@@ -233,6 +216,7 @@ gcases = [dict(name=n, seconds=float(t), status="passed" if body in ("/>", "") e
           for n, t, body in re.findall(r'<testcase classname="[^"]*" name="([^"]+)" time="([^"]+)"\s*(/>|>.*?</testcase>)',
                                        gj, re.S)]
 assert len(gcases) == 6 and all(c["status"] == "passed" for c in gcases), gcases
+cprops = dict(re.findall(r'<property name="([^"]+)" value="([^"]*)"', hj))
 gprops = dict(re.findall(r'<property name="([^"]+)" value="([^"]*)"', gj))
 G = {}
 for key, label, d, *_ in RUNS:
@@ -240,7 +224,7 @@ for key, label, d, *_ in RUNS:
     G[key] = dict(n=n, k=np.array([float(r["k_eff"]) for r in n]),
                   tmax=np.array([float(r["T_max"]) for r in t]),
                   step_s=float(np.median([float(r["seconds"]) for r in n])))
-rows = [["record", "data/hpmr-20261204 (job 11858160)", "data/hpmr-gh200-20261207 (job 639457)"],
+rows = [["record", "data/hpmr-20261231 (job 12803188)", "data/hpmr-gh200-20261231 (job 1550759)"],
         ["node", f"{suite['hostname']} (merlin7 CPU)", f"{gsuite['hostname']} (GH200)"],
         ["tests passed / pytest time (s)", f"{len(cases)}/{len(cases)} / {float(suite['time']):.0f}",
          f"{len(gcases)}/{len(gcases)} / {float(gsuite['time']):.0f}"]]
@@ -251,10 +235,11 @@ for key, label, *_ in RUNS:
                  f"{g_['k'][-1]:.12f} ({vv.e(abs(g_['k'][-1] - t_['k'][-1]), 1) if g_['k'][-1] != t_['k'][-1] else '0'})"])
     rows.append([f"{label}: neutronics step (s, median)", f"{t_['step_s']:.3f}", f"{g_['step_s']:.3f}"])
 rows.append(["lockstep 2-D / 3-D: max $|\\Delta k|$ preCICE vs internal",
-             "$<10^{-10}$ (asserted)", f"{gprops['lockstep_2d_max_dk']} / {gprops['lockstep_3d_max_dk']}"])
-rows.append(["lockstep 2-D / 3-D: max $|\\Delta T_{\\max}|$ (K, in)", "--",
+             f"{cprops['lockstep_2d_max_dk']} / {cprops['lockstep_3d_max_dk']}", f"{gprops['lockstep_2d_max_dk']} / {gprops['lockstep_3d_max_dk']}"])
+rows.append(["lockstep 2-D / 3-D: max $|\\Delta T_{\\max}|$ (K, in)", f"{cprops['lockstep_2d_max_dTmax_in_K']} / {cprops['lockstep_3d_max_dTmax_in_K']}",
              f"{gprops['lockstep_2d_max_dTmax_in_K']} / {gprops['lockstep_3d_max_dTmax_in_K']}"])
 R.table("hpmr_gh200.tex", "|p{0.42\\textwidth}|r|r|", ["", "merlin7 CPU", "GH200"], rows, size="\\small")
+R.number("cpuLockDk", f"{max(float(cprops['lockstep_2d_max_dk']), float(cprops['lockstep_3d_max_dk'])):.1e}")
 R.number("ghPassed", f"{sum(c['status'] == 'passed' for c in gcases)}/{len(gcases)}")
 R.number("ghTotal", f"{float(gsuite['time']):.0f}")
 R.number("ghHost", gsuite["hostname"])

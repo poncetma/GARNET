@@ -3,13 +3,13 @@
 \hline
 test & participants & junit (s) & fixture (s) &  & what the record shows \\
 \hline
-the mapping across preCICE is exact & 2-D, constant & 18.7 & 18.7 & \pass & power\_max written = read as strings: 33/33 iterations \\
+the mapping across preCICE is exact & 2-D, constant & 8.0 & 8.0 & \pass & power\_max written = read as strings: 33/33 iterations \\
 both participants see the same iteration count & 2-D, constant & 0.0 & -- & \pass & iteration lists equal (33 = 33) \\
-lockstep with the internal driver & 2-D, constant vs internal & 3.2 & -- & \pass & $\max|\Delta k|<10^{-10}$ over 33 iterations (asserted) \\
-the energy balance holds in the external coupling & 2-D, constant & 0.3 & -- & \pass & max balance $2.6\times10^{-13}$; source 12500~W \\
-quasi-Newton reaches the same fixed point & 2-D, IQN-ILS vs internal & 22.8 & -- & \pass & 6 iterations; $k$, $T_{\max}$ vs Anderson(5) within $2\times10^{-8}$, $10^{-4}$~K \\
-lockstep on the extruded core & 3-D, constant vs internal & 68.7 & -- & \pass & $\max|\Delta k|<10^{-10}$ over 33 iterations; mapping exact 33/33 \\
-\textbf{total} (pytest) &  & 137.9 &  & 6/6 &  \\
+lockstep with the internal driver & 2-D, constant vs internal & 4.6 & -- & \pass & $\max|\Delta k|<10^{-10}$ over 33 iterations (asserted) \\
+the energy balance holds in the external coupling & 2-D, constant & 0.1 & -- & \pass & max balance $1.7\times10^{-13}$; source 12500~W \\
+quasi-Newton reaches the same fixed point & 2-D, IQN-ILS vs internal & 8.8 & -- & \pass & 5 iterations; $k$, $T_{\max}$ vs Anderson(5) within $2\times10^{-8}$, $10^{-4}$~K \\
+lockstep on the extruded core & 3-D, constant vs internal & 73.8 & -- & \pass & $\max|\Delta k|<10^{-10}$ over 33 iterations; mapping exact 33/33 \\
+\textbf{total} (pytest) &  & 103.7 &  & 6/6 &  \\
 \hline
 \end{tabular}
 }

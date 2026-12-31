@@ -32,7 +32,7 @@
 \title{\textbf{\garnet{} Finite-Volume Diffusion and SP$_N$}\\
 \large Theory, implementation, verification and validation}
 \author{\garnet{} technical report}
-\date{26 November 2026}
+\date{31 December 2026}
 
 \begin{document}
 \sloppy
@@ -63,14 +63,15 @@ this report.
   \vverFine~pcm from FEMFFUSION solutions; TWIGL is \twiglFine~pcm from the
   published eigenvalue and matches the published transient powers to their three
   digits.
-\item \textbf{HP-MR: explicit absorbers need equivalence, not refinement.} The 2-D
-  heat-pipe microreactor model with 11-group ENDF/B-VIII.0 constants is
-  mesh-converged within \noabsSpread~pcm without its control-drum absorbers. With
-  them, the drum worth still moves by about 170~pcm between 0.97 and 0.48~cm
-  triangles, because the B$_4$C thermal diffusion lengths are 0.002--0.05~cm. Drum
-  worth comes from the S$_N$ references and SPH-DF equivalence, which the SPH audit
-  shows to reproduce S$_N$ statics within 35~pcm and S$_N$ drum transients within
-  0.25\,\% in final power.
+\item \textbf{HP-MR: mesh the drums along the absorber.} On standard triangles the
+  2-D heat-pipe microreactor does not converge in diffusion: from refinement 4 to 32
+  its drum worth goes from \hpmrWorthFour{} over \hpmrWorthSixteen{} to
+  \hpmrWorthThirtyTwo~pcm, and one degree of drum rotation can insert
+  \hpmrSlopeStandard~pcm in place of \hpmrSlope. With the drums meshed along the
+  absorber's faces and corrected absorber cells the worth is \hpmrArcLow{} to
+  \hpmrArcHigh~pcm on every mesh, against \hpmrWorthSn~pcm in S$_N$, and small
+  rotations are smooth. Models with one node per assembly take their constants from
+  S$_N$ through SPH-DF equivalence.
 \end{itemize}
 
 Transport (S$_N$), SPH equivalence, thermal coupling and the GPU performance
@@ -158,8 +159,9 @@ J_{i\to j} = \frac{A}{\delta_i/D_i + \delta_j/D_j}\,(\phi_i - \phi_j).
 It is exact for piecewise-constant $D$ and a linear flux on each side. On the
 structured lattices $\delta_i = \delta_j = d/2$ with $d$ the centroid spacing,
 and Eq.~(\ref{eq:tpfa}) becomes $\Dt A(\phi_i-\phi_j)/d$ with the harmonic mean
-$\Dt = 2D_iD_j/(D_i+D_j)$. A strong absorber ($D\to0$) closes the face, as it
-should. Dividing by the cell volume gives one coupling coefficient per face,
+$\Dt = 2D_iD_j/(D_i+D_j)$. A strong absorber ($D\to0$) closes the
+face: this is right only while the cell is thin against its diffusion length, and hides a
+thick black cell from its neighbours (Section~\ref{sec:hpmr}). Dividing by the cell volume gives one coupling coefficient per face,
 $w = \Dt A/(dV)$, and the cell balance becomes a stencil:
 \begin{equation}
 (A\phi)_i = \Bigl(\Sigma_{r,i} + \sum_{f}w_f\Bigr)\phi_i - \sum_f w_f\,\phi_{\mathrm{nbr}(f)}.
@@ -395,8 +397,8 @@ The verification and validation numbers below were computed with one thread on
 two reserved cores of shared merlin7 CPU nodes (\code{daily} partition; the host
 of each study is recorded in \code{data/environment*.json}), Python \runPython,
 NumPy \runNumpy, \runDate. Times are the fastest of three identical runs, except the
-transients and the HP-MR sweep, which ran once. GPU timings are in the
-FEMFFUSION comparison~\cite{garnetfemffusion}.
+transients, which ran once. The HP-MR results (Section~\ref{sec:hpmr}) are from a
+GH200. More GPU timings are in the FEMFFUSION comparison~\cite{garnetfemffusion}.
 
 % ---------------------------------------------------------------------------
 \section{Verification}
@@ -570,97 +572,127 @@ reproduces them to that precision.
 
 The HP-MR is the 2~MW$_\mathrm{th}$ heat-pipe microreactor reference design of the
 NEAMS Virtual Test Bed~\cite{stauff2024}. Its core holds 30 hexagonal TRISO fuel
-assemblies around a central shutdown cell on a 26.752~cm lattice, surrounded by 12
+assemblies around an open central channel on a 26.752~cm lattice, surrounded by 12
 beryllium reflector hexes and 12 rotating control drums: beryllium cylinders
-(radius 13.25~cm) carrying a 1~cm B$_4$C layer over a 90$^\circ$ arc. Turning the
-arcs towards the core inserts negative reactivity.
+(radius 13.25~cm) carrying a 1~cm B$_4$C layer over a 90$^\circ$ arc, with air
+between the cylinder and its hexagon. Turning the arcs towards the core inserts
+negative reactivity. Until 30~December 2026 \garnet{} filled the channel and the gaps
+around the drums with solid material; this section is on the published geometry.
+
+\subsection{Two meshes for the drums}
 
 \garnet{} rasterizes the core onto the triangular lattice with $6r^2$
-triangles per hexagon at refinement $r$, so assembly boundaries are exact
-(Figure~\ref{fig:hpmr-geometry}, $r = 6$, \hpmrCellsSix{} triangles). The thin
-absorber arc is not resolved by the mesh. Instead, the exact area of the annular
-sector inside each triangle is computed in polar coordinates and the B$_4$C is
+triangles per hexagon at refinement $r$, so assembly boundaries are exact. The
+\emph{standard} mesh keeps these triangles in the drums
+(Figure~\ref{fig:hpmr-geometry}, middle). The exact area of the annular sector
+inside each triangle is computed in polar coordinates and the B$_4$C is
 volume-mixed into the cell, so the absorber area is exact at any refinement and
-varies continuously with the drum angle.
+varies continuously with the drum angle. The mesh \emph{along the arc} (right)
+replaces every drum hexagon by rings that follow the faces of the absorber. Only
+the cells at the two ends of the arc are mixed, and none at angles on a mesh line.
 
 \begin{figure}[htbp]
 \begin{center}
-\includegraphics[width=0.55\textwidth]{hpmr_geometry.pdf}
+\includegraphics[width=\textwidth]{hpmr_geometry.pdf}
 \end{center}
-\caption{The 2-D HP-MR model at refinement 6, drums at 90$^\circ$. Every triangle is
-one finite-volume cell; the red arcs are the exact absorber areas mixed into the
-drum cells. Outside the drum ring is vacuum.}
+\caption{The 2-D HP-MR, drums at 90$^\circ$. Left: the core. Middle and right: one
+drum on the standard mesh and on the mesh along the arc (48 sectors and 2 absorber
+rings drawn; the results use 96 and 3).}
 \label{fig:hpmr-geometry}
 \end{figure}
 
-The calculations below use the 11-group ENDF/B-VIII.0 constants shipped with
-\garnet{}, with the fuel assemblies homogenized by flat-flux volume weighting.
-They are diffusion results without equivalence (SPH) correction, so they show
-the numerical behaviour of the model, not the reactor's drum worth. Table~\ref{tab:hpmr} and
-Figure~\ref{fig:hpmr-worth} give $k$ and the reactivity relative to the withdrawn
-state (180$^\circ$) at three refinements.
+Two errors of the standard mesh depend on how the arc sits in the triangles. A cell
+with a small share $w$ of B$_4$C absorbs too much, because the absorber no longer
+shields itself. A cell full of it absorbs too little in a diffusion operator: in the
+thermal groups $D \approx 10^{-3}$~cm, and the resistance $d/D$ between the cell's
+centre and its face, at distance $d$, hides the absorber behind it. The materials of the
+mesh along the arc (\code{garnet.drum\_mesh.correct\_absorber}) treat both:
+\begin{equation}
+\Sigma_a^{\mathrm{mix}} = (1-w)\,\Sigma_a^{\mathrm{Be}}
+ + \frac{w\,\Sigma_a}{1 + \Sigma_a\,\ell\,(1-w)}, \qquad
+D^{*} = D\,\frac{\kappa d}{\tanh \kappa d}, \qquad \kappa = \sqrt{\Sigma_r/D}.
+\label{eq:absorber}
+\end{equation}
+The length $\ell = 2$~cm is the mean chord of a layer as thick as the absorber.
+$D^{*}$ gives the exact surface current of a uniform layer, whose flux is
+exponential, and tends to $D$ on a fine mesh. In the air around the drums, where $D$
+is 30 to 160~cm, the diffusion coefficient is limited to 0.7~cm or that of
+beryllium; otherwise the gap is a short circuit around the drum.
+
+\subsection{Drum worth}
+
+The calculations use the 11-group ENDF/B-VIII.0 constants shipped with
+\garnet{}, with the fuel assemblies homogenized by flat-flux volume weighting
+and no equivalence factors. S$_N$ has 2~polar and 12~azimuthal angles per hemisphere
+and corner balance. Table~\ref{tab:hpmr} and Figure~\ref{fig:hpmr-worth} give the
+reactivity against the drum angle, Table~\ref{tab:hpmr-series} the end angles on more
+meshes, with a control whose B$_4$C is replaced by drum beryllium.
 
 \begin{table}[htbp]
 \tablefile{hpmr}
-\caption{2-D HP-MR, 11 groups: $k$ and reactivity $\rho = 10^5(1/k_{180} - 1/k)$
-against drum angle at refinements $r$.}
+\caption{2-D HP-MR, 11 groups: reactivity $10^5(1/k_{180} - 1/k)$ in pcm against the
+drum angle; diffusion unless S$_N$ is named. The mesh along the arc has $r=4$ outside
+the drums.}
 \label{tab:hpmr}
 \end{table}
 
 \begin{figure}[htbp]
 \begin{center}
-\includegraphics[width=0.62\textwidth]{hpmr_worth.pdf}
+\includegraphics[width=\textwidth]{hpmr_worth.pdf}
 \end{center}
-\caption{Drum-worth curve, all twelve drums rotated together.}
+\caption{All twelve drums rotated together. Left: the whole range. Right: small steps
+around 90$^\circ$ in diffusion.}
 \label{fig:hpmr-worth}
 \end{figure}
-
-The curve has the expected S-shape: flat while the arcs face outward, steepest
-at mid rotation. Its magnitude, however, is not mesh-converged.
-Table~\ref{tab:hpmr-series} extends the end angles to refinement 32 (0.48~cm
-triangles, run on an A100) and adds a control with the B$_4$C replaced by drum
-beryllium.
 
 \begin{table}[htbp]
 \tablefile{hpmr_series}
 \caption{HP-MR mesh series: $k$ at the end angles, total worth
-$10^5(1/k_0 - 1/k_{180})$ and its change per refinement, and $k$ at 0$^\circ$ with
-the absorber removed. ``Side'' is the triangle edge.}
+$10^5(1/k_0 - 1/k_{180})$, and $k$ at 0$^\circ$ with the absorber removed. Diffusion
+unless S$_N$ is named. The triangle side is $15.4/r$~cm.}
 \label{tab:hpmr-series}
 \end{table}
 
 \begin{itemize}
-\item \textbf{Without the absorber the model is converged.} $k$ varies by
-  \noabsSpread~pcm from refinement 4 to 32: the fuel, reflector and drum bodies
-  are resolved on the coarsest mesh.
-\item \textbf{With it, the worth is not.} The total worth moves from
-  \hpmrWorthCoarse{} to \hpmrWorthFine~pcm and still changes by about 170~pcm
-  between refinements 16 and 32.
-\item \textbf{Why.} The B$_4$C layer is 1~cm thick, but in the six thermal groups its
-  diffusion length $\sqrt{D/\Sigma_r}$ is 0.002 to 0.05~cm, ten to two hundred times
-  smaller than the finest triangles. The flux gradient inside the absorber is not
-  resolved, and diffusion theory itself is not valid over such distances.
+\item \textbf{The standard mesh does not converge.} The worth rises from
+  \hpmrWorthFour~pcm at refinement 4 to \hpmrWorthSixteen~pcm at 16 and falls to
+  \hpmrWorthThirtyTwo~pcm at 32, 9 to 15~\% below S$_N$. Two causes add up: the B$_4$C
+  cells described above, and the air around the drums. Without the absorber $k$ still
+  falls by \noabsSpread~pcm from refinement 4 to 32, as finer triangles open the gaps
+  to an unlimited diffusion coefficient. (On the former geometry, without air, it was
+  constant to a few pcm.)
+\item \textbf{Along the arc it does.} Between 2 and 8 absorber rings and between
+  refinements 4 and 8 outside the drums the diffusion worth stays within
+  \hpmrArcLow{} to \hpmrArcHigh~pcm, 1 to 2~\% below S$_N$. $k$ is about 460~pcm above
+  S$_N$ with the drums in and 300~pcm with them out.
+\item \textbf{Small rotations.} From 90 to 91$^\circ$ diffusion inserts
+  \hpmrSlope~pcm along the arc and \hpmrSlopeStandard~pcm on the standard mesh at
+  refinement 8, where $k$ then falls again: a row of triangles changes from nearly
+  full to full. Between 88 and 95$^\circ$ the points lie within \hpmrRippleArc~pcm of a
+  parabola along the arc, and up to \hpmrRippleStandard~pcm off on the standard mesh.
+  With delayed neutrons worth 680~pcm, a drum transient on the standard mesh can go
+  prompt critical by this error alone.
+\item \textbf{What remains open.} The limit on the diffusion coefficient in the gaps is
+  a model, not a result: values between 0.3 and 6~cm moved the worth by about 4~\%.
+  S$_N$ needs neither the limit nor $D^{*}$.
 \end{itemize}
 
-Explicit absorber arcs in a diffusion model therefore do not give a drum worth by
-mesh refinement. Table~\ref{tab:hpmr-cost}
-gives the cost per solve. These solves take 220--340 outer iterations with the
-default Anderson-accelerated power iteration; the Wielandt shift was not used.
+Table~\ref{tab:hpmr-cost} gives the cost per solve. The eigenvalue solves use the
+default Anderson-accelerated power iteration without a Wielandt shift.
 
 \begin{table}[htbp]
 \tablefile{hpmr_cost}
-\caption{Cost per HP-MR eigenvalue solve: mean over the seven angles on one CPU
-core (refinements 4--16) and over the two end angles on one A100 (refinement 32),
-one run each.}
+\caption{Cost per HP-MR eigenvalue solve on one GH200, mean over the seven angles, one
+run each, $k$ to $10^{-8}$.}
 \label{tab:hpmr-cost}
 \end{table}
 
 \subsection{Drum worth through SPH-DF equivalence}
 
-The production route keeps diffusion everywhere but takes its constants from
+Models with one node per assembly or drum sector keep diffusion everywhere but take their constants from
 triangular S$_N$ references with P$_2$ scattering. Flux--volume SPH factors with
 discontinuity factors on the vacuum faces (SPH-DF) are computed on equivalence
-zones built for drum cores: each drum split into a core and eight ring sectors
+zones built for drum cores (here on the former geometry): each drum split into a core and eight ring sectors
 aligned on its outward line, beryllium-only outer layers, and boundary hexes
 split into inner and outer parts, with no B$_4$C in a boundary zone. The
 results below are those of the SPH audit~\cite{sphaudit} (Sections 10.6--10.9),
@@ -686,9 +718,10 @@ drum band) are recorded with the audit.
 \label{sec:further}
 
 \begin{itemize}
-\item \textbf{Diffusion near strong absorbers.} Explicit thin absorbers do not
-  converge with the mesh (Section~\ref{sec:hpmr}); drum cores use S$_N$ references
-  and SPH-DF equivalence, documented in the SPH audit. Small, leaky cores call for
+\item \textbf{Diffusion near strong absorbers.} Thin absorbers mixed into larger
+  cells do not converge with the mesh (Section~\ref{sec:hpmr}). Mesh them along their
+  faces, with the materials of Eq.~\eqref{eq:absorber}, or use SPH-DF equivalence
+  with S$_N$ references, documented in the SPH audit. Small, leaky cores call for
   SP$_N$ or S$_N$.
 \item \textbf{Transient coverage.} Adaptive time stepping and the higher-order BDF
   schemes are available for diffusion; SP$_N$ transients are backward Euler only.
@@ -712,9 +745,9 @@ Related reports in the repository:
 
 \paragraph{Reproducing this report.} \code{docs/theory/run\_cases.py} computes every
 number and writes \code{docs/theory/data}. \code{sbatch docs/theory/run\_cases.sbatch
-STUDY...} runs studies on a merlin7 CPU node (about one hour without the two HP-MR
-follow-ups); \code{run\_cases\_gpu.sbatch hpmr32 hpmr\_noabs} runs those on an A100
-in eight minutes. \code{make} in \code{docs/theory} rebuilds the tables, figures
+STUDY...} runs studies on a merlin7 CPU node (about one hour without the HP-MR);
+the three HP-MR studies (\code{hpmr}, \code{hpmr\_series}, \code{hpmr\_noabs}) ran on one
+GH200 with \code{GARNET\_THEORY\_DEVICE=gpu}, on 31~December 2026. \code{make} in \code{docs/theory} rebuilds the tables, figures
 and this PDF.
 
 \begin{thebibliography}{99}

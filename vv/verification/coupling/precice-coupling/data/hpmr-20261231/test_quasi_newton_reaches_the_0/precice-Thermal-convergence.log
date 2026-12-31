@@ -1,0 +1,6 @@
+  TimeWindow  Iteration  ResRel(Neutronics-Mesh:Temperature)  ResRel(Neutronics-Mesh:Power)
+     1       1   3.24598938e-01   1.00000000e+00
+     1       2   1.62316820e-01   4.94355998e-04
+     1       3   4.85191778e-07   4.86825624e-04
+     1       4   3.93808058e-09   6.16032889e-08
+     1       5   3.35760889e-12   5.14516837e-10

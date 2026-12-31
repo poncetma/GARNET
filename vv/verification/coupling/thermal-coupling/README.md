@@ -10,7 +10,7 @@ sub-stepping).
 
 ```bash
 make PYTHON=python        # figures, tables and PDF from data/
-make data PYTHON=python   # rerun on CPU (about 5 min, one thread)
+make data PYTHON=python   # rerun on CPU (about 1 min, one thread)
 ```
 
 - `run_cases.py` -> `data/{feedback,steady,slab,transients,exact}.json`
@@ -19,5 +19,5 @@ make data PYTHON=python   # rerun on CPU (about 5 min, one thread)
 Tests covered: `tests/verification/test_feedback.py`,
 `test_feedback_mixed_cells.py`, `test_thermal_mixed_cells.py`,
 `test_coupling.py`, `test_coupling_convergence.py`, `test_power_density.py`,
-`test_kappa_consistency.py`. Note: the `test_feedback.py` problem has
-k = 0.0175 (vacuum on 1 cm z faces); see the report's review notes.
+`test_kappa_consistency.py`. The HP-MR cases are on the published
+geometry since 2026-12-31.

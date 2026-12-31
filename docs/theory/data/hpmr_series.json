@@ -1,0 +1,382 @@
+{
+ "rows": [
+  {
+   "refine": 32,
+   "angle": 0,
+   "method": "diffusion",
+   "mesh": {},
+   "k": 1.0263313616356378,
+   "device": "cuda (cupy): NVIDIA GH200 120GB",
+   "outers": 153,
+   "inners": 559034,
+   "seconds": 102.68457486201078,
+   "cells": 337920
+  },
+  {
+   "refine": 32,
+   "angle": 180,
+   "method": "diffusion",
+   "mesh": {},
+   "k": 1.1151631187718765,
+   "device": "cuda (cupy): NVIDIA GH200 120GB",
+   "outers": 193,
+   "inners": 656010,
+   "seconds": 120.99314097780734,
+   "cells": 337920
+  },
+  {
+   "refine": 4,
+   "angle": 0,
+   "method": "diffusion",
+   "mesh": {
+    "mesh": "conforming",
+    "sectors": 96,
+    "absorber_rings": 2
+   },
+   "k": 1.0310004548000338,
+   "device": "cuda (cupy): NVIDIA GH200 120GB",
+   "outers": 185,
+   "inners": 73167,
+   "seconds": 14.6046336684376,
+   "cells": 12192
+  },
+  {
+   "refine": 4,
+   "angle": 180,
+   "method": "diffusion",
+   "mesh": {
+    "mesh": "conforming",
+    "sectors": 96,
+    "absorber_rings": 2
+   },
+   "k": 1.1317728849953599,
+   "device": "cuda (cupy): NVIDIA GH200 120GB",
+   "outers": 236,
+   "inners": 97620,
+   "seconds": 19.35436486080289,
+   "cells": 12192
+  },
+  {
+   "refine": 4,
+   "angle": 0,
+   "method": "diffusion",
+   "mesh": {
+    "mesh": "conforming",
+    "sectors": 96,
+    "absorber_rings": 8
+   },
+   "k": 1.0313434898445968,
+   "device": "cuda (cupy): NVIDIA GH200 120GB",
+   "outers": 176,
+   "inners": 106345,
+   "seconds": 23.156248551793396,
+   "cells": 26016
+  },
+  {
+   "refine": 4,
+   "angle": 180,
+   "method": "diffusion",
+   "mesh": {
+    "mesh": "conforming",
+    "sectors": 96,
+    "absorber_rings": 8
+   },
+   "k": 1.1320128919140422,
+   "device": "cuda (cupy): NVIDIA GH200 120GB",
+   "outers": 251,
+   "inners": 159967,
+   "seconds": 34.92003547307104,
+   "cells": 26016
+  },
+  {
+   "refine": 8,
+   "angle": 0,
+   "method": "diffusion",
+   "mesh": {
+    "mesh": "conforming",
+    "sectors": 96,
+    "absorber_rings": 3
+   },
+   "k": 1.0304503329277725,
+   "device": "cuda (cupy): NVIDIA GH200 120GB",
+   "outers": 184,
+   "inners": 100626,
+   "seconds": 21.638544265180826,
+   "cells": 27456
+  },
+  {
+   "refine": 8,
+   "angle": 180,
+   "method": "diffusion",
+   "mesh": {
+    "mesh": "conforming",
+    "sectors": 96,
+    "absorber_rings": 3
+   },
+   "k": 1.1322080962773142,
+   "device": "cuda (cupy): NVIDIA GH200 120GB",
+   "outers": 219,
+   "inners": 140809,
+   "seconds": 30.935013151727617,
+   "cells": 27456
+  }
+ ],
+ "steps": {
+  "8": [
+   {
+    "refine": 8,
+    "angle": 88,
+    "method": "diffusion",
+    "mesh": {},
+    "k": 1.0922245064764533,
+    "device": "cuda (cupy): NVIDIA GH200 120GB",
+    "outers": 201,
+    "inners": 122434,
+    "seconds": 23.884878166019917,
+    "cells": 21120
+   },
+   {
+    "refine": 8,
+    "angle": 89,
+    "method": "diffusion",
+    "mesh": {},
+    "k": 1.0918522334468412,
+    "device": "cuda (cupy): NVIDIA GH200 120GB",
+    "outers": 206,
+    "inners": 130700,
+    "seconds": 25.533236135728657,
+    "cells": 21120
+   },
+   {
+    "refine": 8,
+    "angle": 90,
+    "method": "diffusion",
+    "mesh": {},
+    "k": 1.090113353941398,
+    "device": "cuda (cupy): NVIDIA GH200 120GB",
+    "outers": 198,
+    "inners": 126176,
+    "seconds": 24.417237161658704,
+    "cells": 21120
+   },
+   {
+    "refine": 8,
+    "angle": 90.5,
+    "method": "diffusion",
+    "mesh": {},
+    "k": 1.091269503797858,
+    "device": "cuda (cupy): NVIDIA GH200 120GB",
+    "outers": 200,
+    "inners": 122557,
+    "seconds": 23.931772734038532,
+    "cells": 21120
+   },
+   {
+    "refine": 8,
+    "angle": 91,
+    "method": "diffusion",
+    "mesh": {},
+    "k": 1.095689536852087,
+    "device": "cuda (cupy): NVIDIA GH200 120GB",
+    "outers": 207,
+    "inners": 128557,
+    "seconds": 25.022671294398606,
+    "cells": 21120
+   },
+   {
+    "refine": 8,
+    "angle": 92,
+    "method": "diffusion",
+    "mesh": {},
+    "k": 1.0956694916396623,
+    "device": "cuda (cupy): NVIDIA GH200 120GB",
+    "outers": 200,
+    "inners": 128756,
+    "seconds": 25.09683120250702,
+    "cells": 21120
+   },
+   {
+    "refine": 8,
+    "angle": 93,
+    "method": "diffusion",
+    "mesh": {},
+    "k": 1.0951957791581304,
+    "device": "cuda (cupy): NVIDIA GH200 120GB",
+    "outers": 214,
+    "inners": 136447,
+    "seconds": 26.682084237225354,
+    "cells": 21120
+   },
+   {
+    "refine": 8,
+    "angle": 94,
+    "method": "diffusion",
+    "mesh": {},
+    "k": 1.094823384266506,
+    "device": "cuda (cupy): NVIDIA GH200 120GB",
+    "outers": 183,
+    "inners": 122064,
+    "seconds": 23.797485354356468,
+    "cells": 21120
+   },
+   {
+    "refine": 8,
+    "angle": 95,
+    "method": "diffusion",
+    "mesh": {},
+    "k": 1.0938640149231045,
+    "device": "cuda (cupy): NVIDIA GH200 120GB",
+    "outers": 190,
+    "inners": 123072,
+    "seconds": 24.01813921891153,
+    "cells": 21120
+   }
+  ],
+  "arc": [
+   {
+    "refine": 4,
+    "angle": 88,
+    "method": "diffusion",
+    "mesh": {
+     "mesh": "conforming",
+     "sectors": 96,
+     "absorber_rings": 3
+    },
+    "k": 1.0841681209869702,
+    "device": "cuda (cupy): NVIDIA GH200 120GB",
+    "outers": 156,
+    "inners": 54804,
+    "seconds": 12.590640955604613,
+    "cells": 14496
+   },
+   {
+    "refine": 4,
+    "angle": 89,
+    "method": "diffusion",
+    "mesh": {
+     "mesh": "conforming",
+     "sectors": 96,
+     "absorber_rings": 3
+    },
+    "k": 1.085100508886873,
+    "device": "cuda (cupy): NVIDIA GH200 120GB",
+    "outers": 159,
+    "inners": 50623,
+    "seconds": 11.813514524139464,
+    "cells": 14496
+   },
+   {
+    "refine": 4,
+    "angle": 90,
+    "method": "diffusion",
+    "mesh": {
+     "mesh": "conforming",
+     "sectors": 96,
+     "absorber_rings": 3
+    },
+    "k": 1.08582797626186,
+    "device": "cuda (cupy): NVIDIA GH200 120GB",
+    "outers": 156,
+    "inners": 52134,
+    "seconds": 11.693967493250966,
+    "cells": 14496
+   },
+   {
+    "refine": 4,
+    "angle": 90.5,
+    "method": "diffusion",
+    "mesh": {
+     "mesh": "conforming",
+     "sectors": 96,
+     "absorber_rings": 3
+    },
+    "k": 1.0862569562016353,
+    "device": "cuda (cupy): NVIDIA GH200 120GB",
+    "outers": 158,
+    "inners": 46463,
+    "seconds": 10.946523544378579,
+    "cells": 14496
+   },
+   {
+    "refine": 4,
+    "angle": 91,
+    "method": "diffusion",
+    "mesh": {
+     "mesh": "conforming",
+     "sectors": 96,
+     "absorber_rings": 3
+    },
+    "k": 1.086672975772416,
+    "device": "cuda (cupy): NVIDIA GH200 120GB",
+    "outers": 151,
+    "inners": 43993,
+    "seconds": 10.295247200876474,
+    "cells": 14496
+   },
+   {
+    "refine": 4,
+    "angle": 92,
+    "method": "diffusion",
+    "mesh": {
+     "mesh": "conforming",
+     "sectors": 96,
+     "absorber_rings": 3
+    },
+    "k": 1.0877030074802192,
+    "device": "cuda (cupy): NVIDIA GH200 120GB",
+    "outers": 135,
+    "inners": 35395,
+    "seconds": 7.939158985391259,
+    "cells": 14496
+   },
+   {
+    "refine": 4,
+    "angle": 93,
+    "method": "diffusion",
+    "mesh": {
+     "mesh": "conforming",
+     "sectors": 96,
+     "absorber_rings": 3
+    },
+    "k": 1.088557448011934,
+    "device": "cuda (cupy): NVIDIA GH200 120GB",
+    "outers": 164,
+    "inners": 58131,
+    "seconds": 13.477798633277416,
+    "cells": 14496
+   },
+   {
+    "refine": 4,
+    "angle": 94,
+    "method": "diffusion",
+    "mesh": {
+     "mesh": "conforming",
+     "sectors": 96,
+     "absorber_rings": 3
+    },
+    "k": 1.0893738926197105,
+    "device": "cuda (cupy): NVIDIA GH200 120GB",
+    "outers": 141,
+    "inners": 56510,
+    "seconds": 12.049909952096641,
+    "cells": 14496
+   },
+   {
+    "refine": 4,
+    "angle": 95,
+    "method": "diffusion",
+    "mesh": {
+     "mesh": "conforming",
+     "sectors": 96,
+     "absorber_rings": 3
+    },
+    "k": 1.0901796283064364,
+    "device": "cuda (cupy): NVIDIA GH200 120GB",
+    "outers": 151,
+    "inners": 60966,
+    "seconds": 12.529386768117547,
+    "cells": 14496
+   }
+  ]
+ }
+}

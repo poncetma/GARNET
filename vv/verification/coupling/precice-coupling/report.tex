@@ -6,7 +6,7 @@
 \title{\textbf{Neutronics--Thermal Coupling through preCICE}\\
 \large Test inventory and stored cluster records}
 \author{\garnet{} V\&V report}
-\date{4 December 2026}
+\date{31 December 2026}
 
 \begin{document}
 \sloppy
@@ -19,31 +19,19 @@
 \item The preCICE tests launch two real participant processes and compare them
   with \garnet's in-process coupling. They need \code{pyprecice}, which is
   installed only in the cluster environments \code{envs/precice} (x86\_64) and
-  \code{envs/precice-aarch64} (GH200). This report collects the stored records;
-  nothing was rerun for it.
+  \code{envs/precice-aarch64} (GH200). This report collects their stored records.
 \item \textbf{S$_N$ toy, steady and transient} (\code{test\_precice\_sn\_*}):
   all \nSnPassed{} tests pass on a merlin7 CPU node and on a GH200 (preCICE
   3.5.0, 3~December 2026). One implicit window reproduces 22 explicit windows
   bit for bit, and relaxed implicit coupling reaches the same fixed point to
   $4\times10^{-9}$~K.
-\item \textbf{HP-MR diffusion} (\code{test\_coupled\_precice.py}): first
-  recorded pass, \hpmrPassed{} including the slow 3-D lockstep, on merlin7 CPU
-  node \hpmrHost{} (job 11858160, \code{envs/precice}, preCICE 3.5.0,
-  4~December 2026, \hpmrTotal~s). The JUnit file, the log and the participant
-  traces are kept in \code{data/hpmr-20261204/}. Constant relaxation 0.5 takes
-  \hpmrConst{} coupling iterations in 2-D and \hpmrThreeD{} in 3-D; IQN-ILS
-  takes \hpmrIqn{}. IQN-ILS and constant relaxation end on the same $k$ to all
-  12 printed decimals. The data crossing preCICE is bit-exact at every
-  iteration of all three runs. These numbers match \code{docs/coupling.md}.
-  The lockstep value $5\times10^{-13}$ quoted there is not in this record
-  (the test of 4 December did not yet write the internal $k$ history).
-\item \textbf{HP-MR diffusion on a GH200} (7~December 2026): \ghPassed{} in
-  \ghTotal~s on \ghHost{} (job 639457, \code{envs/precice-aarch64}, preCICE
-  3.5.0 built from source, CuPy 13.6; \code{data/hpmr-gh200-20261207/}). Same
-  iteration counts as on the CPU; final $k$ within \ghDkCpu{} of the CPU run.
-  The test now writes both couplings' histories (\code{lockstep.csv}): max
-  $|\Delta k|$ between preCICE and the internal coupling \ghLockDk{}
-  (Section~\ref{sec:gh200}).
+\item \textbf{HP-MR diffusion} (\code{test\_coupled\_precice.py}), on the core's
+  published geometry: \hpmrPassed{} on merlin7 CPU node \hpmrHost{} and \ghPassed{} on
+  a GH200, 31~December 2026. Constant relaxation 0.5 takes \hpmrConst{} coupling
+  iterations in 2-D and \hpmrThreeD{} in 3-D, IQN-ILS \hpmrIqn{}; both end on the same
+  $k$ to \hpmrDkCQ{}. The data crossing preCICE is bit-exact at every iteration.
+  In lockstep the $k$ of the preCICE and the internal coupling differ by at
+  most \cpuLockDk{} at every iteration (GH200: \ghLockDk{}).
 \item $^\dagger$ The S$_N$ preCICE tests and \code{examples/precice\_sn} exist
   on branch \code{time-rollback-coupling}, not on \code{main}; the records were
   produced from a frozen copy of that branch.
@@ -66,17 +54,16 @@ is too small for the GPU.}{fig:t}
 
 \tablefile{archived_sn.tex}
 
-\section{HP-MR diffusion test: first recorded pass}
+\section{HP-MR diffusion test}
 
-\code{tests/benchmarks/test\_coupled\_precice.py} on \code{main}, run with
-\code{envs/precice/bin/python -m pytest tests/benchmarks/test\_coupled\_precice.py -o addopts= -rs}
-on merlin7 CPU node \hpmrHost{} (job 11858160, 4~December 2026, preCICE 3.5.0,
-NumPy 2.5.5). The tree was staged from \code{main} 409c1e3 plus the uncommitted
-files listed in \code{data/hpmr-20261204/PROVENANCE.txt}. None of those files is
-under \code{garnet/}, \code{examples/precice/} or \code{tests/}. The problem is
-the HP-MR core, drum at 180$^\circ$, 2 groups: refine~3 in 2-D, refine~2 with
-$n_z=10$ in 3-D. Each participant pair converges to a relative residual of
-$10^{-10}$ on both $T$ and $q$ (at most 200 iterations).
+\code{tests/benchmarks/test\_coupled\_precice.py}, run on merlin7 CPU node
+\hpmrHost{} (job 12803188, preCICE 3.5.0, \hpmrTotal~s). The code is \code{unify}
+69d9be8 without its last documentation change
+(\code{data/hpmr-20261231/PROVENANCE.txt}). The problem is the HP-MR core in its
+published geometry, drums at 180$^\circ$, 2 groups: refine~3 in 2-D, refine~2 with
+$n_z=10$ in 3-D. Each participant pair converges to a relative residual of $10^{-10}$
+on $T$ and $10^{-8}$ on $q$ (at most 200 iterations). The 2-D $k$ is that of the
+\code{thermal-coupling} record, computed without preCICE.
 
 \tablefile{hpmr_pass.tex}
 
@@ -93,51 +80,30 @@ internal driver (\code{CoupledSolver}) in-process. The 3-D test takes
 \fig{hpmr_convergence.pdf}{0.95}{Coupling convergence of the three participant
 runs, from \code{neutronics.csv}, \code{thermal.csv} and preCICE's
 \code{precice-Thermal-convergence.log}. The error is measured against the IQN-ILS
-end point for both 2-D runs (preCICE residual $6\times10^{-16}$) and against
+end point for both 2-D runs and against
 the last iterate for the 3-D run. With constant relaxation 0.5 the error halves
-at every iteration, as expected for weak feedback ($k$ moves by
-$1.2\times10^{-5}$). IQN-ILS needs \hpmrIqn{} iterations. Zero differences at
+at every iteration, as expected for weak feedback. IQN-ILS needs \hpmrIqn{} iterations. Zero differences at
 the CSV precision ($k$ to $10^{-12}$, $T$ to $10^{-9}$~K, power to 10
 significant digits) are not plotted. In 3-D, $k$ wanders by about
 $6\times10^{-12}$ in the last iterations; this is the precision of the inner
 eigenvalue solve, the reason the lockstep tolerance is $10^{-10}$. In the
 residual panel the 2-D and 3-D constant-relaxation curves overlap.}{fig:hpmr}
 
-\textbf{Lockstep with the internal driver.} The traces hold only the preCICE
-side. The test runs \code{CoupledSolver} with the same relaxation, no
-acceleration, \code{tol=0} and \code{max\_iter} set to the preCICE iteration
-count, and asserts $\max_i|k_i^{\rm internal}-k_i^{\rm preCICE}|<10^{-10}$
-(2-D and 3-D). Because \code{max\_iter} is set from the preCICE count, the
-equal iteration count is a condition of the test, not a measured result. The
-internal $k$ history is not written, so the measured $\max|\Delta k|$ cannot be
-recovered from this record. The quasi-Newton test likewise asserts IQN-ILS
-against internal Anderson(5) ($|\Delta k|<2\times10^{-8}$,
-$|\Delta T_{\max}|<10^{-4}$~K) and that IQN-ILS uses fewer iterations than the
-internal constant-relaxation loop; neither internal result is stored. The
-cross-check the traces do allow is preCICE against preCICE. The 2-D
-constant-relaxation and IQN-ILS runs end with $|\Delta k| = \hpmrDkCQ$ and
-$|\Delta T_{\max}| = \hpmrDTCQ$ at the printed precision.
+\textbf{Lockstep with the internal driver.} The test runs \code{CoupledSolver} with
+the same relaxation, no acceleration, \code{tol=0} and \code{max\_iter} set to the
+preCICE iteration count, compares $k$ and $T_{\max}$ at every iteration
+($10^{-10}$ and $10^{-6}$~K asserted) and writes both histories to
+\code{lockstep.csv}. The equal iteration count is a condition of the test, not a
+result. The quasi-Newton test asserts IQN-ILS against the internal Anderson(5)
+($|\Delta k|<2\times10^{-8}$, $|\Delta T_{\max}|<10^{-4}$~K). IQN-ILS and constant
+relaxation end within $|\Delta k| =$ \hpmrDkCQ{} and $|\Delta T_{\max}| =$ \hpmrDTCQ{}~K of
+each other.
 
-\subsection*{\code{docs/coupling.md} against the record}
+\subsection*{CPU and GH200}\label{sec:gh200}
 
-\tablefile{archived_hpmr.tex}
-
-The iteration counts and tolerances agree with the record. Two rows in
-\code{docs/coupling.md} \S6 were reworded on 4~December 2026. The lockstep row
-now gives the asserted bound $<10^{-10}$ and marks 5.0e-13 as an earlier,
-unrecorded value. The ``6 iterations vs 33'' now says that 33 is the
-constant-relaxation count, not the Anderson count. A paragraph citing this
-record was added below the table.
-
-\subsection*{GH200 run (7 December 2026)}\label{sec:gh200}
-
-The same test on one GH200 with the aarch64 preCICE environment. The
+The same test on one GH200 with the aarch64 preCICE environment (job 1550759). The
 participants and the internal driver use device \code{auto}, so they solve on
-the GPU when CuPy finds one; the log does not print the device. The staged
-tree was HEAD 07391bf plus uncommitted docstring and record edits that do not
-touch the coupling path (its \code{PROVENANCE.txt}). Since 4 December the test
-writes both couplings' per-iteration $k$ and $T_{\max}$ (\code{lockstep.csv})
-and compares $T_{\max}$ values, not only array shapes.
+the GPU when CuPy finds one; the log does not print the device.
 
 \begin{center}
 \tablefile{hpmr_gh200.tex}
@@ -150,23 +116,12 @@ and compares $T_{\max}$ values, not only array shapes.
 \section*{Review notes}
 
 \begin{itemize}
-\item \textbf{HP-MR preCICE test: recorded (resolved).} 6/6 passed on
-  merlin7 cn014 (job 11858160). The iteration counts in
-  \code{docs/coupling.md} (33 and 6) now trace to this record. Closed on
-  7 December: (i)~the GH200 run (job 639457, \ghPassed{}); (ii)~the lockstep
-  test writes the internal $k$ history (\code{lockstep.csv}), and the GH200
-  record gives $\max|\Delta k|$ = \ghLockDk{}, matching the
-  $5\times10^{-13}$ of \code{docs/coupling.md}; (iii)~the $T_{\max}$ check
-  compares values per iteration to $10^{-6}$~K (measured
-  $\le 4.9\times10^{-10}$~K).
-\item \textbf{Record copy.} \code{data/hpmr-20261204/} holds the JUnit file, the
-  pytest and done logs, \code{PROVENANCE.txt}, and for each of the three
-  participant runs the two CSV traces, the preCICE iteration and convergence logs
-  and the preCICE profiling files (152~kB in total; no file was over 5~MB, so
-  nothing was skipped for size). The pytest \code{*current} directories are
-  identical copies of the \code{*0} directories (the symlinks were resolved on
-  the copy back) and were not duplicated. The \code{precice-run} directories
-  were empty.
+\item \textbf{Record copy.} \code{data/hpmr-20261231/} and
+  \code{data/hpmr-gh200-20261231/} hold the JUnit file, the pytest log, the
+  provenance and, for each of the three participant runs, the CSV traces and
+  preCICE's iteration and convergence logs. They replace the records of 4 and
+  7~December, which were on the former geometry of the core ($k$ 59~pcm higher in 2-D,
+  the same iteration counts except 6 for IQN-ILS).
 \item \textbf{S$_N$ numeric outputs not archived.} The S$_N$ records hold pass/fail
   and durations only. The traces (\code{neutronics.npz}, \code{thermal.npz},
   CSVs) were written to pytest temporary directories and lost. The archived
@@ -181,7 +136,7 @@ and compares $T_{\max}$ values, not only array shapes.
 \code{run\_cases.py} parses the stored S$_N$ and suite records (no
 computation) into \code{data/records.json} (collected \runDate).
 \code{make\_figures.py} reads that file and the HP-MR record copy
-\code{data/hpmr-20261204/} (from \code{results/precice-hpmr/}); \code{make}
+\code{data/hpmr-20261231/}; \code{make}
 rebuilds the tables, figures and this PDF. Sources:
 \code{results/precice-validation/\{out,logs\}} (jobs 11830821, 11831416,
 498177), \code{results/full-suite/\{out,out-round1\}/task7.xml},

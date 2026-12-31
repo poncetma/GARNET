@@ -217,9 +217,11 @@ fig.savefig(FIG / "validation.pdf")
 plt.close(fig)
 
 # ---- HP-MR -------------------------------------------------------------------------
-hp = load("hpmr")
-refines = sorted(hp["rows"], key=int)
-fine = hp["rows"][refines[-1]]
+# rows by curve: standard mesh "4", "8", "16"; drums meshed along the arc: "arc" (diffusion), "arc-sn"
+hp = load("hpmr")["rows"]
+CURVES = [("4", "standard, $r=4$"), ("8", "standard, $r=8$"), ("16", "standard, $r=16$"),
+          ("arc", "along the arc"), ("arc-sn", "along the arc, S$_N$")]
+angles = [r["angle"] for r in hp["arc"]]
 
 
 def worth(rows):
@@ -228,102 +230,138 @@ def worth(rows):
     return [1e5 * (1 / k180 - 1 / r["k"]) for r in rows]
 
 
-hrows = []
-angles = [r["angle"] for r in fine]
-for i, a in enumerate(angles):
-    cells = []
-    for rf in refines:
-        r = hp["rows"][rf][i]
-        cells += [f"{r['k']:.5f}", f"{worth(hp['rows'][rf])[i]:+.0f}"]
-    hrows.append([f"{a}"] + cells)
-tex_table("hpmr.tex", ["angle"] + sum(([f"$k$, $r={rf}$", "$\\rho$ (pcm)"] for rf in refines),
-                                      []), hrows, "r" + "rr" * len(refines))
-hcost = []
-for rf in refines:
-    rr = hp["rows"][rf]
-    hcost.append([rf, f"{rr[0]['cells']:,}", f"{rr[0]['cells'] * hp['groups']:,}",
-                  f"{np.mean([r['outers'] for r in rr]):.0f}",
-                  f"{np.mean([r['inners'] for r in rr]):,.0f}",
-                  f"{np.mean([r['seconds'] for r in rr]):.1f}"])
-hp32, noabs = load("hpmr32"), load("hpmr_noabs")
-r32 = {r["angle"]: r for r in hp32["rows"]}
-hcost.append(["32 (A100)", f"{r32[0]['cells']:,}", f"{r32[0]['cells'] * hp['groups']:,}",
-              f"{np.mean([r['outers'] for r in r32.values()]):.0f}",
-              f"{np.mean([r['inners'] for r in r32.values()]):,.0f}",
-              f"{np.mean([r['seconds'] for r in r32.values()]):.1f}"])
-tex_table("hpmr_cost.tex", ["refine", "cells", "unknowns", "outers", "inners", "time (s)"],
-          [[str(c) for c in r] for r in hcost], "rrrrrr")
-series_rows, prev = [], None
-na = {r["refine"]: r["k"] for r in noabs["rows"]}
-for rf in [int(x) for x in refines] + [32]:
-    if rf == 32:
-        k0, k180 = r32[0]["k"], r32[180]["k"]
-    else:
-        rows = hp["rows"][str(rf)]
-        k0, k180 = rows[0]["k"], rows[-1]["k"]
-    wt = 1e5 * (1 / k0 - 1 / k180)
-    side = 26.752 / (math.sqrt(3) * rf)
-    series_rows.append([str(rf), f"{side:.2f}", f"{k0:.5f}", f"{k180:.5f}", f"{wt:,.0f}",
-                        "--" if prev is None else f"{wt - prev:+.0f}", f"{na[rf]:.6f}"])
-    prev = wt
-tex_table("hpmr_series.tex", ["refine", "side (cm)", "$k$, 0$^\\circ$", "$k$, 180$^\\circ$",
-                              "worth (pcm)", "change", "$k$, no B$_4$C"],
-          series_rows, "rrrrrrr")
-num["hpmrWorthFine"] = 1e5 * (1 / r32[0]["k"] - 1 / r32[180]["k"])
-num["noabsSpread"] = 1e5 * (max(na.values()) - min(na.values()))
-num["rThirtyTwoTime"] = np.mean([r["seconds"] for r in r32.values()])
-w = {rf: worth(hp["rows"][rf]) for rf in refines}
-num["hpmrWorth"] = -w[refines[-1]][0]
-num["hpmrWorthMid"] = -w[refines[-2]][0]
-num["hpmrWorthCoarse"] = -w[refines[0]][0]
-num["hpmrKout"] = fine[-1]["k"]
-num["hpmrKin"] = fine[0]["k"]
+w = {c: worth(hp[c]) for c, _ in CURVES}
+tex_table("hpmr.tex", ["angle"] + [label for _, label in CURVES],
+          [[str(a)] + [f"{w[c][i]:+,.0f}" for c, _ in CURVES] for i, a in enumerate(angles)]
+          + [["$k$, 180$^\\circ$"] + [f"{hp[c][-1]['k']:.5f}" for c, _ in CURVES]], "r" + "r" * len(CURVES))
+mean = lambda rows, key: float(np.mean([r[key] for r in rows]))
+tex_table("hpmr_cost.tex", ["mesh", "method", "cells", "outers", "inners or sweeps", "time (s)"],
+          [[label.replace(", S$_N$", ""), "S$_N$" if c == "arc-sn" else "diffusion", f"{hp[c][0]['cells']:,}",
+            f"{mean(hp[c], 'outers'):.0f}", f"{mean(hp[c], 'inners'):,.0f}", f"{mean(hp[c], 'seconds'):.1f}"]
+           for c, label in CURVES], "llrrrr")
 
-fig, ax = plt.subplots(figsize=(4.4, 3.0))
-for rf, c in zip(refines, C):
-    ax.plot(angles, w[rf], "o-", color=c, mew=0, label=f"refine {rf}")
-ax.set_xticks(angles)
-ax.set_xlabel("drum angle (deg; 0 = arcs toward the core)")
-ax.set_ylabel("reactivity vs 180$^\\circ$ (pcm)")
-ax.legend(fontsize=7, loc="lower right")
+extra, noabs = load("hpmr_series"), load("hpmr_noabs")
+na = {r["refine"]: r["k"] for r in noabs["rows"]}
+
+
+def pair(select):
+    k = {r["angle"]: r["k"] for r in extra["rows"] if select(r)}
+    return k[0], k[180]
+
+
+is_arc = lambda refine, rings: lambda r: (r["refine"] == refine and r["mesh"].get("absorber_rings") == rings)
+ends = {("standard", rf): (hp[str(rf)][0]["k"], hp[str(rf)][-1]["k"]) for rf in (4, 8, 16)}
+ends["standard", 32] = pair(lambda r: not r["mesh"])
+ends["arc", 4, 2], ends["arc", 4, 3] = pair(is_arc(4, 2)), (hp["arc"][0]["k"], hp["arc"][-1]["k"])
+ends["arc", 4, 8], ends["arc", 8, 3] = pair(is_arc(4, 8)), pair(is_arc(8, 3))
+total = {key: 1e5 * (1 / a - 1 / b) for key, (a, b) in ends.items()}
+rows = []
+for key, (a, b) in ends.items():
+    name = f"standard, $r={key[1]}$" if key[0] == "standard" else f"along the arc, $r={key[1]}$, {key[2]} rings"
+    rows.append([name, f"{a:.5f}", f"{b:.5f}", f"{total[key]:,.0f}",
+                 f"{na[key[1]]:.6f}" if key[0] == "standard" else "--"])
+rows.append(["along the arc, $r=4$, 3 rings, S$_N$", f"{hp['arc-sn'][0]['k']:.5f}", f"{hp['arc-sn'][-1]['k']:.5f}",
+             f"{-w['arc-sn'][0]:,.0f}", "--"])
+tex_table("hpmr_series.tex", ["mesh", "$k$, 0$^\\circ$", "$k$, 180$^\\circ$", "worth (pcm)", "$k$, no B$_4$C"], rows,
+          "lrrrr")
+num["noabsSpread"] = 1e5 * (max(na.values()) - min(na.values()))
+for name, key in (("Four", ("standard", 4)), ("Eight", ("standard", 8)), ("Sixteen", ("standard", 16)),
+                  ("ThirtyTwo", ("standard", 32)), ("Arc", ("arc", 4, 3))):
+    num["hpmrWorth" + name] = total[key]
+num["hpmrWorthSn"] = -w["arc-sn"][0]
+arcs = [v for key, v in total.items() if key[0] == "arc"]
+num["hpmrArcLow"], num["hpmrArcHigh"] = min(arcs), max(arcs)
+
+
+def steps(name):
+    """Drum angle, reactivity from 90 degrees and its distance from the best parabola."""
+    k = {r["angle"]: r["k"] for r in extra["steps"][name]}
+    x = np.array(sorted(k))
+    rho = np.array([1e5 * (1 / k[90] - 1 / k[a]) for a in x])
+    return x, rho, rho - np.polyval(np.polyfit(x - 91, rho, 2), x - 91)
+
+
+num["hpmrRippleStandard"] = float(np.abs(steps("8")[2]).max())
+num["hpmrRippleArc"] = float(np.abs(steps("arc")[2]).max())
+x, rho, _ = steps("arc")
+num["hpmrSlope"] = float(rho[list(x).index(91)])
+num["hpmrSlopeStandard"] = float(steps("8")[1][list(x).index(91)])
+
+fig, axs = plt.subplots(1, 2, figsize=(7.0, 2.9))
+STYLE = {"4": (C[0], "o"), "16": (C[1], "s"), "arc": (C[2], "^"), "arc-sn": (C[3], "D")}
+for c, label in CURVES:
+    if c in STYLE:                        # refine 8 lies between 4 and 16: table only
+        col, mark = STYLE[c]
+        axs[0].plot(angles, [v - w[c][0] for v in w[c]], marker=mark, color=col, mew=0, label=label)
+axs[0].set_xticks(angles)
+axs[0].set_xlabel("drum angle (deg; 0 = arcs toward the core)")
+axs[0].set_ylabel("reactivity vs 0$^\\circ$ (pcm)")
+axs[0].legend(fontsize=7, loc="upper left")
+for name, label, col, mark in (("8", "standard, $r=8$", C[1], "s"), ("arc", "along the arc", C[2], "^")):
+    x, rho, _ = steps(name)
+    axs[1].plot(x, rho, marker=mark, color=col, mew=0, label=label)
+axs[1].set_xlabel("drum angle (deg)")
+axs[1].set_ylabel("reactivity vs 90$^\\circ$ (pcm)")
+axs[1].legend(fontsize=7, loc="upper left")
 fig.tight_layout()
 fig.savefig(FIG / "hpmr_worth.pdf")
 plt.close(fig)
 
-# geometry: the raster as the solver sees it, with the exact absorber arcs
-from garnet.benchmarks import hpmr as H  # noqa: E402
+# geometry: the raster as the solver sees it, with the exact absorber arcs; one drum on both meshes
+from garnet.benchmarks import hpmr as H, hpmr_problem  # noqa: E402
 
-ANGLE = 90.0
+ANGLE, AIR, BODY, ARC = 90.0, "#eceae4", "#b3b2ab", "#e34948"
 ras = H.hpmr_raster(6, np.full(12, ANGLE), paint_absorber=False)
 mm = ras.material_map
-polys, cols = [], []
-colour = {H.FUEL: C[0], H.CENTRAL: C[3], H.BE_REFLECTOR: C[2], H.DRUM_BE: "#b3b2ab"}
-for a in range(mm.shape[0]):
-    for b in range(mm.shape[1]):
-        for t in range(2):
-            m = int(mm[a, b, t])
-            if m:
-                polys.append(ras.cell_vertices(a, b, t))
-                cols.append(colour[m])
-fig, ax = plt.subplots(figsize=(4.6, 4.6))
-ax.add_collection(PolyCollection(polys, facecolors=cols, edgecolors="white", linewidths=0.15))
+colour = {H.FUEL: C[0], H.CENTRAL: C[3], H.BE_REFLECTOR: C[2], H.DRUM_BE: AIR}
+tri = [(ras.cell_vertices(a, b, t), int(mm[a, b, t])) for a in range(mm.shape[0]) for b in range(mm.shape[1])
+       for t in range(2) if mm[a, b, t]]
 drum_xy, arc_az = H._drum_geometry(np.full(12, ANGLE))
-for (x, y), az in zip(drum_xy, arc_az):
-    deg = math.degrees(az)
-    ax.add_patch(Wedge((x, y), H.DRUM_RADIUS, deg - H.DRUM_ARC_HALF_DEG,
-                       deg + H.DRUM_ARC_HALF_DEG, width=H.DRUM_RADIUS - H.DRUM_ABSORBER_INNER,
-                       facecolor="#e34948", edgecolor="none"))
-ax.set_aspect("equal")
-ax.autoscale_view()
-ax.axis("off")
-handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in (C[0], C[3], C[2], "#b3b2ab", "#e34948")]
-ax.legend(handles, ["fuel assembly", "central cell", "Be reflector", "drum body (Be)",
-                    "B$_4$C arc (exact area)"], fontsize=7, loc="upper center",
-          bbox_to_anchor=(0.5, 0.0), ncol=3)
-fig.tight_layout()
+
+
+def drums(ax, chosen, z):
+    for (x, y), az in chosen:
+        deg = math.degrees(az)
+        ax.add_patch(plt.Circle((x, y), H.DRUM_RADIUS, facecolor=BODY, edgecolor="none", zorder=z))
+        ax.add_patch(Wedge((x, y), H.DRUM_RADIUS, deg - H.DRUM_ARC_HALF_DEG, deg + H.DRUM_ARC_HALF_DEG,
+                           width=H.DRUM_RADIUS - H.DRUM_ABSORBER_INNER, facecolor=ARC, edgecolor="none", zorder=z))
+
+
+fig, axs = plt.subplots(1, 3, figsize=(7.4, 3.0), gridspec_kw=dict(width_ratios=[1.5, 1, 1]))
+axs[0].add_collection(PolyCollection([v for v, _ in tri], facecolors=[colour[m] for _, m in tri],
+                                     edgecolors="white", linewidths=0.1))
+drums(axs[0], zip(drum_xy, arc_az), 2)
+axs[0].autoscale_view()
+x0, y0 = drum_xy[0]
+mesh = hpmr_problem(4, drums=ANGLE, mesh="conforming", sectors=48, absorber_rings=2, data="placeholder")
+near = lambda v: math.hypot(np.mean(v, axis=0)[0] - x0, np.mean(v, axis=0)[1] - y0) < 21.0
+coarse = H.hpmr_raster(4, np.full(12, ANGLE), paint_absorber=False)
+cm = coarse.material_map
+standard = [(coarse.cell_vertices(a, b, t), int(cm[a, b, t])) for a in range(cm.shape[0])
+            for b in range(cm.shape[1]) for t in range(2) if cm[a, b, t]]
+axs[1].add_collection(PolyCollection([v for v, _ in standard if near(v)], facecolors=[colour[m] for v, m in standard if near(v)],
+                                     edgecolors="none"))
+drums(axs[1], [(drum_xy[0], arc_az[0])], 2)
+axs[1].add_collection(PolyCollection([v for v, _ in standard if near(v)], facecolors="none", edgecolors=INK2,
+                                     linewidths=0.35, zorder=3))
+colour[H.DRUM_BE], colour[H.DRUM_ABSORBER] = BODY, ARC
+slot = mesh.material_slot[mesh.cell_material]
+cells = [(mesh.mesh.coords[list(c)], int(m)) for c, m in zip(mesh.mesh.cells, slot)]
+cells = [(v, AIR if m == H.CENTRAL else colour[m]) for v, m in cells if near(v)]
+axs[2].add_collection(PolyCollection([v for v, _ in cells], facecolors=[c for _, c in cells], edgecolors=INK2, linewidths=0.35))
+for ax, title in zip(axs, ("core", "standard mesh, $r=4$", "along the arc, $r=4$")):
+    ax.set_aspect("equal")
+    ax.axis("off")
+    ax.set_title(title, fontsize=8)
+for ax in axs[1:]:
+    ax.set_xlim(x0 - 16.5, x0 + 16.5)
+    ax.set_ylim(y0 - 16.5, y0 + 16.5)
+handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in (C[0], C[3], C[2], BODY, ARC, AIR)]
+fig.legend(handles, ["fuel assembly", "central channel", "Be reflector", "drum body (Be)", "B$_4$C arc", "air around the drums"],
+           fontsize=7, loc="lower center", ncol=6)
+fig.tight_layout(rect=(0, 0.06, 1, 1))
 fig.savefig(FIG / "hpmr_geometry.pdf")
 plt.close(fig)
-num["hpmrCellsSix"] = len(polys)
 
 # ---- inline numbers ----------------------------------------------------------------
 with open(TAB / "numbers.tex", "w") as f:
@@ -345,15 +383,13 @@ with open(TAB / "numbers.tex", "w") as f:
     cmd("iaeaFine", f"{num['iaeaFine']:+.1f}")
     cmd("vverFine", f"{num['vverFine']:+.1f}")
     cmd("twiglFine", f"{num['twiglFine']:+.1f}")
-    cmd("hpmrWorth", f"{num['hpmrWorth']:,.0f}")
-    cmd("hpmrWorthMid", f"{num['hpmrWorthMid']:,.0f}")
-    cmd("hpmrWorthCoarse", f"{num['hpmrWorthCoarse']:,.0f}")
-    cmd("hpmrWorthFine", f"{num['hpmrWorthFine']:,.0f}")
-    cmd("noabsSpread", f"{num['noabsSpread']:.1f}")
-    cmd("rThirtyTwoTime", f"{num['rThirtyTwoTime']:.0f}")
-    cmd("hpmrKout", f"{num['hpmrKout']:.5f}")
-    cmd("hpmrKin", f"{num['hpmrKin']:.5f}")
-    cmd("hpmrCellsSix", f"{num['hpmrCellsSix']:,}")
+    for name in ("Four", "Eight", "Sixteen", "ThirtyTwo", "Arc", "Sn"):
+        cmd("hpmrWorth" + name, f"{num['hpmrWorth' + name]:,.0f}")
+    for name in ("hpmrArcLow", "hpmrArcHigh"):
+        cmd(name, f"{num[name]:,.0f}")
+    for name in ("hpmrRippleStandard", "hpmrRippleArc", "hpmrSlope", "hpmrSlopeStandard"):
+        cmd(name, f"{num[name]:.0f}")
+    cmd("noabsSpread", f"{num['noabsSpread']:,.0f}")
     cmd("runHost", env["host"].split(".")[0])
     cmd("runDate", env["date"])
     cmd("runNumpy", env["numpy"])

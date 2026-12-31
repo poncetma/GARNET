@@ -1,0 +1,24 @@
+preCICE 3.5.0 pytest 9.2.0 numpy 2.5.5
+============================= test session starts ==============================
+platform linux -- Python 3.12.15, pytest-9.2.0, pluggy-1.7.0 -- /data/user/poncet_m/GARNET/envs/precice-aarch64/bin/python
+rootdir: /tmp/garnet-precice-1550759
+configfile: pyproject.toml
+collecting ... collected 6 items
+
+tests/benchmarks/test_coupled_precice.py::test_the_mapping_across_precice_is_exact PASSED [ 16%]
+tests/benchmarks/test_coupled_precice.py::test_both_participants_see_the_same_iteration_count PASSED [ 33%]
+tests/benchmarks/test_coupled_precice.py::test_lockstep_with_the_internal_driver PASSED [ 50%]
+tests/benchmarks/test_coupled_precice.py::test_the_energy_balance_holds_in_the_external_coupling PASSED [ 66%]
+tests/benchmarks/test_coupled_precice.py::test_quasi_newton_reaches_the_same_fixed_point PASSED [ 83%]
+tests/benchmarks/test_coupled_precice.py::test_lockstep_on_the_extruded_core PASSED [100%]
+
+- generated xml file: /data/user/poncet_m/GARNET/results/code-review-2026-12-15/precice-published/gpu/out/junit.xml -
+============================== slowest durations ===============================
+49.84s call     tests/benchmarks/test_coupled_precice.py::test_lockstep_on_the_extruded_core
+6.10s call     tests/benchmarks/test_coupled_precice.py::test_quasi_newton_reaches_the_same_fixed_point
+5.53s setup    tests/benchmarks/test_coupled_precice.py::test_the_mapping_across_precice_is_exact
+2.96s call     tests/benchmarks/test_coupled_precice.py::test_lockstep_with_the_internal_driver
+0.07s call     tests/benchmarks/test_coupled_precice.py::test_the_energy_balance_holds_in_the_external_coupling
+
+(13 durations < 0.005s hidden.  Use -vv to show these durations.)
+========================= 6 passed in 71.58s (0:01:11) =========================

@@ -77,8 +77,8 @@ Dates are the last recorded run or edition in each folder's README or report.
 
 | Record | What it shows | Reference | Report | Tests | Status, updated |
 |---|---|---|---|---|---|
-| [thermal-coupling](verification/coupling/thermal-coupling/) | Power edit, mixed-cell heat-pipe sinks, energy balance, HP-MR coupled fixed point (Picard, Anderson), Doppler/expansion feedback, coupled transients | exact identities and energy balance; self-convergence | [PDF](verification/coupling/thermal-coupling/thermal-coupling.pdf) | [test_feedback.py](../tests/verification/test_feedback.py), [test_coupling.py](../tests/verification/test_coupling.py), ... | current, 2026-12-04 |
-| [precice-coupling](verification/coupling/precice-coupling/) | preCICE coupling against the internal driver: identity mapping, lockstep iterates, shared fixed point (stored cluster records only) | internal `CoupledSolver` (code) | [PDF](verification/coupling/precice-coupling/precice-coupling.pdf) | [test_coupled_precice.py](../tests/benchmarks/test_coupled_precice.py) | current, 2026-12-07 (6/6 on CPU and on GH200) |
+| [thermal-coupling](verification/coupling/thermal-coupling/) | Power edit, mixed-cell heat-pipe sinks, energy balance, HP-MR coupled fixed point (Picard, Anderson), Doppler/expansion feedback, coupled transients | exact identities and energy balance; self-convergence | [PDF](verification/coupling/thermal-coupling/thermal-coupling.pdf) | [test_feedback.py](../tests/verification/test_feedback.py), [test_coupling.py](../tests/verification/test_coupling.py), ... | current, 2026-12-31 (published HP-MR geometry) |
+| [precice-coupling](verification/coupling/precice-coupling/) | preCICE coupling against the internal driver: identity mapping, lockstep iterates, shared fixed point (stored cluster records only) | internal `CoupledSolver` (code) | [PDF](verification/coupling/precice-coupling/precice-coupling.pdf) | [test_coupled_precice.py](../tests/benchmarks/test_coupled_precice.py) | current, 2026-12-31 (published HP-MR geometry; 6/6 on CPU and on GH200) |
 
 ## Numerical methods and performance studies
 
