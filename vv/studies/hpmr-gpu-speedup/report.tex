@@ -56,7 +56,10 @@ The gain comes from faster arithmetic and from fewer inner iterations, which
 stop at the round-off of single precision. That round-off limits the accuracy:
 at refine 8, $k$ was off by 3 to 13~pcm for all five methods, at refine 12 by more
 than 100~pcm for diffusion and SP$_3$, although the outer iteration met its
-tolerances. \SN{} and 2D/1D have no single
+tolerances. The cause is the inner solve: the exchange between small cells in
+air is about a thousand times larger than the absorption, the residual cannot
+fall below its rounding, and the outer iteration takes the standstill for
+convergence. \garnet{} now warns when this limits a solve. \SN{} and 2D/1D have no single
 precision.
 
 \section{Accuracy}

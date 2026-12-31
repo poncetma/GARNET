@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import copy
 import time
+import warnings
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 
@@ -196,6 +197,36 @@ class StepNotConverged(RuntimeError):
         self.t, self.sweeps, self.feedback_iterations = t, sweeps, feedback_iterations
 
 
+def _single_precision_hint(dtype):
+    """For the error of a step in single precision, which often cannot reach
+    its tolerance whatever the iterations: empty in double precision."""
+    if np.finfo(dtype).eps <= np.finfo(np.float64).eps:
+        return ""
+    return ("; the solve is in single precision, whose rounding may be the limit: use "
+            "dtype=float64, or a looser tol_step")
+
+
+def _warn_of_step_rounding(run, dtype, product, source, t):
+    """Once per run: single precision limits the power of a monolithic step.
+    eps ||diag(A) x|| / ||b||, ``product`` over ``source``, is the relative
+    error a step can keep, b its fixed source: near criticality that is far
+    below the fission source, so a step suffers more than the steady state.
+    20 steps after a kick, diffusion and SP3 slabs, 2026-12-31: P within 6e-5
+    of float64 below the limit; 7e-4 to 7e-2 off above it."""
+    from .solver import _ROUNDING_WARNING
+    eps = float(np.finfo(dtype).eps)
+    if (eps <= np.finfo(np.float64).eps or not source > 0.0
+            or getattr(run, "_step_rounding_warned", False)):
+        return
+    level = eps * product / source
+    if level > _ROUNDING_WARNING:
+        run._step_rounding_warned = True
+        warnings.warn(
+            f"single precision limits this transient: at t={t:g} s the rounding of the operator is "
+            f"{level:.0e} of the step's fixed source, an error of the power that each step can "
+            "add. Use dtype=float64, a coarser mesh or narrower steps", RuntimeWarning, stacklevel=2)
+
+
 def _step_not_converged(t, sweeps, change, amplitude, amplitude_tol, tol_step,
                         fixed_total, emission_total, dtype=np.float64) -> RuntimeError:
     """The error of a within-step fixed point that ran out of sweeps. The
@@ -211,7 +242,7 @@ def _step_not_converged(t, sweeps, change, amplitude, amplitude_tol, tol_step,
                     f"(W / Fx = {emission_total / fixed_total:.0f}), above the target: "
                     f"tol_step={tol_step:g} cannot be resolved here, use tol_step >= "
                     f"{noise:.1e}")
-    return StepNotConverged(message, t=t, sweeps=sweeps)
+    return StepNotConverged(message + _single_precision_hint(dtype), t=t, sweeps=sweeps)
 
 
 def _non_physical_step(t, iterations, unit, total) -> StepNotConverged | None:
@@ -1383,6 +1414,7 @@ class TransientSolver:
                     raise ValueError("initial_steady flux must be finite")
                 steady = copy.copy(initial_steady)
                 steady.flux = initial_flux.copy()
+                eig.warn_of_rounding(initial_flux, steady.k_eff, stacklevel=4)
         if not steady.converged:
             raise RuntimeError(f"initial steady state did not converge: {steady}")
         k0 = steady.k_eff
@@ -1968,7 +2000,7 @@ class TransientSolver:
                             ops, fields, fission_emission_weights, k0,
                             rhs_weight=rhs_weight, group_batch=batch,
                             options=mg_kw, precond_degree=self.precond_degree,
-                            drift=drift_linear if drift_now else None)
+                            drift=drift_linear if drift_now else None, run=eig)
                     phi_stack = batch["phi"] if batch is not None else xp.stack(phi)
                     endpoint = monolithic_step.solve(
                         phi_stack, carried_flux, time_history_weight, delayed_sources,

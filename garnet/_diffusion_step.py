@@ -63,7 +63,8 @@ class MonolithicDiffusionStep:
     ROUNDING = 4.0
 
     def __init__(self, operators, fields, emission_weights, k0, *, rhs_weight,
-                 group_batch, options, precond_degree, drift=None):
+                 group_batch, options, precond_degree, drift=None, run=None):
+        self.run = self if run is None else run     # lives as long as the run: warns once
         self.options = options
         # Moving precursors: drift(S) -> per-group D(S) - D(0), the delayed
         # emission linear in the fission source S, eliminated into the
@@ -90,7 +91,8 @@ class MonolithicDiffusionStep:
         """The endpoint flux at time ``t``. Raises
         :class:`~garnet.transient.StepNotConverged` when FGMRES runs out of
         iterations, which an adaptive march retries narrower."""
-        from .transient import StepNotConverged
+        from .transient import (StepNotConverged, _single_precision_hint,
+                                _warn_of_step_rounding)
         options = self.options
         maxiter = int(options.get("maxiter", 300))
         if workspace is None:
@@ -108,8 +110,11 @@ class MonolithicDiffusionStep:
         # (tol_step below about 1e-11) ran out of iterations at up to 8 times
         # its target.
         xp = self.block.xp
-        rounding = (self.ROUNDING * float(np.finfo(flux.dtype).eps)
-                    * float(xp.sqrt(xp.sum((flux / self.block.inv_diag) ** 2))))
+        product = float(xp.sqrt(xp.sum((flux / self.block.inv_diag) ** 2)))
+        rounding = self.ROUNDING * float(np.finfo(flux.dtype).eps) * product
+        if flux.dtype != np.float64:
+            _warn_of_step_rounding(self.run, flux.dtype, product, float(xp.linalg.norm(rhs)),
+                                   0.0 if t is None else t)
         try:
             solved, iterations = fgmres(
                 self.block.apply if self.drift is None else self._apply_with_drift,
@@ -121,7 +126,8 @@ class MonolithicDiffusionStep:
                 maxiter=maxiter, workspace=workspace)
         except RuntimeError as error:
             at = "" if t is None else f" at t={t:g} s"
-            raise StepNotConverged(f"time step{at}: {error}", t=t, sweeps=maxiter) from error
+            raise StepNotConverged(f"time step{at}: {error}{_single_precision_hint(flux.dtype)}",
+                                   t=t, sweeps=maxiter) from error
         return EndpointSolution(solved, iterations,
                                 self.preconditioner.stats.inner_iterations,
                                 workspace)

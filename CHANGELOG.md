@@ -8,6 +8,13 @@ The work plan and its rationale are in
 
 ### Added
 
+- **Warning when single precision limits an eigenvalue solve:** on fine meshes
+  with near-void the inner solves stop at the rounding of the operator, and k is
+  off although the outer iteration converged (3-D HP-MR, float32 at refine 12:
+  -133 pcm). Diffusion, SP_N and SDP_N; their transients warn when the rounding
+  limits the power of a step, and a failed step says so.
+- **SP_N and SDP_N transients in float32** run with the monolithic steps: every
+  step had asked for a residual below its rounding and failed.
 - **Postprocessing of steady states:** `garnet.steady_view`,
   `result.basic_results()` (dictionary, JSON, CSV), `result.to_vtk()` (`.vtu`
   files of every geometry for ParaView and PyVista, no new dependency) and

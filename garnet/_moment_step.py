@@ -147,7 +147,9 @@ def solve_moment_step(t, adapter, source, options, *, tol_step, fixed_total, amp
     Returns (S, GMRES iterations, workspace). Stops at a relative residual of
     ``rtol`` (0.1 ``tol_step``) with the amplitude error, the residual's
     whole-core balance over the fixed source, below ``amplitude_tol``."""
-    from .transient import StepNotConverged, _non_physical_step
+    from ._diffusion_step import MonolithicDiffusionStep
+    from .transient import (StepNotConverged, _non_physical_step, _single_precision_hint,
+                            _warn_of_step_rounding)
     system, xp, st = MomentStepSystem(adapter, source, options), adapter.xp, adapter.stepper
     U, b = xp.stack(list(st._U)), system.rhs()
     restart, maxiter = int(options.get("restart", 20)), int(options.get("maxiter", 300))
@@ -157,18 +159,26 @@ def solve_moment_step(t, adapter, source, options, *, tol_step, fixed_total, amp
         system.set_mode(U)
     rtol, floor = float(options.get("rtol", max(0.1 * tol_step, 1e-12))), 1e-14
     total = 0
+    # as the diffusion step: no solve gets below the rounding of A x, which
+    # single precision puts far above rtol
+    product = np.sqrt(sum(float(xp.linalg.norm(u / op.inv_diag)) ** 2
+                          for u, op in zip(U, adapter.ops)))
+    rounding = MonolithicDiffusionStep.ROUNDING * float(np.finfo(U.dtype).eps) * product
+    size = float(xp.linalg.norm(b))
+    _warn_of_step_rounding(st, U.dtype, product, size, t)
     while True:
         try:
-            x, n = fgmres(system.apply, b, U, None, xp, rtol=rtol,
+            x, n = fgmres(system.apply, b, U, None, xp, rtol=rtol, atol=rounding,
                           maxiter=max(maxiter - total, 1), precond=system.precondition,
                           restart=restart, workspace=workspace)
         except RuntimeError as error:
-            raise StepNotConverged(f"time step at t={t:g} s: {error}", t=t,
+            raise StepNotConverged(f"time step at t={t:g} s: {error}"
+                                   f"{_single_precision_hint(U.dtype)}", t=t,
                                    sweeps=maxiter) from error
         U, total = x.copy(), total + n
         amplitude = (abs(system.balance(b - system.apply(U))) / fixed_total
                      if fixed_total > 0.0 else 0.0)
-        if amplitude < amplitude_tol or rtol <= floor:
+        if amplitude < amplitude_tol or rtol <= floor or rtol * size <= rounding:
             break
         rtol = max(rtol * min(0.1, 0.5 * amplitude_tol / amplitude), floor)
     S = system.fission(U)

@@ -184,3 +184,33 @@ def test_float32_shifted_solves_stop_at_their_rounding_level(cls):
     assert r[0].flux.dtype == np.float32
     assert r[0].multigroup_iterations < 2 * r[1].multigroup_iterations
     assert abs(r[0].k_eff - r[1].k_eff) < 1e-6
+
+
+@pytest.mark.parametrize("shift", [0.05, None])
+def test_a_single_precision_solve_says_when_rounding_limits_it(shift):
+    """A 1 m slab of fuel and reflector: k in float32 is 0.3 pcm off float64 with
+    2 cm cells, silently, and 40 to 80 pcm off with 1.25 mm cells, shift or not, with a
+    RuntimeWarning; float64 never warns. Broken on purpose (threshold 1): no
+    warning on the fine mesh."""
+    import warnings
+
+    from garnet import Grid, Material
+    materials = [Material(name="fuel", diffusion=[1.0], sigma_a=[0.02], nu_sigma_f=[0.024]),
+                 Material(name="reflector", diffusion=[1.0], sigma_a=[0.01], nu_sigma_f=[0.0])]
+
+    def run(n, dtype):
+        mmap = np.zeros((n, 1, 1), int)
+        mmap[2 * n // 5:3 * n // 5] = 1
+        solver = DiffusionEigenSolver(Grid((n, 1, 1), (100.0, 1.0, 1.0)), materials, mmap,
+                                      bc=("vacuum", "reflective", "reflective"), device="cpu",
+                                      dtype=dtype)
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            r = solver.solve(tol_k=1e-7, tol_source=1e-6, wielandt_shift=shift)
+        assert r.converged
+        return r.k_eff, any("single precision" in str(w.message) for w in seen)
+    for n, off in ((50, False), (800, True)):
+        (double, silent), (single, said) = run(n, np.float64), run(n, np.float32)
+        difference = 1e5 * abs(single - double)
+        assert not silent and said == off, difference
+        assert (difference > 20.0) if off else (difference < 0.5)

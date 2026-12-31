@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import inspect
 import time
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -270,6 +271,14 @@ _MULTIGROUP_DEFAULTS = dict(scatter_sweeps=None, inner_rtol=0.1, inner_maxiter=2
 # k (2-D, 1 cm cells, float32 vs float64: 0.1-0.3 pcm at 1.0, 1.0 pcm at 2.0,
 # 2.2-2.4 pcm at 4.0; float32 CG: 0.06 pcm).
 _ROUNDING_RTOL = 1.0
+
+# In single precision the rounding of A x over the fission source,
+# eps ||diag(A) x|| / ||b||, estimates the error of k: |k32 - k64| was 0.05 to
+# 1.6 of it in 37 solves (slabs and the 2-D HP-MR, diffusion and SP3, with and
+# without a shift, 2026-12-31), below 0.7 pcm wherever it was below 3e-5. The
+# solves warn above that: they look converged, as warm-started inner solves
+# that cannot improve leave the outers unchanged.
+_ROUNDING_WARNING = 3e-5
 
 
 class _ShiftedMultigroupSystem:
@@ -520,6 +529,28 @@ class _DiffusionEigenEngine(EigenEngine):
             return tol
         product = float(xp.linalg.norm(self.state[g] / self.solver.ops[g].inv_diag))
         return max(tol, self.rounding * product / norm)
+
+    def rounding_level(self, k):
+        """eps ||diag(A) x|| / ||b||, the largest of the groups, at the present
+        state: see _ROUNDING_WARNING."""
+        norm, source, levels = self.xp.linalg.norm, self.source(), [0.0]
+        for g in self.groups:
+            b = float(norm(self.solver._rhs(g, self._group_source(g, source, k, None), self.adjoint)))
+            if b > 0.0:
+                levels.append(float(norm(self.state[g] / self.solver.ops[g].inv_diag)) / b)
+        return float(np.finfo(self.solver.dtype).eps) * max(levels)
+
+    def warn_of_rounding(self, k, stacklevel):
+        """Say so where single precision keeps k off (_ROUNDING_WARNING)."""
+        if np.finfo(self.solver.dtype).eps <= np.finfo(np.float64).eps:
+            return
+        level = self.rounding_level(k)
+        if level > _ROUNDING_WARNING:
+            warnings.warn(
+                "single precision limits this solve: the rounding of the operator on this mesh is "
+                f"{level:.0e} of the fission source, and k may be off by up to about "
+                f"{2e5 * level:.0f} pcm however well the iteration converged. Use dtype=float64, or "
+                "a coarser mesh", RuntimeWarning, stacklevel=stacklevel)
 
     def _group_source(self, g, source, k, extra):
         s, xp, batch = self.solver, self.xp, self.batch
@@ -956,6 +987,7 @@ class _PowerIterationSolver:
         if engine.shifted is not None:
             inner += engine.shifted.inner_iterations
         self.state = engine.state              # moments included, for a transient's start
+        engine.warn_of_rounding(out.k, stacklevel=3)
         return Result(
             k_eff=out.k, flux=xp.stack([engine._phi(g) for g in range(self.n_groups)]),
             converged=out.converged, outer_iterations=out.outers, inner_iterations=inner,
@@ -964,6 +996,13 @@ class _PowerIterationSolver:
             multigroup_iterations=engine.multigroup_iterations,
             cmfd_iterations=(0 if cm is None
                              else cm.c.cmfd.iterations["shifted"] - cmfd_shifted0))
+
+    def warn_of_rounding(self, flux, k, stacklevel=3):
+        """The warning of :meth:`solve` where single precision keeps k off, for
+        a flux and k solved elsewhere (a transient's ``initial_steady``)."""
+        if np.finfo(self.dtype).eps > np.finfo(np.float64).eps:
+            _DiffusionEigenEngine(self, self._state_from_flux(flux, False), False
+                                  ).warn_of_rounding(k, stacklevel + 1)
 
 
 def _conjugated_by_row_scale(op):

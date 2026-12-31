@@ -135,3 +135,44 @@ def test_refusals():
     # prompt-supercritical and too wide: no positive solution
     with pytest.raises(StepNotConverged, match="non-physical fission source"):
         _run(core, "sp3", hot=F3.replace(sigma_a=[0.008, 0.02, 0.055]), t_end=0.1, dt=0.05)
+
+
+@pytest.mark.parametrize("order", [None, 1, 3])
+def test_single_precision_steps_say_when_rounding_limits_them(order):
+    """Diffusion (None), SP1 and SP3 on a 1 m slab after a kick, 20 steps. Before
+    2026-12-31 every SP_N step in float32 ran out of iterations, asking for a
+    residual below its rounding. 0.1 ms steps, 2 cm cells: P within 4e-5 of
+    float64, silently; 10 ms steps: 0.1 % off, with one RuntimeWarning from
+    the steps (the steady state is good to 0.3 pcm and silent). float64 is
+    silent. Broken on purpose (no check in the steps): no warning."""
+    import warnings
+
+    from garnet import Grid, Kinetics, Material, TransientSolver
+    from garnet.transient import TransientSPNSolver
+    kinetics = Kinetics(velocities=[1e6], beta=[0.0065], decay=[0.08])
+    mmap = np.zeros((50, 1, 1), int)
+    mmap[20:30] = 1
+
+    def core(t):
+        a = 0.02 if t <= 0 else 0.02 * (1 - 1e-3)
+        return [Material(name="fuel", diffusion=[1.0], sigma_a=[a], nu_sigma_f=[0.024], total=[1 / 3],
+                         sigma_s=[[1 / 3 - a]]),
+                Material(name="reflector", diffusion=[1.0], sigma_a=[0.01], nu_sigma_f=[0.0],
+                         total=[1 / 3], sigma_s=[[1 / 3 - 0.01]])], mmap
+
+    def run(dt, dtype):
+        cls, kw = (TransientSolver, {}) if order is None else (TransientSPNSolver, dict(order=order))
+        solver = cls(Grid((50, 1, 1), (100.0, 1.0, 1.0)), core, kinetics, device="cpu", dtype=dtype,
+                     bc=("vacuum", "reflective", "reflective"), **kw)
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            r = solver.solve(t_end=20 * dt, dt=dt, step_solver="monolithic",
+                             steady_kwargs=dict(tol_k=1e-7, tol_source=1e-6))
+        return np.asarray(r.power)[-1], [str(w.message) for w in seen
+                                         if "single precision" in str(w.message)]
+    for dt, limited in ((1e-4, False), (1e-2, True)):
+        (double, silent), (single, said) = run(dt, np.float64), run(dt, np.float32)
+        off = abs(single / double - 1)
+        assert not silent and len(said) == limited, (off, said)
+        assert all("this transient" in s for s in said)
+        assert (off > 3e-4) if limited else (off < 1e-4)
