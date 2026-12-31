@@ -565,7 +565,8 @@ def _marshak_faces(xp, grid, bc, D_list, g, active=None, mask_bc=None):
     return out
 
 
-def _vacuum_blocks(xp, grid, bc, D_list, g, active=None, mask_bc=None, op_cls=None):
+def _vacuum_blocks(xp, grid, bc, D_list, g, active=None, mask_bc=None, op_cls=None,
+                   axial_limits=None):
     """The coupled Marshak term ``[(index, K)]`` of a block on ``grid`` with
     moment stencil ``op_cls``: the mesh's own ``boundary_blocks``, the
     stencil's ``marshak_faces`` (the triangular lattice), or the Cartesian /
@@ -575,7 +576,8 @@ def _vacuum_blocks(xp, grid, bc, D_list, g, active=None, mask_bc=None, op_cls=No
         return boundary_blocks(xp, bc, D_list, g)
     faces = getattr(op_cls, "marshak_faces", None)
     if faces is not None:
-        return faces(xp, grid, bc, D_list, g, active=active, mask_bc=mask_bc)
+        return faces(xp, grid, bc, D_list, g, active=active, mask_bc=mask_bc,
+                     axial_limits=axial_limits)
     return _marshak_faces(xp, grid, normalize_bc(bc), D_list, g,
                           active=active, mask_bc=mask_bc)
 
@@ -628,7 +630,10 @@ class SDPNGroupOperator:
                  active=None, mask_bc=BC_VACUUM, op_cls=None, coeffs=None,
                  boundary_g=None, theta=None, symmetrize=False,
                  hybrid_mask=None, hybrid_mask_bc=BC_REFLECTIVE,
-                 hybrid_confine=False, sigma_moments=None):
+                 hybrid_confine=False, sigma_moments=None, axial_limit=None):
+        # axial_limit: the largest axial D_1 (garnet.tri.TriGroupOperator). It
+        # stands for a smallest Sigma of the odd moments, 1 / (3 axial_limit),
+        # so D_i = 1 / ((4i - 1) Sigma) takes 3 / (4i - 1) of it
         if getattr(grid, "geometry", None) == "mesh" and (active is not None or hybrid_mask is not None or hybrid_confine):
             raise ValueError("mesh active/hybrid masks are unsupported; classify exposed faces explicitly")
         coeffs = coeffs if coeffs is not None else _SDPN_C
@@ -713,6 +718,8 @@ class SDPNGroupOperator:
         # same coupled term, so the moment operators see them as reflective too.
         D_list = [D1 if i == 0 else 1.0 / ((4 * (i + 1) - 1) * sig_l(2 * i + 1))
                   for i in range(M)]
+        limits = (None if axial_limit is None else
+                  [xp.asarray(axial_limit) * (3.0 / (4 * i + 3)) for i in range(M)])
         mesh_boundary = getattr(grid, "moment_boundary_conditions", None)
         # normalize_tri_bc keeps "periodic" for the triangular moment operator
         # (a Cartesian GroupOperator refuses it itself)
@@ -757,7 +764,8 @@ class SDPNGroupOperator:
         self.moments = [
             op_cls(xp, grid, D_list[i], A(i, i), bc=bc_mom,
                    active=(active if i == 0 or not confined else hi_active),
-                   mask_bc=(mask_bc_mom if i == 0 or not confined else hybrid_mask_bc))
+                   mask_bc=(mask_bc_mom if i == 0 or not confined else hybrid_mask_bc),
+                   **({} if limits is None else dict(axial_limit=limits[i])))
             for i in range(M)]
         self.symmetric = self.symmetric and all(getattr(m, "symmetric", True)
                                                 for m in self.moments)
@@ -785,7 +793,8 @@ class SDPNGroupOperator:
         diag = xp.stack([m.diag for m in self.moments])   # (M, *grid)
         if boundary_g is not None:
             self.marshak = _vacuum_blocks(xp, grid, bc, D_list, boundary_g,
-                                          active=active, mask_bc=mask_bc, op_cls=op_cls)
+                                          active=active, mask_bc=mask_bc, op_cls=op_cls,
+                                          axial_limits=limits)
             # Fold the coupled boundary's diagonal (i,i) into the Jacobi diagonal.
             for index, K in self.marshak:
                 for i in range(M):

@@ -1085,7 +1085,12 @@ class SDPNEigenSolver(_PowerIterationSolver):
     def __init__(self, *args, linear_solver: str | None = None,
                  marshak_vacuum: bool | None = None, symmetrize: bool | None = None,
                  spn_precondition: int | bool = 0,
-                 anisotropic_scattering: bool = False, **kwargs):
+                 anisotropic_scattering: bool = False, axial_diffusion_limit=None, **kwargs):
+        # axial_diffusion_limit: triangular prisms only, see
+        # garnet.tri.TriSDPNEigenSolver
+        self.axial_diffusion_limit = axial_diffusion_limit
+        if axial_diffusion_limit is not None and not hasattr(self._moment_op_cls, "marshak_faces"):
+            raise ValueError("axial_diffusion_limit is for triangular prisms only")
         # anisotropic_scattering: True builds every
         # moment slot from the P_l removals Sigma_l = Sigma_t - Sigma_s,l
         # (D_0 = 1/(3 Sigma_1), D_i = 1/((4i+3) Sigma_{2i+1}), the reactions
@@ -1177,8 +1182,8 @@ class SDPNEigenSolver(_PowerIterationSolver):
         if symmetrize is None:
             if r is not None:
                 symmetrize = not identity and not self.marshak_vacuum
-            elif hybrid:
-                symmetrize = False
+            elif hybrid or axial_diffusion_limit is not None:
+                symmetrize = False              # the congruence mixes the moments' D
             else:
                 symmetrize = (not self.marshak_vacuum and not self._anisotropic
                               and _congruence_available(self._order, grid, bc,
@@ -1188,6 +1193,9 @@ class SDPNEigenSolver(_PowerIterationSolver):
             raise ValueError("the symmetrizing-congruence path assumes one "
                              "Sigma_t for every higher moment; anisotropic "
                              "scattering needs symmetrize=False")
+        if axial_diffusion_limit is not None and symmetrize and r is None:
+            raise ValueError("axial_diffusion_limit cannot use the symmetrizing-congruence "
+                             "path (it mixes the moments' D); pass symmetrize=False")
         if hybrid and symmetrize and r is None:
             raise ValueError("hybrid_mask cannot use the symmetrizing-congruence "
                              "path (it mixes moments across the whole domain); "
@@ -1239,6 +1247,10 @@ class SDPNEigenSolver(_PowerIterationSolver):
             return
         bg = self._g_coeffs[self._order] if self.marshak_vacuum else None
         diffusion, sig_m = self._spn_moment_data(diffusion)
+        limit = [None] * self.n_groups
+        if self.axial_diffusion_limit is not None:
+            from .tri import checked_axial_limit
+            limit = checked_axial_limit(self.axial_diffusion_limit, self.n_groups, grid)
         self.ops = [SDPNGroupOperator(self.xp, grid, diffusion[g], sigma_t[g],
                                       removal[g], order=self._order, bc=bc,
                                       active=self.active, mask_bc=self.mask_bc,
@@ -1247,7 +1259,7 @@ class SDPNEigenSolver(_PowerIterationSolver):
                                       symmetrize=self._symmetrize,
                                       hybrid_mask=self.hybrid_mask,
                                       hybrid_confine=self.hybrid_confine,
-                                      sigma_moments=sig_m[g])
+                                      sigma_moments=sig_m[g], axial_limit=limit[g])
                     for g in range(self.n_groups)]
         if self._spn_precond:
             # Matched-order standard-SPN companion blocks (symmetric tables,
@@ -1259,7 +1271,8 @@ class SDPNEigenSolver(_PowerIterationSolver):
                 mask_bc=self.mask_bc, op_cls=self._moment_op_cls,
                 coeffs=_SPN_C, boundary_g=bg_spn,
                 hybrid_mask=self.hybrid_mask,
-                hybrid_confine=self.hybrid_confine, sigma_moments=sig_m[g])
+                hybrid_confine=self.hybrid_confine, sigma_moments=sig_m[g],
+                axial_limit=limit[g])
                 for g in range(self.n_groups)]
 
     def _spn_moment_data(self, diffusion):

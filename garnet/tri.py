@@ -80,6 +80,23 @@ class TriGrid:
         return (_SQRT3 / 4.0) * self.side**2 * self.dz
 
 
+def checked_axial_limit(limit, groups, grid):
+    """``axial_diffusion_limit`` as (G, *grid.shape), or None."""
+    if limit is None:
+        return None
+    limit = np.asarray(limit, dtype=float)
+    if len(grid.shape) != 4:
+        raise ValueError("axial_diffusion_limit needs an extruded (prism) grid")
+    if not np.all(limit > 0.0):                            # NaN fails too
+        raise ValueError("axial_diffusion_limit must be positive lengths in cm")
+    return np.broadcast_to(limit, (groups, *grid.shape))
+
+
+def _limited(xp, D, limit):
+    """min(D, limit), D itself without a limit."""
+    return D if limit is None else xp.minimum(D, xp.asarray(limit, dtype=D.dtype))
+
+
 class TriGroupOperator:
     """Within-group triangular-FV operator A = -div(D grad .) + Sigma_r.
 
@@ -94,7 +111,9 @@ class TriGroupOperator:
     supports_out = True
 
     def __init__(self, xp, grid: TriGrid, D, removal, bc=BC_VACUUM, active=None,
-                 mask_bc=BC_VACUUM, df=None, bcf=None):
+                 mask_bc=BC_VACUUM, df=None, bcf=None, axial_limit=None):
+        # axial_limit: (*grid.shape), the largest D of the z faces, for columns
+        # of near-void (TriDiffusionEigenSolver, ``axial_diffusion_limit``).
         # z faces read bc's z axis; the lattice's outer in-plane edges (no mask)
         # its rows / columns. "periodic" wraps an axis into a torus: rows
         # (down row 0 <-> up row nr-1), columns (down col 0 <-> up col nc-1),
@@ -110,6 +129,7 @@ class TriGroupOperator:
             raise Unsupported("per-face discontinuity factors have no wrap faces; "
                               "pass per-cell df with a periodic lattice")
         h, dz = grid.side, grid.dz
+        Dz = _limited(xp, D, axial_limit)
         kf = 4.0 / (h * h)
         alpha_edge = face_alpha(mask_bc)
 
@@ -209,9 +229,9 @@ class TriGroupOperator:
                   fR_h if df is not None else one(Du[:, :-1]),
                   2.0 * Dd[:, 1:] * kf, 2.0 * Du[:, :-1] * kf)}
         w_hyp, w_v, w_h = a_hyp, a_v, a_h
-        wz = (harmonic_mean(D[..., :-1], D[..., 1:]) / dz**2   # axial neighbour
+        wz = (harmonic_mean(Dz[..., :-1], Dz[..., 1:]) / dz**2   # axial neighbour
               if len(grid.shape) == 4 and grid.shape[3] > 1 else None)
-        wzw = (harmonic_mean(D[..., 0], D[..., -1]) / dz**2    # axial wrap
+        wzw = (harmonic_mean(Dz[..., 0], Dz[..., -1]) / dz**2    # axial wrap
                if self.periodic[2] else None)
 
         act = None
@@ -353,22 +373,22 @@ class TriGroupOperator:
                 for a_sl, b_sl in (((Ellipsis, 0), (Ellipsis, -1)),
                                    ((Ellipsis, -1), (Ellipsis, 0))):
                     diag[a_sl] += xp.where(act[a_sl] & ~act[b_sl],
-                                           robin_face_term(xp, D[a_sl], dz, alpha_edge), 0.0)
+                                           robin_face_term(xp, Dz[a_sl], dz, alpha_edge), 0.0)
         elif len(grid.shape) == 4:
             for alpha, sl in ((face_alpha(bc[2][0]), (Ellipsis, 0)),
                               (face_alpha(bc[2][1]), (Ellipsis, -1))):
                 if alpha == 0.0:
                     continue
-                term = robin_face_term(xp, D[sl], dz, alpha)
+                term = robin_face_term(xp, Dz[sl], dz, alpha)
                 if act is not None:
                     term = xp.where(act[sl], term, 0.0)
                 diag[sl] += term
             if act is not None and alpha_edge != 0.0 and grid.shape[3] > 1:
                 lo, hi = (Ellipsis, slice(1, None)), (Ellipsis, slice(0, -1))
                 diag[lo] += xp.where(act[lo] & ~act[hi],
-                                     robin_face_term(xp, D[lo], dz, alpha_edge), 0.0)
+                                     robin_face_term(xp, Dz[lo], dz, alpha_edge), 0.0)
                 diag[hi] += xp.where(act[hi] & ~act[lo],
-                                     robin_face_term(xp, D[hi], dz, alpha_edge), 0.0)
+                                     robin_face_term(xp, Dz[hi], dz, alpha_edge), 0.0)
 
         if act is not None:
             diag = xp.where(act, diag, 1.0)
@@ -637,7 +657,7 @@ def _tri_vacuum_face_counts(grid, bc, active=None, mask_bc=None):
     return plane, axial
 
 
-def tri_marshak_faces(xp, grid, bc, D_list, g, active=None, mask_bc=None):
+def tri_marshak_faces(xp, grid, bc, D_list, g, active=None, mask_bc=None, axial_limits=None):
     """The coupled Marshak vacuum term of the SP_N/SDP_N blocks on a
     triangular lattice, ``-n.D grad U = (g (x) I) U`` on every vacuum face:
     the counterpart of :func:`garnet.spn._marshak_faces` (same derivation,
@@ -651,7 +671,8 @@ def tri_marshak_faces(xp, grid, bc, D_list, g, active=None, mask_bc=None):
     exactly :class:`TriGroupOperator`'s vacuum Robin term on both kinds of
     face, so SP1 with this boundary is triangular diffusion. A cell's faces
     of each kind add up (``_tri_vacuum_face_counts``), so the result is one
-    ``(index, K)`` pair. Its K is symmetric for the SPN family (symmetric g),
+    ``(index, K)`` pair. ``axial_limits``: the moments' ``axial_limit``, for the
+    axial faces. Its K is symmetric for the SPN family (symmetric g),
     as on Cartesian grids."""
     plane, axial = _tri_vacuum_face_counts(grid, bc, active, mask_bc)
     cells = (plane > 0) | (axial > 0)
@@ -673,6 +694,9 @@ def tri_marshak_faces(xp, grid, bc, D_list, g, active=None, mask_bc=None):
     n_axial = xp.asarray(axial[nz_idx], dtype=gm.dtype)[:, None, None]
     K = n_plane * coupled(2.0 * _SQRT3 * D / h, 4.0 / (_SQRT3 * h))
     if axial.any():
+        if axial_limits is not None:
+            D = xp.stack([_limited(xp, D[..., i], axial_limits[i][index]) for i in range(M)],
+                         axis=-1)
         K = K + n_axial * coupled(2.0 * D / dz, 1.0 / dz)
     return [(index, K)]
 
@@ -904,9 +928,17 @@ class TriDiffusionEigenSolver(DiffusionEigenSolver):
     NOTE the operator is non-symmetric once df varies across a face, so a
     non-symmetric ``linear_solver`` (gmres/bicgstab) is required; CG assumes
     symmetry and will not converge to the right answer.
+
+    ``axial_diffusion_limit`` (prisms; default None) is the largest diffusion
+    coefficient of the axial faces in cm, a number or an array that broadcasts
+    to (G, *grid.shape): in columns of near-void, diffusion along z leaks far
+    more than the directions of the neutrons allow. Free streaming in a long
+    channel of width d has about d / 3. The in-plane coefficients stay. The
+    same option as in 2D/1D (:class:`garnet.sn_2d1d.TriSN2D1DSolver`).
     """
 
-    def __init__(self, *args, df=None, bcf=None, **kwargs):
+    def __init__(self, *args, df=None, bcf=None, axial_diffusion_limit=None, **kwargs):
+        self.axial_diffusion_limit = axial_diffusion_limit
         # Set before super().__init__, which calls _build_operators.
         self.df = df
         self.bcf = bcf
@@ -936,17 +968,21 @@ class TriDiffusionEigenSolver(DiffusionEigenSolver):
     def _build_operators(self, grid, diffusion, sigma_t, removal, bc):
         df = getattr(self, "df", None)
         bcf = getattr(self, "bcf", None)
+        limit = checked_axial_limit(self.axial_diffusion_limit, self.n_groups, grid)
         self.ops = [TriGroupOperator(self.xp, grid, diffusion[g], removal[g], bc=bc,
                                      active=self.active, mask_bc=self.mask_bc,
                                      df=None if df is None else df[g],
-                                     bcf=None if bcf is None else bcf[g])
+                                     bcf=None if bcf is None else bcf[g],
+                                     axial_limit=None if limit is None else limit[g])
                     for g in range(self.n_groups)]
 
 
 class TriSDPNEigenSolver(SDPNEigenSolver):
     """Simplified double-PN (SDPN, N=2/3) solver on the triangular mesh: the
     body-fitted counterpart of :class:`~garnet.SDPNEigenSolver`, with every
-    moment's in-plane leakage discretized by :class:`TriGroupOperator`."""
+    moment's in-plane leakage discretized by :class:`TriGroupOperator`.
+    ``axial_diffusion_limit``: as in :class:`TriDiffusionEigenSolver`, of D_1;
+    the higher moments' D_i take 3 / (4i - 1) of it."""
 
     _moment_op_cls = TriGroupOperator
 
