@@ -752,6 +752,50 @@ def _hessenberg_solve(H, g):
             "non-finite numbers (inf or nan) or numbers too large to square") from error
 
 
+def _groups_projections(xp):
+    """Whether :func:`gmres` projects on its whole basis at once: on a GPU, where every
+    dot product read on the host waits for the device."""
+    return xp is not np
+
+
+class _GroupedBasis:
+    """Orthonormal vectors in one array, for classical Gram-Schmidt done twice (CGS2:
+    as orthogonal as round-off allows, where a single pass is not)."""
+
+    def __init__(self, vectors):
+        first, = vectors
+        self.xp, self.shape, self.size = kernels.module_of(first), first.shape, 0
+        self._rows = self.xp.empty((8, first.size), dtype=first.dtype)
+        self.append(first)
+
+    def __getitem__(self, i):
+        return self._rows[i].reshape(self.shape)
+
+    def append(self, v):
+        if self.size == len(self._rows):
+            rows = self.xp.empty((2 * self.size, self._rows.shape[1]), dtype=self._rows.dtype)
+            rows[:self.size] = self._rows
+            self._rows = rows
+        self._rows[self.size] = v.reshape(-1)
+        self.size += 1
+
+    def orthogonalize(self, w):
+        """(w without its components along the basis, those components and the rest's
+        norm as a host array)."""
+        xp, rows, w = self.xp, self._rows[:self.size], w.reshape(-1)
+        first = rows @ w
+        w = w - first @ rows
+        second = rows @ w
+        w = w - second @ rows
+        h = asnumpy(xp.concatenate([first + second, xp.sqrt(w @ w)[None]]))
+        return w.reshape(self.shape), np.array(h, dtype=float)
+
+    def combine(self, y):
+        """sum of y[i] times vector i."""
+        y = self.xp.asarray(y, dtype=self._rows.dtype)
+        return (y @ self._rows[:len(y)]).reshape(self.shape)
+
+
 def gmres(apply_A, b, x0, inv_diag, xp, rtol=1e-6, atol=0.0, maxiter=5000,
           precond=None, restart=30, raise_on_fail=True, check_every=1,
           workspace=None):
@@ -770,7 +814,9 @@ def gmres(apply_A, b, x0, inv_diag, xp, rtol=1e-6, atol=0.0, maxiter=5000,
     Costs relative to CG on an SPD system: `restart` basis vectors of extra
     memory and O(j) dot products at Arnoldi step j -- use CG whenever SPD
     holds. `restart` trades memory/orthogonalization work against the
-    convergence penalty of discarding the Krylov space each cycle.
+    convergence penalty of discarding the Krylov space each cycle. On a GPU the
+    projections are grouped (:class:`_GroupedBasis`): one transfer to the host per
+    step instead of one per basis vector.
 
     raise_on_fail : if False, return the current iterate after ``maxiter``
                instead of raising -- the same escape hatch :func:`pcg` has, for
@@ -803,7 +849,7 @@ def gmres(apply_A, b, x0, inv_diag, xp, rtol=1e-6, atol=0.0, maxiter=5000,
     iteration_count = 0
     while iteration_count < maxiter:
         cycle_length = min(restart, maxiter - iteration_count)
-        V = [r / residual_norm]                       # Arnoldi basis (device arrays)
+        V = (_GroupedBasis if _groups_projections(xp) else list)([r / residual_norm])   # Arnoldi basis
         H = np.zeros((cycle_length + 1, cycle_length))            # Hessenberg, host
         givens_cos, givens_sin = np.zeros(cycle_length), np.zeros(cycle_length)   # Givens rotations
         g = np.zeros(cycle_length + 1)                 # rotated residual vector
@@ -812,11 +858,14 @@ def gmres(apply_A, b, x0, inv_diag, xp, rtol=1e-6, atol=0.0, maxiter=5000,
         for j in range(cycle_length):
             iteration_count += 1
             w = apply_A(M(V[j]))
-            h = np.zeros(j + 2)
-            for i in range(j + 1):          # modified Gram-Schmidt
-                h[i] = dot(w, V[i])
-                w = w - h[i] * V[i]
-            h[j + 1] = norm(w)
+            if isinstance(V, _GroupedBasis):
+                w, h = V.orthogonalize(w)
+            else:
+                h = np.zeros(j + 2)
+                for i in range(j + 1):          # modified Gram-Schmidt
+                    h[i] = dot(w, V[i])
+                    w = w - h[i] * V[i]
+                h[j + 1] = norm(w)
             breakdown = h[j + 1] <= 1e-300  # exact solution in the space
             if not breakdown:
                 V.append(w / h[j + 1])
@@ -837,9 +886,12 @@ def gmres(apply_A, b, x0, inv_diag, xp, rtol=1e-6, atol=0.0, maxiter=5000,
             H[:basis_size, :basis_size],
             g[:basis_size],
         )   # small upper-triangular system
-        basis_correction = float(y[0]) * V[0]
-        for j in range(1, basis_size):
-            basis_correction += float(y[j]) * V[j]
+        if isinstance(V, _GroupedBasis):
+            basis_correction = V.combine(y)
+        else:
+            basis_correction = float(y[0]) * V[0]
+            for j in range(1, basis_size):
+                basis_correction += float(y[j]) * V[j]
         x += M(basis_correction)                              # M linear: M(V y) = (M V) y
         r = b - apply_A(x)
         residual_norm = norm(r)

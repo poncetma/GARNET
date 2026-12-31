@@ -11,7 +11,7 @@ which is the case CG cannot handle at all.
 import numpy as np
 import pytest
 
-from garnet import DiffusionEigenSolver, Grid, Material, TransientSolver
+from garnet import DiffusionEigenSolver, Grid, Material, TransientSolver, linalg
 from garnet.benchmarks import build_twigl
 from garnet.linalg import (PCGWorkspace, bicgstab, fgmres, get_linear_solver, gmres,
                           mixed_precision_preconditioner,
@@ -457,3 +457,36 @@ def test_none_initial_guess_is_a_zero_start_without_the_initial_apply(solver):
     assert n == n_ref
     assert np.array_equal(x, ref)
     assert applies == applies_ref - 1
+
+
+@pytest.mark.parametrize("restart", [5, 30])
+def test_gmres_with_grouped_projections(monkeypatch, restart):
+    """The GPU's Gram-Schmidt (all projections at once, twice), run on the CPU: the same
+    iterations and solution as one vector at a time, on a basis that outgrows its first
+    eight rows. Broken on purpose: a single pass over nearly parallel vectors leaves
+    them parallel (error 1.0); two passes are orthogonal to round-off."""
+    rng = np.random.default_rng(0)
+    A = np.diag(np.linspace(1.0, 300.0, 400)) + 0.3 * rng.normal(size=(400, 400))
+    b = rng.normal(size=(2, 200))
+    apply, inverse = lambda x: (A @ x.ravel()).reshape(x.shape), 1.0 / np.diag(A).reshape(b.shape)
+    runs = []
+    for grouped in (False, True):
+        monkeypatch.setattr(linalg, "_groups_projections", lambda xp: grouped)
+        runs.append(linalg.gmres(apply, b, None, inverse, np, rtol=1e-11, restart=restart))
+    (x, n), (y, m) = runs
+    assert n == m > 8
+    np.testing.assert_allclose(y, x, rtol=0, atol=1e-10 * abs(x).max())
+
+    base = rng.normal(size=300)
+    basis = linalg._GroupedBasis([base / np.linalg.norm(base)])
+    once = [basis[0].copy()]
+    for _ in range(12):
+        near = base + 1e-9 * rng.normal(size=300)
+        w, h = basis.orthogonalize(near)
+        basis.append(w / h[-1])
+        Q = np.array(once)
+        w = near - (Q @ near) @ Q
+        once.append(w / np.linalg.norm(w))
+    error = lambda Q: abs(Q @ Q.T - np.eye(len(Q))).max()
+    assert error(np.array([basis[i] for i in range(basis.size)])) < 1e-13
+    assert error(np.array(once)) > 0.5
