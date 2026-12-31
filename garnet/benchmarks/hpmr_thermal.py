@@ -678,6 +678,7 @@ def build_hpmr_coupling(problem, *, power_w: float = RATED_POWER_W,
     # 200 cm (160 fueled + 2 x 20 reflector) and takes the rated power as is.
     slice_power = power_w if three_d else power_w * problem.grid.height / CORE_HEIGHT
     return CouplingContext(
+        axial_diffusion_limit=getattr(problem, "axial_diffusion_limit", None),
         grid=problem.grid, materials=problem.materials,
         material_map=problem.material_map,
         thermal_materials=hpmr_thermal_materials(power_w=design_power_w,

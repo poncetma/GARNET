@@ -180,6 +180,17 @@ def main():
             ["method", "refine", "layers", "polar angles", "$k$", "$-$ two angles (pcm)", "GPU (s)"],
             table)
 
+    # k against the mesh with and without the axial limit (one-off runs, data/convergence.json)
+    k = json.loads((HERE / "data" / "convergence.json").read_text())["k"]
+    refines = (4, 8, 12, 16, 20)
+    R.table("convergence.tex", "|l|" + "r|" * len(refines), ["$k$", *(f"refine {r}" for r in refines)],
+            [[label, *(f"{k[name][str(r)]:.4f}" if str(r) in k[name] else "--" for r in refines)]
+             for label, name in ((r"S$_N$ (20 layers)", "sn none 20"),
+                                 ("diffusion, with the limit", "diffusion core 40"),
+                                 ("diffusion, no limit", "diffusion none 40"),
+                                 (r"SP$_3$, with the limit", "sp3 core 40"),
+                                 (r"SP$_3$, no limit", "sp3 none 40"))])
+
     # 2D/1D with other limits of the axial diffusion coefficient
     table = []
     for d in sorted(limited, key=lambda d: (d["refine"], d["nz"], d["axial_limit"] != "none",

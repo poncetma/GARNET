@@ -1832,6 +1832,10 @@ class _CoupledModel:
         ``adf``, ``xs_update``, ...) raises, since its operators cannot carry
         it. Returns :class:`garnet.noise.NoiseResult`.
         """
+        if getattr(self, "axial_diffusion_limit", None) is not None:
+            raise Unsupported("the noise solver has no axial_diffusion_limit, which this core "
+                              "carries: set model.axial_diffusion_limit = None for its former "
+                              "leakage")
         from ._model_analysis import noise
         self._sph_method(angular, "noise")
         if self._sph_bcf is not None:
@@ -2360,6 +2364,11 @@ class MeshModel:
         self._materials.append(material)
         return len(self._materials) - 1
 
+    def _limit_kwargs(self):
+        """The core's own ``axial_diffusion_limit`` for a diffusion or SP_N/SDP_N solver."""
+        return ({} if self.axial_diffusion_limit is None else
+                dict(axial_diffusion_limit=self.axial_diffusion_limit))
+
     def fill(self, material) -> "MeshModel":
         """Fill every cell, clearing earlier material assignments."""
         self._materials = checked_materials([material])
@@ -2530,7 +2539,8 @@ class MeshModel:
             solver = cls(grid, self._materials, self._cellmat,
                          order=_transport.SPN_TRANSIENTS[method][1],
                          **solver_options(dict(mix_material=self._mix_material,
-                                               mix_weight=self._mix_weight, device=device),
+                                               mix_weight=self._mix_weight, device=device,
+                                               **self._limit_kwargs()),
                                           options))
             res = solver.solve(tol_k=tol_k, tol_source=tol_source, adjoint=adjoint, **solve_kw)
             return _keep(self._wrap_result(res, method, adjoint=adjoint), solver, keep_solver,
@@ -2551,7 +2561,7 @@ class MeshModel:
                 grid, self._materials, self._cellmat,
                 **solver_options(dict(mix_material=self._mix_material,
                                       mix_weight=self._mix_weight, device=device,
-                                      linear_solver="gmres"), options))
+                                      linear_solver="gmres", **self._limit_kwargs()), options))
             res = solver.solve(tol_k=tol_k, tol_source=tol_source, adjoint=True, **solve_kw)
             return _keep(self._wrap_result(res, adjoint=True), solver, keep_solver,
                          solver_kwargs)
@@ -2566,8 +2576,8 @@ class MeshModel:
             solve_materials, solve_map = per_cell_blended_materials(
                 self._materials, self._cellmat, self._mix_material, self._mix_weight)
         solver = UnstructuredDiffusionSolver(self.mesh, solve_materials, solve_map,
-            **solver_options(dict(alpha_boundary=self._boundary_law(), device=device),
-                             solver_kwargs))
+            **solver_options(dict(alpha_boundary=self._boundary_law(), device=device,
+                                  **self._limit_kwargs()), solver_kwargs))
         res = solver.solve(tol_k=tol_k, tol_source=tol_source, **solve_kw)
         out = ReactorResult(
             k_eff=res.k_eff, converged=res.converged, outer_iterations=res.outer_iterations,
@@ -2696,15 +2706,16 @@ class MeshModel:
             from .spn_stepper import problem_arrays
             solver = _Transient(grid, at, self._kinetics,
                                 order=_transport.SPN_TRANSIENTS[method][1],
-                                **solver_options(dict(device=device,
-                                                      linear_solver=linear_solver), options))
+                                **solver_options(dict(device=device, linear_solver=linear_solver,
+                                                      **self._limit_kwargs()), options))
             initial = problem_arrays(at(0.0))
         else:
             solver = _Transient(grid, at, self._kinetics,
                                 **solver_options(dict(device=device,
                                                       group_operator=MeshGroupOperator,
                                                       eig_solver=MeshDiffusionEigenSolver,
-                                                      linear_solver=linear_solver or "gmres"),
+                                                      linear_solver=linear_solver or "gmres",
+                                                      **self._limit_kwargs()),
                                                  options))
             initial = solver._unpack(at(0.0))[:4]
         own_step_solver = "step_solver" in solve_kwargs
@@ -2899,8 +2910,9 @@ class TriReactor(_CoupledModel):
         self._geometry = geometry_line or (
             f"{int(self.active.sum()):,} active triangular cells")
         self.drum_rims = self.material_slot = None   # garnet.drum_mesh.DrumRims
-        #: the core's own axial_diffusion_limit of 2D/1D (see
-        #: garnet.sn_2d1d.TriSN2D1DSolver); solver_kwargs takes precedence
+        #: the core's own axial_diffusion_limit of diffusion, SP_N, SDP_N and
+        #: 2D/1D (garnet.tri.TriDiffusionEigenSolver, garnet.sn_2d1d.
+        #: TriSN2D1DSolver); solver_kwargs takes precedence
         self.axial_diffusion_limit = None
         self.lattice_pitch = None                    # of a HexLattice (postprocess)
         self._thermal_config = None
@@ -2995,6 +3007,8 @@ class TriReactor(_CoupledModel):
         geometry = dict(grid=self.grid, material_map=self.material_map,
                         active=self.active, mask_bc=self.mask_bc, bc=self.bc,
                         mix_material=self.mix_material, mix_weight=self.mix_weight)
+        if self.axial_diffusion_limit is not None:
+            geometry["axial_diffusion_limit"] = self.axial_diffusion_limit
         if self._sph_bcf is not None:
             # SPH-DF: every eigen solve of a coupling context (coupled steady,
             # quasi-static shapes, a transient's t = 0) with the boundary
@@ -3099,6 +3113,8 @@ class TriReactor(_CoupledModel):
         init = dict(active=self.active, mask_bc=self.mask_bc, bc=self.bc,
                     mix_material=self.mix_material, mix_weight=self.mix_weight,
                     device=device)
+        if self.axial_diffusion_limit is not None:
+            init["axial_diffusion_limit"] = self.axial_diffusion_limit
         init = solver_options(init, solver_kwargs)
         return _TRI[method](self.grid, self.materials, self.material_map, **init)
 

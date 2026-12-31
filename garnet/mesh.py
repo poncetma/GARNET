@@ -1222,7 +1222,7 @@ class MeshGrid:
         specs = self.classify_boundary(bc)
         return tuple("reflective" if strip_vacuum and s == "vacuum" else s for s in specs)
 
-    def boundary_blocks(self, xp, bc, D_list, g):
+    def boundary_blocks(self, xp, bc, D_list, g, axial_limits=None):
         """Integrated Marshak loss, summed on host by unique cell owner.
 
         Trace elimination uses the same geometric normal distance for every
@@ -1234,11 +1234,15 @@ class MeshGrid:
         D = [asnumpy(d).reshape(-1) for d in D_list]
         gm = np.asarray(g, dtype=D[0].dtype)
         blocks = {}
-        for (owner, measure, distance), spec in zip(self.mesh.bfaces, specs):
+        limits = None if axial_limits is None else [asnumpy(x).reshape(-1) for x in axial_limits]
+        for f, ((owner, measure, distance), spec) in enumerate(zip(self.mesh.bfaces, specs)):
             owner = int(owner)  # validated integer-like mesh identifiers
             if spec != "vacuum":
                 continue
-            A = np.diag([d[owner] / distance for d in D])
+            own = [d[owner] for d in D]
+            if limits is not None and abs(self.mesh.bface_normal[f, 2]) > _HORIZONTAL:
+                own = [min(d, x[owner]) for d, x in zip(own, limits)]
+            A = np.diag([d / distance for d in own])
             K = measure * gm @ np.linalg.solve(A + gm, A)
             blocks[owner] = blocks.get(owner, np.zeros((M, M), dtype=gm.dtype)) + K
         if not blocks:
@@ -1344,7 +1348,7 @@ class MeshGrid:
         return self.cell_volume
 
     def group_terms(self, D, removal, bcf=None, dtype=np.float64, *, bc=None,
-                    face_df=None, boundary_df=None) -> MeshGroupTerms:
+                    face_df=None, boundary_df=None, axial_limit=None) -> MeshGroupTerms:
         """Assemble one group: TPFA face weights, diagonal and Robin terms.
 
         ``D``, ``removal`` per cell (n,); ``bcf`` per cell (n,) or None, a
@@ -1354,26 +1358,29 @@ class MeshGrid:
         ``boundary_df`` (n_bfaces,) multiplies each face's Robin coefficient.
         On orthogonal faces the resistance is ``f_i d_i/D_i + f_j d_j/D_j``; the
         same face current enters the two rows with opposite signs. Zero-flux
-        faces give ``S D/d`` whatever the factors.
+        faces give ``S D/d`` whatever the factors. ``axial_limit`` (n,): the
+        largest D of the horizontal faces of a 3-D mesh.
         Arithmetic is float64; the returned arrays are cast to ``dtype``."""
         n = self.n_cells
         D = np.asarray(asnumpy(D), dtype=float).reshape(-1)
         removal = np.asarray(asnumpy(removal), dtype=float).reshape(-1)
         fo, fn = self.face_owner, self.face_neighbor
         measure = self.face_measure
+        # each side's D on the interior faces, and the owner's on the boundary
+        Do, Dn = (_limited_across(D[c], axial_limit, c, self.mesh.face_normal) for c in (fo, fn))
         factors = None if face_df is None else _mesh_df(face_df, (fo.size, 2), "face_df")
         if factors is None:
             # Series resistance of the two half-cells: the harmonic mean of
             # D weighted by each side's normal distance (equal halves on a
             # uniform orthogonal mesh give the familiar 2 D_i D_j/(D_i+D_j) A/d).
-            left = right = measure / (self.dist_owner / D[fo]
-                                      + self.dist_neighbor / D[fn])
+            left = right = measure / (self.dist_owner / Do
+                                      + self.dist_neighbor / Dn)
         elif np.all(factors == 1):
-            left = right = measure / (factors[:, 0] * self.dist_owner / D[fo]
-                                      + factors[:, 1] * self.dist_neighbor / D[fn])
+            left = right = measure / (factors[:, 0] * self.dist_owner / Do
+                                      + factors[:, 1] * self.dist_neighbor / Dn)
         else:
-            w = measure / (factors[:, 0] * self.dist_owner / D[fo]
-                           + factors[:, 1] * self.dist_neighbor / D[fn])
+            w = measure / (factors[:, 0] * self.dist_owner / Do
+                           + factors[:, 1] * self.dist_neighbor / Dn)
             left, right = w * factors[:, 0], w * factors[:, 1]
         symmetric = left is right or np.array_equal(left, right)
         valid = self.fmap >= 0
@@ -1400,7 +1407,7 @@ class MeshGrid:
             if bcf.size != n:
                 raise ValueError(f"bcf must have one value per cell ({n}), got {bcf.size}")
             alpha = alpha * bcf[bo]
-        Db = D[bo]
+        Db = _limited_across(D[bo], axial_limit, bo, self.mesh.bface_normal)
         finite = np.where(zero_flux, 0.0, alpha)
         boundary_weight = finite * Db * self.boundary_measure / (self.boundary_distance * finite + Db)
         if np.any(zero_flux):                            # zero-flux (Dirichlet) limit
@@ -1454,7 +1461,7 @@ class MeshGrid:
                          bnorm=bnorm, bdx=bdx, blen=blen)
         return self._lsq
 
-    def correction_terms(self, D, boundary_alpha, w_ell):
+    def correction_terms(self, D, boundary_alpha, w_ell, axial_limit=None):
         """Host (G0, Gs, corrA, corrB) of one group's non-orthogonal correction,
         or None when it is off or the mesh is orthogonal.
 
@@ -1476,7 +1483,8 @@ class MeshGrid:
         L = self._gradient_geometry()
         n, dim = self.n_cells, self.centroid.shape[1]
         bo = self.boundary_owner
-        Db = np.asarray(asnumpy(D), dtype=float).reshape(-1)[bo]
+        Db = _limited_across(np.asarray(asnumpy(D), dtype=float).reshape(-1)[bo], axial_limit, bo,
+                             self.mesh.bface_normal)
         alpha = np.asarray(boundary_alpha, dtype=float)
         bdx, blen, bnorm = L["bdx"], L["blen"], L["bnorm"]
         zero_flux = np.isinf(alpha)
@@ -1526,6 +1534,18 @@ def _mesh_correction_transpose(terms, nbr, y, xp):
     return out
 
 
+#: |n_z| above which a face of a 3-D mesh counts as horizontal
+_HORIZONTAL = 1.0 - 1e-9
+
+
+def _limited_across(D, limit, cells, normals):
+    """The ``cells``' D on their faces: min(D, limit) on the horizontal ones."""
+    if limit is None:
+        return D
+    limit = np.asarray(asnumpy(limit), dtype=float).reshape(-1)[cells]
+    return np.where(np.abs(normals[:, 2]) > _HORIZONTAL, np.minimum(D, limit), D)
+
+
 class MeshGroupOperator:
     """Within-group integrated diffusion operator on a :class:`MeshGrid`.
 
@@ -1560,12 +1580,15 @@ class MeshGroupOperator:
     source instead; both converge to the same discrete solution.
     ``apply_transpose`` is the exact algebraic transpose (unequal factors and
     the correction included). ``apply`` and ``apply_transpose`` preserve the
-    shape of their argument.
+    shape of their argument. ``axial_limit`` (n,): the largest D of the
+    horizontal faces (:class:`garnet.tri.TriGroupOperator`).
     """
+
+    takes_axial_limit = True
 
     def __init__(self, xp, grid: MeshGrid, D, removal, bc=None, active=None,
                  mask_bc=None, bcf=None, symmetric=None, face_df=None,
-                 boundary_df=None, nonorthogonal_correction=None):
+                 boundary_df=None, nonorthogonal_correction=None, axial_limit=None):
         if active is not None:
             raise ValueError("mesh active masks are unsupported (a mesh has no inactive cells, "
                              "active=None); expose boundary faces explicitly")
@@ -1592,7 +1615,7 @@ class MeshGroupOperator:
                              "is unsupported; use MeshGrid(..., nonorthogonal_correction=False) "
                              "for the conservative TPFA approximation")
         t = grid.group_terms(D_host, r_host, bcf, dtype, bc=bc, face_df=factors,
-                             boundary_df=boundary_df)
+                             boundary_df=boundary_df, axial_limit=axial_limit)
         self.boundary_alpha = t.boundary_alpha
         self.boundary_weight = t.boundary_weight
         self._nbr = xp.asarray(grid.nbr.astype(np.int32))
@@ -1601,7 +1624,8 @@ class MeshGroupOperator:
         self._tpfa.symmetric = self.tpfa_symmetric
         self._tpfa_transpose = (self._tpfa if self.tpfa_symmetric else _MeshGroupOperator(
             xp, self._nbr, xp.asarray(t.w_ell_transpose), self._tpfa.diag))
-        noc = grid.correction_terms(D_host, t.boundary_alpha, t.w_ell) if correct else None
+        noc = (grid.correction_terms(D_host, t.boundary_alpha, t.w_ell, axial_limit)
+               if correct else None)
         self._noc = (None if noc is None
                      else tuple(xp.asarray(a.astype(dtype)) for a in noc))
         self.symmetric = self.tpfa_symmetric and self._noc is None
@@ -1737,7 +1761,8 @@ class UnstructuredDiffusionSolver:
                  alpha_boundary=_VACUUM_ALPHA, device="auto",
                  precond_degree=0, dtype=np.float64, linear_solver=None,
                  nonorthogonal_correction=True, bcf=None, face_df=None,
-                 boundary_df=None):
+                 boundary_df=None, axial_diffusion_limit=None):
+        # axial_diffusion_limit (3-D meshes): as garnet.tri.TriDiffusionEigenSolver's
         self.xp = xp = get_backend(device)
         self.device = device_name(xp)
         self.dtype = dtype
@@ -1781,18 +1806,22 @@ class UnstructuredDiffusionSolver:
         self._b_owner = grid.boundary_owner
         self._b_alpha, self._b_weight = [], []
         nbr_dev = xp.asarray(grid.nbr.astype(np.int32))
+        from .tri import checked_axial_limit
+        limit = checked_axial_limit(axial_diffusion_limit, G, grid)
         self.ops = []
         noc = []
         for g in range(G):
             t = grid.group_terms(D[g], removal[g], None if bcf is None else bcf[g], dtype,
                                  face_df=self.face_df[g] if face_df is not None else None,
-                                 boundary_df=self.boundary_df[g] if boundary_df is not None else None)
+                                 boundary_df=self.boundary_df[g] if boundary_df is not None else None,
+                                 axial_limit=None if limit is None else limit[g])
             self._b_alpha.append(t.boundary_alpha)
             self._b_weight.append(t.boundary_weight)
             op = _MeshGroupOperator(xp, nbr_dev, xp.asarray(t.w_ell), xp.asarray(t.diag))
             op.symmetric = t.w_ell_transpose is None
             self.ops.append(op)
-            noc.append(grid.correction_terms(D[g], t.boundary_alpha, t.w_ell))
+            noc.append(grid.correction_terms(D[g], t.boundary_alpha, t.w_ell,
+                                             None if limit is None else limit[g]))
         self.preconds = [neumann_preconditioner(op.apply, op.inv_diag,
                                                  int(precond_degree))
                          for op in self.ops]

@@ -1086,11 +1086,11 @@ class SDPNEigenSolver(_PowerIterationSolver):
                  marshak_vacuum: bool | None = None, symmetrize: bool | None = None,
                  spn_precondition: int | bool = 0,
                  anisotropic_scattering: bool = False, axial_diffusion_limit=None, **kwargs):
-        # axial_diffusion_limit: triangular prisms only, see
+        # axial_diffusion_limit: triangular prisms and 3-D meshes, see
         # garnet.tri.TriSDPNEigenSolver
         self.axial_diffusion_limit = axial_diffusion_limit
-        if axial_diffusion_limit is not None and not hasattr(self._moment_op_cls, "marshak_faces"):
-            raise ValueError("axial_diffusion_limit is for triangular prisms only")
+        if axial_diffusion_limit is not None and not getattr(self._moment_op_cls, "takes_axial_limit", False):
+            raise ValueError("axial_diffusion_limit is for triangular prisms and meshes only")
         # anisotropic_scattering: True builds every
         # moment slot from the P_l removals Sigma_l = Sigma_t - Sigma_s,l
         # (D_0 = 1/(3 Sigma_1), D_i = 1/((4i+3) Sigma_{2i+1}), the reactions
@@ -1591,8 +1591,10 @@ class MeshDiffusionEigenSolver(_MeshSolverMixin, DiffusionEigenSolver):
     """
 
     def __init__(self, mesh, materials, cell_material=None, *, face_df=None,
-                 boundary_df=None, linear_solver=None, bcf=None, **kwargs):
+                 boundary_df=None, linear_solver=None, bcf=None, axial_diffusion_limit=None,
+                 **kwargs):
         from .mesh import _mesh_df
+        self.axial_diffusion_limit = axial_diffusion_limit      # as TriDiffusionEigenSolver's
         raw_mesh = mesh.mesh if isinstance(mesh, MeshGrid) else mesh
         if not isinstance(raw_mesh, Mesh):
             raise TypeError("mesh solver expects a Mesh or MeshGrid")
@@ -1632,12 +1634,15 @@ class MeshDiffusionEigenSolver(_MeshSolverMixin, DiffusionEigenSolver):
         self._mesh_adjoint_verified = True
 
     def _build_operators(self, grid, diffusion, sigma_t, removal, bc):
+        from .tri import checked_axial_limit
         bcf = self.bcf
+        limit = checked_axial_limit(self.axial_diffusion_limit, self.n_groups, grid)
         self._transpose_preconds = None
         self.ops = [MeshGroupOperator(self.xp, grid, diffusion[g], removal[g], bc=bc,
                                       symmetric=self.symmetric_operator,
                                       face_df=self.face_df[g], boundary_df=self.boundary_df[g],
-                                      bcf=None if bcf is None else bcf[g])
+                                      bcf=None if bcf is None else bcf[g],
+                                      axial_limit=None if limit is None else limit[g])
                     for g in range(self.n_groups)]
 
     def _linear_components(self, g, adjoint):

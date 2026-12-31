@@ -1000,10 +1000,16 @@ The work plan and its rationale are in
   a small core with a 10 cm air channel 2D/1D is 4225 pcm below 3-D S_N without
   it and 917 pcm above with d / 3. A value per
   cell and group is allowed; `hpmr_axial_diffusion_limit(problem)` gives the
-  HP-MR's, 8.9 cm in the central cell and 0.7 cm in the gaps around the drums
+  published HP-MR's (every `absorber`), 8.9 cm in the central cell and 0.7 cm in the gaps around the drums
   (there not below the drum body's own coefficient). `to_model()` of the
   published 3-D HP-MR sets it: 2D/1D on that core uses it unless
-  `solver_kwargs` gives another `axial_diffusion_limit` (None: no limit). Solves that did not need it take the same outers; HP-MR 2-D without
+  `solver_kwargs` gives another `axial_diffusion_limit` (None: no limit).
+- `axial_diffusion_limit` of diffusion, SP_N and SDP_N, steady, transient,
+  quasi-static and coupled, on triangular prisms and 3-D meshes; the default on
+  the published 3-D HP-MR, as for 2D/1D. There k of these methods changes by
+  about +2500 pcm and now approaches 3-D S_N under refinement (diffusion at
+  refine 20: -50 pcm, without the limit -3400 pcm). The noise solver refuses a
+  core with a limit. Solves that did not need it take the same outers; HP-MR 2-D without
   the CMFD 39 instead of 74 (tests/verification/test_eigen_driver.py).
 
 - **Long SP_N/SDP_N fixed-point steps with BiCGStab** (SDP_N with a vacuum

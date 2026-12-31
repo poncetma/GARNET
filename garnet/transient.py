@@ -327,6 +327,14 @@ def _volume_weights(grid, xp, dtype):
     return None if met is None else xp.asarray(met[0], dtype=dtype)
 
 
+def _axial_limits(limit, groups, grid):
+    """Per group the ``axial_limit`` keyword of the leakage operators, or none."""
+    if limit is None:
+        return [{}] * groups
+    from .tri import checked_axial_limit
+    return [dict(axial_limit=x) for x in checked_axial_limit(limit, groups, grid)]
+
+
 def _moment_operator(grid):
     """The per-moment stencil of the SP_N/SDP_N transients: TriGroupOperator
     on a triangular lattice, MeshGroupOperator on an unstructured mesh, None
@@ -704,7 +712,7 @@ class TransientSolver:
                  adaptive_error_state=None, adaptive_order_error_state=None,
                  adaptive_order_callback=None,
                  phase_context=None, precursor_flow=None, *,
-                 bcf=None, face_df=None, boundary_df=None):
+                 bcf=None, face_df=None, boundary_df=None, axial_diffusion_limit=None):
         # Steady-solver options are refused here, before any solve, with the
         # route that works (review of 2026-12-15, Wave 3 E, 2026-12-16):
         # MeshModel.transient(solver_kwargs={"bcf"|"face_df"|"boundary_df": ...})
@@ -743,6 +751,9 @@ class TransientSolver:
         self.mix_material = mix_material
         self.mix_weight = mix_weight
         self._bcf_now = None      # boundary coefficients of the current problem_at state
+        # the largest axial D (garnet.tri.TriDiffusionEigenSolver), of the
+        # steady state and of every step
+        self.axial_diffusion_limit = axial_diffusion_limit
         # Geometry is pluggable: the Cartesian (GroupOperator/DiffusionEigenSolver)
         # and triangular (TriGroupOperator/TriDiffusionEigenSolver) pairs share
         # signatures.
@@ -778,11 +789,12 @@ class TransientSolver:
         xp = self.xp
         if bcf is _CURRENT:
             bcf = self._bcf_now
+        limits = _axial_limits(self.axial_diffusion_limit, groups, self.grid)
         ops = [self.group_operator(
             xp, self.grid, fields.diffusion[g],
             fields.removal[g] + inv_vdt[g], bc=self.bc,
             active=self.active, mask_bc=self.mask_bc, **self._op_kwargs,
-            **({} if bcf is None else {"bcf": bcf[g]}))
+            **({} if bcf is None else {"bcf": bcf[g]}), **limits[g])
             for g in range(groups)]
         if (getattr(ops[0], "symmetric", True) is False
                 and self._linsolve is pcg):
@@ -799,7 +811,7 @@ class TransientSolver:
             xp.asarray(fields.removal[g] + inv_vdt[g],
                        dtype=self.precond_dtype),
             bc=self.bc, active=self.active, mask_bc=self.mask_bc,
-            **self._op_kwargs, **({} if bcf is None else {"bcf": bcf[g]}))
+            **self._op_kwargs, **({} if bcf is None else {"bcf": bcf[g]}), **limits[g])
             for g in range(groups)]
         safe = all(bool(xp.all(xp.isfinite(op.inv_diag)))
                    and bool(xp.all(op.inv_diag > 0.0)) for op in low_ops)
@@ -1316,6 +1328,8 @@ class TransientSolver:
                       dict(mix_material=mix_m0, mix_weight=mix_w0))
         if bcf0 is not None:
             mix_kwargs["bcf"] = bcf0
+        if self.axial_diffusion_limit is not None:
+            mix_kwargs["axial_diffusion_limit"] = self.axial_diffusion_limit
         # The t=0 steady state must be built with the SAME state-dependent
         # cross sections the first step will see, or the transient starts from
         # an equilibrium of a different problem and shows a spurious jump.
@@ -2602,7 +2616,9 @@ class TransientSDPNSolver:
                  dtype=np.float64, active=None, mask_bc=BC_VACUUM,
                  precond_degree: int = 0, symmetrize: bool | None = None,
                  linear_solver=None, marshak_vacuum: bool | None = None, on_step=None,
-                 precursor_flow=None):
+                 precursor_flow=None, axial_diffusion_limit=None):
+        # as the steady solvers' (garnet.tri.TriSDPNEigenSolver)
+        self.axial_diffusion_limit = axial_diffusion_limit
         _require_global_kinetics(kinetics, "TransientSDPNSolver",
                                  per_family_chi_delayed=True, grid=grid,
                                  method=_spn_method(type(self), order))
@@ -2666,7 +2682,7 @@ class TransientSDPNSolver:
             if r is not None:
                 symmetrize = not identity and not self.marshak_vacuum
             else:
-                symmetrize = (not self.marshak_vacuum and
+                symmetrize = (not self.marshak_vacuum and axial_diffusion_limit is None and
                               _congruence_available(self.order, grid, bc,
                                                     active, mask_bc,
                                                     coeffs=self._coeffs))
@@ -2691,7 +2707,11 @@ class TransientSDPNSolver:
         self.dtype = np.dtype(dtype)
 
     def _build_ops(self, xp, fields, inv_vdt, G):
+        limits = _axial_limits(self.axial_diffusion_limit, G, self.grid)
         if self._symmetrize and not self._diag_sym:
+            if self.axial_diffusion_limit is not None:
+                raise ValueError("axial_diffusion_limit cannot use the symmetrizing-"
+                                 "congruence path; pass symmetrize=False")
             from .spn import CongruentSDPNOperator
             ops = [CongruentSDPNOperator(xp, self.grid, fields.diffusion[g],
                                          fields.sigma_t[g], fields.removal[g],
@@ -2709,7 +2729,7 @@ class TransientSDPNSolver:
                                      coeffs=self._coeffs, theta=inv_vdt[g],
                                      symmetrize=self._symmetrize, op_cls=self._op_cls,
                                      boundary_g=(self._g_coeffs[self.order]
-                                                 if self.marshak_vacuum else None))
+                                                 if self.marshak_vacuum else None), **limits[g])
                for g in range(G)]
         preconds = [neumann_preconditioner(op.apply, op.inv_diag,
                                            self.precond_degree) for op in ops]

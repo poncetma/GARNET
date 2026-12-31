@@ -67,13 +67,15 @@ def test_hpmr3d_to_model_keeps_the_axial_faces():
     p = build_hpmr3d(refine=2, nz=10, drum_angle_deg=30.0, absorber="polar")
     raw = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map, active=p.active,
                                   mask_bc=p.mask_bc, bc=p.bc, mix_material=p.mix_material,
-                                  mix_weight=p.mix_weight, device="cpu").solve(**TIGHT)
-    _same(p.to_model().steady(device="cpu", **TIGHT), raw)
+                                  mix_weight=p.mix_weight, device="cpu",
+                                  axial_diffusion_limit=p.axial_diffusion_limit).solve(**TIGHT)
+    _same(p.to_model().steady(device="cpu", **TIGHT), raw)      # with the core's axial limits
     # Broken on purpose: the axial law lost (the TriReactor default, reflective):
     # 10.8 pcm, small behind the 20 cm axial reflectors but 1e8 x the tolerance.
     lost = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map, active=p.active,
                                    mask_bc=p.mask_bc, mix_material=p.mix_material,
-                                   mix_weight=p.mix_weight, device="cpu").solve(**TIGHT)
+                                   mix_weight=p.mix_weight, device="cpu",
+                                   axial_diffusion_limit=p.axial_diffusion_limit).solve(**TIGHT)
     assert p.bc != "reflective" and _pcm(lost.k_eff, raw.k_eff) > 1
 
 

@@ -22,8 +22,8 @@
 \item Single precision makes the moment methods up to \floatGain{} times faster
   again and changes $k$ by at most \floatShift{}~pcm.
 \item \SN{} is the reference for accuracy. The moment methods are not converged
-  in the mesh on this core (Appendix~\ref{app:mesh}). 2D/1D runs with a limit
-  on its axial diffusion coefficient in the air (Appendix~\ref{app:air}).
+  in the mesh on this core (Appendix~\ref{app:mesh}). They and 2D/1D run with a limit on the
+  axial diffusion coefficient in the air (Appendix~\ref{app:air}).
 \end{itemize}
 
 \section{Problem}
@@ -95,8 +95,13 @@ Refining the layers alone:
 
 \tablefile{layers.tex}
 
-The moment methods still lose 800 to 900~pcm per refinement step in the plane.
-Two features of the core are hard for a diffusion operator. The B$_4$C arc is
+Refining the plane at 40 layers, with and without the axial diffusion limit of
+Appendix~\ref{app:air}:
+
+\tablefile{convergence.tex}
+
+With the limit the moment methods approach \SN{} from above, without it they
+fall far below. They converge slowly in the plane. Two features of the core are hard for a diffusion operator. The B$_4$C arc is
 nearly black, with diffusion lengths below a millimetre in the thermal groups.
 The air around the drums has diffusion coefficients of 30 to 160~cm, and more
 leaks through the gaps as the mesh opens them. In 2-D diffusion:
@@ -113,9 +118,10 @@ no absorber, air replaced by beryllium & 1.1549 & 1.1553 & 1.1554 \\
 \end{tabular}
 \end{center}
 
-\section{\SN{} against 2D/1D in air}\label{app:air}
+\section{Axial leakage in air}\label{app:air}
 
-2D/1D takes the axial leakage from a diffusion-type equation, in which a column
+The moment methods and 2D/1D take the axial leakage from a diffusion-type
+equation, in which a column
 of air carries neutrons out of the core far too easily. At refine 1 with 20
 layers and $2\times4$ directions per hemisphere:
 

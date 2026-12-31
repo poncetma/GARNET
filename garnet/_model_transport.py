@@ -440,6 +440,8 @@ def transient_solver(model, method, problem_at, kinetics, device, transport, sol
             # boundaries, active region and mask law, as the steady TriSDPN
             refuse_periodic(model, method)
             kw = dict(bc=model.bc, active=model.active, mask_bc=model.mask_bc, device=device)
+            if model.axial_diffusion_limit is not None:
+                kw["axial_diffusion_limit"] = model.axial_diffusion_limit
         else:
             kw = dict(bc=model._full_bc(), device=device)
         name, order = SPN_TRANSIENTS[method]

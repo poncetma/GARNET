@@ -140,3 +140,17 @@ def test_the_published_hpmr_carries_its_limits():
     former = hpmr.build_hpmr3d(4, 10, absorber="polar", geometry="former").to_model()
     assert former.axial_diffusion_limit is None
     assert hpmr.build_hpmr2d(4, absorber="polar").to_model().axial_diffusion_limit is None
+
+
+def test_every_published_core_has_limits():
+    """The drums painted by cell centres (absorber="raster") leave air around
+    them too; smeared drums only the central cell. Without limits there
+    (until 2026-12-31) k at refine 4 was more than 100 pcm off its value."""
+    from garnet.benchmarks import hpmr
+    from garnet.benchmarks.hpmr_thermal import hpmr_endfb8_builtin
+    for absorber, gaps in (("raster", True), ("smeared", False)):
+        p = hpmr.build_hpmr3d(4, 10, 0.0, hpmr_endfb8_builtin(True), absorber=absorber)
+        limit = p.axial_diffusion_limit
+        air = np.asarray(p.material_map) == hpmr.CENTRAL
+        np.testing.assert_array_equal(np.isfinite(limit[0]), air)
+        assert np.any(limit[0][air] != hpmr.CENTRAL_AXIAL_LIMIT) == gaps

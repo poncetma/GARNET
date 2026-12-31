@@ -573,7 +573,7 @@ def _vacuum_blocks(xp, grid, bc, D_list, g, active=None, mask_bc=None, op_cls=No
     r-z :func:`_marshak_faces`. ``bc`` is the solver's spec, not stripped."""
     boundary_blocks = getattr(grid, "boundary_blocks", None)
     if boundary_blocks is not None:
-        return boundary_blocks(xp, bc, D_list, g)
+        return boundary_blocks(xp, bc, D_list, g, axial_limits=axial_limits)
     faces = getattr(op_cls, "marshak_faces", None)
     if faces is not None:
         return faces(xp, grid, bc, D_list, g, active=active, mask_bc=mask_bc,

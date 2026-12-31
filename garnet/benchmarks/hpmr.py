@@ -651,6 +651,13 @@ class HpmrProblem:
     material_slot: object = None
     drum_rims: object = None             # the garnet.drum_mesh.DrumRims, if any
 
+    @property
+    def axial_diffusion_limit(self):
+        """The core's :func:`hpmr_axial_diffusion_limit` for the diffusion, SP_N,
+        SDP_N and 2D/1D solvers; None in 2-D and for the former geometry."""
+        return (hpmr_axial_diffusion_limit(self)
+                if len(self.grid.shape) == 4 and _is_published(self.geometry) else None)
+
     def to_model(self):
         """This core as a :class:`~garnet.TriReactor` (every field carried over).
 
@@ -667,8 +674,7 @@ class HpmrProblem:
                          raster=self.raster, name="HP-MR")
         out.drum_rims, out.material_slot = self.drum_rims, self.material_slot
         out.lattice_pitch = PITCH
-        if len(self.grid.shape) == 4 and self.drum_rims is not None:
-            out.axial_diffusion_limit = hpmr_axial_diffusion_limit(self)
+        out.axial_diffusion_limit = self.axial_diffusion_limit
         return out
 
 
@@ -1091,21 +1097,22 @@ CENTRAL_AXIAL_LIMIT, GAP_AXIAL_LIMIT = PITCH / 3.0, 0.7
 
 def hpmr_axial_diffusion_limit(problem, central: float = CENTRAL_AXIAL_LIMIT,
                                gap: float = GAP_AXIAL_LIMIT) -> np.ndarray:
-    """``axial_diffusion_limit`` of the 2D/1D solvers for a :func:`build_hpmr3d`
-    core of the published geometry, (G, *grid.shape) in cm.
+    """``axial_diffusion_limit`` of the diffusion, SP_N, SDP_N and 2D/1D solvers
+    for a :func:`build_hpmr3d` core of the published geometry, (G, *grid.shape)
+    in cm.
 
     ``central`` holds in the central cell, ``gap`` in the air around the drums
     and in the cells a drum's rim cuts, there never below the drum body's own
     diffusion coefficient: neutrons that cross the wall are not held by the
-    channel's width. inf (no limit) elsewhere.
+    channel's width. inf (no limit) elsewhere. With smeared drums there is no
+    air around them, only in the central cell.
     """
-    if not _is_published(problem.geometry) or problem.drum_rims is None:
-        raise ValueError("the axial diffusion limit is for the published geometry "
-                         "with absorber='polar'")
+    if not _is_published(problem.geometry):
+        raise ValueError("the axial diffusion limit is for the published geometry")
     mmap = np.asarray(problem.material_map)
     R, C = cell_sites(problem.raster, PITCH)
     centre = ((R == 0) & (C == 0))[..., None] & (mmap == CENTRAL)
-    rims = list(problem.drum_rims.outside_share)
+    rims = [] if problem.drum_rims is None else list(problem.drum_rims.outside_share)
     around = np.isin(mmap, [CENTRAL, *rims]) & ~centre
     body = np.asarray(problem.materials[DRUM_BE].diffusion, dtype=float)
     out = np.full((body.size, *mmap.shape), np.inf)

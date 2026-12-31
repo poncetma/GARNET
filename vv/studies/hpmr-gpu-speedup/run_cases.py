@@ -48,16 +48,16 @@ def build(method, refine, nz, device, dtype="float64", engine=None, polar=2, lim
     common = dict(active=p.active, mix_material=p.mix_material, mix_weight=p.mix_weight,
                   device=device)
     core = (p.grid, p.materials, p.material_map)
+    limit = (hpmr_axial_diffusion_limit(p) if limit == "core" else
+             None if limit == "none" else float(limit))
     if method in MOMENT:
         return p, MOMENT[method](*core, mask_bc=p.mask_bc, bc=p.bc, dtype=np.dtype(dtype).type,
-                                 **common)
+                                 axial_diffusion_limit=limit, **common)
     angles = dict(ANGLES, n_polar=polar)
     if dtype != "float64":
         raise SystemExit(f"{method} has no float32")
     if method == "sn":
         return p, TriSNTransportSolver(*core, engine=engine, **angles, **common)
-    limit = (hpmr_axial_diffusion_limit(p) if limit == "core" else
-             None if limit == "none" else float(limit))
     return p, TriSN2D1DSolver(*core, engine=engine, axial_solver="sp3",
                               axial_discretization="nodal", axial_diffusion_limit=limit,
                               **angles, **common)
@@ -94,7 +94,7 @@ def run(method, refine, nz, device, dtype="float64", repeats=3, engine=None, ver
     cells = int(p.active.sum())
     row = dict(method=method, refine=refine, nz=nz, device=device, dtype=dtype, engine=engine,
                polar=polar if method not in MOMENT else 0, 
-               axial_limit=limit if method == "2d1d" else None,
+               axial_limit=None if method == "sn" else limit,
                cells=cells, groups=p.materials[0].n_groups, layer_cm=200.0 / nz,
                k=ks[-1], k_all=ks, converged=bool(r.converged),
                outers=int(r.outer_iterations),
@@ -121,7 +121,7 @@ def main():
     a.add_argument("--verbose", action="store_true")
     a.add_argument("--polar", type=int, default=2, help="polar angles per hemisphere (sn, 2d1d)")
     a.add_argument("--axial-limit", default="core",
-                   help="largest axial D of 2d1d: the core's own, none, or a number in cm")
+                   help="largest axial D (all but sn): the core's own, none, or a number in cm")
     a.add_argument("--engine", choices=("lu", "levels"))
     a.add_argument("--out", type=Path, default=HERE / "data" / "runs")
     o = a.parse_args()

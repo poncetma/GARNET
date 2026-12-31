@@ -49,7 +49,9 @@ def solve(p, tol=TOL, **kw):
     with vv.Timer() as t:
         r = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map, active=p.active,
                                     mask_bc=p.mask_bc, bc=p.bc, mix_material=p.mix_material,
-                                    mix_weight=p.mix_weight, device="cpu", **kw).solve(**tol)
+                                    mix_weight=p.mix_weight, device="cpu",
+                                    axial_diffusion_limit=p.axial_diffusion_limit,
+                                    **kw).solve(**tol)
     assert r.converged
     return r, t.s
 

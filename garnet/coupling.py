@@ -148,6 +148,8 @@ class CouplingContext:
     #: Within-group operator matching solver_cls; only the transient needs it
     #: explicitly (the eigen solvers pick their own). None => infer from grid.
     group_operator: object = None
+    #: Largest axial D of the neutronics (garnet.tri.TriDiffusionEigenSolver).
+    axial_diffusion_limit: object = None
     #: Delayed-neutron data. Only the transient reads it.
     kinetics: object = None
     device: str = "cpu"
@@ -164,6 +166,12 @@ class CouplingContext:
     _state: object = None
     _k: float = 1.0
     _thermal: object = None
+
+    @property
+    def limit_kwargs(self):
+        """The ``axial_diffusion_limit`` of a solver of this context, if any."""
+        return ({} if self.axial_diffusion_limit is None else
+                dict(axial_diffusion_limit=self.axial_diffusion_limit))
 
     def __post_init__(self):
         if self.group_operator is None:
@@ -291,7 +299,7 @@ def neutronics_step(temperature, ctx: CouplingContext):
         active=ctx.active, mask_bc=ctx.mask_bc,
         mix_material=ctx.mix_material, mix_weight=ctx.mix_weight,
         device=ctx.device, dtype=ctx.dtype,
-        xs_update=_feedback_hook(ctx, temperature))
+        xs_update=_feedback_hook(ctx, temperature), **ctx.limit_kwargs)
 
     kw = dict(ctx.eigen_kwargs)
     if ctx.warm_start and ctx._state is not None:
@@ -826,7 +834,7 @@ def coupled_transient(ctx: CouplingContext, t_end, dt, *, problem_at=None,
         device=ctx.device, dtype=ctx.dtype,
         precond_degree=precond_degree,
         precond_dtype=precond_dtype,
-        xs_update_at=xs_update_at, on_step=advance_step,
+        xs_update_at=xs_update_at, on_step=advance_step, **ctx.limit_kwargs,
         phase_context=(profiler.region if profile else None))
 
     # Monolithic steps (TransientSolver.solve's default). Where transient_kwargs
@@ -1436,7 +1444,7 @@ def uncoupled_k(ctx: CouplingContext, temperature=None) -> float:
         active=ctx.active, mask_bc=ctx.mask_bc,
         mix_material=ctx.mix_material, mix_weight=ctx.mix_weight,
         device=ctx.device, dtype=ctx.dtype,
-        xs_update=xs_update)
+        xs_update=xs_update, **ctx.limit_kwargs)
     return solver.solve(**ctx.eigen_kwargs).k_eff
 
 

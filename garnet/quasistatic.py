@@ -897,7 +897,7 @@ def _coupled_quasistatic(
                     ctx.grid, spec_init[0], spec_init[1], bc=ctx.bc, active=ctx.active,
                     mask_bc=ctx.mask_bc, mix_material=spec_init[2],
                     mix_weight=spec_init[3], device=ctx.device, dtype=ctx.dtype,
-                    **({} if bcf_init is None else {"bcf": bcf_init})))
+                    **({} if bcf_init is None else {"bcf": bcf_init}), **ctx.limit_kwargs))
                 options = dict(ctx.eigen_kwargs)
                 options.update(steady_kwargs or {})
                 steady = init_solver.solve(**options)
@@ -940,7 +940,7 @@ def _coupled_quasistatic(
             ctx.grid, mats, mmap, bc=ctx.bc, active=ctx.active,
             mask_bc=ctx.mask_bc, mix_material=mix_m, mix_weight=mix_w,
             device=ctx.device, dtype=ctx.dtype, xs_update=hook,
-            **({} if bcf is None else {"bcf": bcf}))
+            **({} if bcf is None else {"bcf": bcf}), **ctx.limit_kwargs)
 
     with profiler.region("operator_rebuild"):
         anchor_solver = build_solver(spec0, feedback_hook)
@@ -1088,7 +1088,7 @@ def _coupled_quasistatic(
             group_operator=ctx.group_operator, eig_solver=ctx.solver_cls,
             device=ctx.device, dtype=ctx.dtype,
             precond_degree=iqs_precond_degree,
-            xs_update_at=local_feedback)
+            xs_update_at=local_feedback, **ctx.limit_kwargs)
         options = {}
         if _default_step_solver(corrector, **{"step_solver": None,
                                               **(iqs_kwargs or {})}) != "monolithic":

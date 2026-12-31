@@ -85,8 +85,9 @@ def checked_axial_limit(limit, groups, grid):
     if limit is None:
         return None
     limit = np.asarray(limit, dtype=float)
-    if len(grid.shape) != 4:
-        raise ValueError("axial_diffusion_limit needs an extruded (prism) grid")
+    normals = getattr(getattr(grid, "mesh", None), "face_normal", None)
+    if len(grid.shape) != 4 and (normals is None or np.shape(normals)[1] != 3):
+        raise ValueError("axial_diffusion_limit needs an extruded (prism) grid or a 3-D mesh")
     if not np.all(limit > 0.0):                            # NaN fails too
         raise ValueError("axial_diffusion_limit must be positive lengths in cm")
     return np.broadcast_to(limit, (groups, *grid.shape))
@@ -109,6 +110,7 @@ class TriGroupOperator:
     #: apply() accepts out=, so block operators can write straight into a row
     #: of their state instead of allocating a temporary per moment.
     supports_out = True
+    takes_axial_limit = True
 
     def __init__(self, xp, grid: TriGrid, D, removal, bc=BC_VACUUM, active=None,
                  mask_bc=BC_VACUUM, df=None, bcf=None, axial_limit=None):
