@@ -222,3 +222,8 @@ ax.set(xlabel="$z$ (cm)", ylabel="plane power error (%)", title="IAEA-3D: axial 
 ax.legend(fontsize=7)
 R.save_fig(fig, "iaea_axial")
 print("ok")
+
+# flux and power distributions, from data/fields* (make_fields.py solves the case)
+import make_fields  # noqa: E402
+
+make_fields.draw()

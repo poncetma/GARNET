@@ -231,6 +231,23 @@ def _with_on_step(solver_kwargs, on_step):
     return options
 
 
+def _field_writer(model, on_step, solver_kwargs, problem_at, t_end, method, quasistatic):
+    """(writer, problem_at): the :class:`garnet.FieldWriter` given as ``on_step``,
+    by either route, started on this run and seeing its problems; else
+    (None, problem_at)."""
+    from .postprocess_transient import FieldWriter
+    writer = on_step if on_step is not None else (solver_kwargs or {}).get("on_step")
+    if not isinstance(writer, FieldWriter):
+        return None, problem_at
+    if quasistatic is not None:
+        raise ValueError("a FieldWriter needs the steps of a full transient: a quasi-static "
+                         "run calls no on_step (its final state: garnet.transient_view)")
+    if (solver_kwargs or {}).get("xs_update_at") is not None:
+        raise ValueError("a FieldWriter cannot follow xs_update_at: the power density needs "
+                         "the cross sections that it changes")
+    return writer, writer._start(model, problem_at, t_end, method)
+
+
 _IQS_TIME_KEYWORDS = ("time_scheme", "bdf_startup")
 
 
@@ -718,8 +735,11 @@ class TransientModelResult:
     time and power arrays (:attr:`times`, :attr:`power`) are plain NumPy.
     """
 
-    def __init__(self, model, tres, kinetics, *, steady_problem=None, method="diffusion"):
+    def __init__(self, model, tres, kinetics, *, steady_problem=None, method="diffusion",
+                 problem_at=None):
         self.model = model
+        # asked for the problem at the end by a view of the final state only
+        self._problem_at = problem_at
         self.raw = tres
         self.kinetics = kinetics
         self.k0 = float(tres.k0)
@@ -764,6 +784,13 @@ class TransientModelResult:
 
     def __dir__(self):
         return sorted(set(super().__dir__()) | set(dir(self.raw)))
+
+    def basic_results(self, total_power=None):
+        """k0, the power history and the initial and final states as a
+        dictionary (:meth:`garnet.postprocess_transient.TransientView.basic_results`;
+        :func:`garnet.transient_view` also writes JSON, CSV and VTK)."""
+        from .postprocess_transient import transient_view
+        return transient_view(self, total_power=total_power).basic_results()
 
     @property
     def flux_numpy(self):
@@ -1091,6 +1118,8 @@ class _CoupledModel:
             raise ValueError("no kinetics: call set_kinetics() or pass kinetics=")
         checked_kinetics(kinetics_data, self.n_groups, material_count=len(self.materials))
         problem_at = self._transient_problem(materials_at, state_at, at)
+        writer, problem_at = _field_writer(self, on_step, solver_kwargs, problem_at, t_end, method,
+                                           qs)
         if qs is not None:
             # quasi-static marching (TimeControl.quasistatic): the same
             # transient, point kinetics on dt, the shape every shape_dt
@@ -1122,8 +1151,9 @@ class _CoupledModel:
             _check_keywords(solve_kwargs, type(solver).solve, "transient()")
             result = solver.solve(t_end=t_end, dt=dt, **solve_kwargs)
             initial = normalize_problem(problem_at(0.0)).arrays
-            return TransientModelResult(self, result, kinetics_data, method=method,
-                                        steady_problem=initial)
+            view = TransientModelResult(self, result, kinetics_data, method=method,
+                                        steady_problem=initial, problem_at=problem_at)
+            return view if writer is None else writer._finish(view)
         solver, options = self._diffusion_transient_solver(
             problem_at, kinetics_data, device, precond_degree, precond_dtype, linear_solver,
             solver_kwargs, on_step)
@@ -1134,9 +1164,10 @@ class _CoupledModel:
                 external_xs=options.get("xs_update_at") is not None)
         dt, solve_kwargs = transient_schedule(t_end, dt, event_times, solve_kwargs)
         result = solver.solve(t_end=t_end, dt=dt, **solve_kwargs)
-        result_view = TransientModelResult(self, result, kinetics_data, steady_problem=initial_problem)
+        result_view = TransientModelResult(self, result, kinetics_data, steady_problem=initial_problem,
+                                           problem_at=problem_at)
         result_view.steady._external_xs = options.get("xs_update_at") is not None
-        return result_view
+        return result_view if writer is None else writer._finish(result_view)
 
     def _diffusion_transient_solver(self, problem_at, kinetics_data, device, precond_degree,
                                     precond_dtype, linear_solver, solver_kwargs, on_step):
@@ -1483,7 +1514,7 @@ class _CoupledModel:
         # the method solved: k0 is its eigenvalue (the shapes' eigen solve), so
         # the result and its steady state are labelled with it, not "diffusion"
         view = TransientModelResult(self, result, kinetics, steady_problem=initial[:4],
-                                    method=method)
+                                    method=method, problem_at=problem_at)
         view.quasistatic = True
         view.shape_method, view.shape_dt = shape_method, float(shape_dt)
         return view
@@ -1664,6 +1695,13 @@ class _CoupledModel:
             # an SPH-DF model's boundary factors reach the steps through
             # problem_at (the context's eigen solves through its solver_cls)
             problem_at = self._transient_problem(materials_at, state_at, problem_at)
+        writer, problem_at = _field_writer(self, on_step, None, problem_at, t_end, method, qs)
+
+        def finished(result):
+            # what a view of the end needs besides the result (postprocess_transient)
+            result._model = self
+            result._problem_at = problem_at
+            return result if writer is None else writer._finish(result)
         if qs is not None:
             from .quasistatic import quasistatic_coupled_transient
             if on_step is not None:
@@ -1671,9 +1709,9 @@ class _CoupledModel:
             if timed:
                 kwargs["iqs_kwargs"] = _iqs_time(timed, kwargs.get("iqs_kwargs"), qs.method)
             ctx = self.coupling_context(device=device)
-            return quasistatic_coupled_transient(
+            return finished(quasistatic_coupled_transient(
                 ctx, t_end=t_end, dt=dt, shape_dt=2.0 if qs.shape_dt is None else qs.shape_dt,
-                shape_method=qs.method, problem_at=problem_at, **kwargs)
+                shape_method=qs.method, problem_at=problem_at, **kwargs))
         if timed:
             # time=TimeControl(...): the neutron march's settings, as the
             # loose transient_kwargs ones
@@ -1686,8 +1724,8 @@ class _CoupledModel:
             _, kwargs["transient_kwargs"] = transient_schedule(
                 t_end, dt, None, kwargs["transient_kwargs"])
         ctx = self.coupling_context(device=device)
-        return coupled_transient(ctx, t_end=t_end, dt=dt,
-                                 problem_at=problem_at, on_step=on_step, **kwargs)
+        return finished(coupled_transient(ctx, t_end=t_end, dt=dt,
+                                          problem_at=problem_at, on_step=on_step, **kwargs))
 
     def _solve_2d1d(self, solver, device, tol_k, tol_source, keep_solver, solve_kwargs,
                     solver_kwargs=None):
@@ -2646,6 +2684,7 @@ class MeshModel:
                 return cache[key], self._cellmat, self._mix_material, self._mix_weight
         elif not callable(at):
             raise TypeError("at must be callable")
+        writer, at = _field_writer(self, on_step, solver_kwargs, at, t_end, method, None)
         grid, options = self._mesh_grid(_with_on_step(solver_kwargs, on_step))
         if sn:
             if linear_solver is not None:
@@ -2675,8 +2714,9 @@ class MeshModel:
         if moments:
             solve_kwargs = _retyped_time(solve_kwargs)
         result = solver.solve(t_end=t_end, dt=dt, **solve_kwargs)
-        return TransientModelResult(self, result, self._kinetics, steady_problem=initial,
-                                    method=method)
+        view = TransientModelResult(self, result, self._kinetics, steady_problem=initial,
+                                    method=method, problem_at=at)
+        return view if writer is None else writer._finish(view)
 
     # ---- what the structured and triangular models have, refused on meshes
     # (garnet.capabilities, the MeshModel cells): each raises

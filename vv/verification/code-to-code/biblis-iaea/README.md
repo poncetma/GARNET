@@ -29,4 +29,8 @@ make data PYTHON=python   # rerun BIBLIS (r <= 32) and IAEA (r <= 4, both layout
 # one family only: OMP_NUM_THREADS=1 PYTHONPATH=../../../.. python run_cases.py biblis   (~1 min)
 ```
 
+`make_fields.py` (~1 min, needs `garnet[viz]`) solves the IAEA r = 4 case again, checks k and
+the node powers against `data/iaea.json`, and writes `data/fields.npz` and
+`data/fields-3d.png`; `make` draws `iaea_fields.pdf` from them without a solve or PyVista.
+
 Test covered: `tests/benchmarks/test_biblis_iaea.py`.

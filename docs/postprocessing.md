@@ -1,8 +1,9 @@
-# Postprocessing steady results
+# Postprocessing: tables and VTK files
 
 Every `steady(method)` result, whatever the solver, can be turned into a table
 of basic results (dictionary, JSON, CSV) and into a VTK file for ParaView or
-PyVista. Transients are not covered yet; a transient's `.steady` is.
+PyVista. [Transients](#transients) have a view of the whole run and a writer that
+saves the fields in time.
 
 ```python
 import garnet
@@ -104,6 +105,57 @@ without the factor 2l+1, for both families. phi_0 is the scalar flux. In a slab
 these are the moments of the angular flux; in 2-D and 3-D they are those of the
 simplified equations, not components of the angular flux. The solver holds them
 only with `steady(method, keep_solver=True)`. S_N and 2D/1D results have none.
+
+## Transients
+
+```python
+writer = garnet.FieldWriter("run/ramp.pvd", every=10, total_power=2e6)
+result = model.transient(0.5, 1e-3, materials_at=ramp, on_step=writer)
+
+view = garnet.transient_view(result, total_power=2e6)
+view.to_csv("run/ramp.csv")                      # one row per step
+view.to_json("run/ramp.json")                    # the run, its first and last state
+view.final.to_vtk("run/end.vtu", fields=["power", "precursors"])
+```
+
+ParaView opens `ramp.pvd` as an animation; the states are `ramp_000010.vtu`, ...,
+numbered by step. PyVista reads it with `pyvista.get_reader("run/ramp.pvd")`.
+
+**FieldWriter** is passed as `on_step` to `transient` of any model with any method,
+or to `coupled_transient`.
+
+- `every=n` saves t = 0 and every n-th accepted step. `times=[...]` saves the first
+  step at or after each time. The writer never changes the steps: a time that must
+  be met exactly has to be the end of a step (the widths, or `event_times`).
+- The march is not touched: P(t) is the same to the last bit.
+- `fields` and `groups` select as for `to_vtk`: `flux`, `power`, `material`,
+  `absorber` and, in a coupled run, `temperature`. Moments and, during the run,
+  precursors are not handed out by the solvers.
+- The index is renewed after every state, so a run can be watched. The state at
+  t = 0 is written at the end.
+- Quasi-static runs call no `on_step`, and `xs_update_at` changes cross sections
+  the writer cannot see: both raise. So does a writer given to a `stepper()`.
+
+**Each state belongs to its time.** The materials, volume mixing and power density
+are those the step was solved with, so a turning drum turns in the files.
+
+**Units.** The flux is that of a core that produces one fission neutron per second
+at t = 0, and its production follows P(t). The power density integrates to P(t)
+times `total_power`, the power at t = 0 in W (a coupled run has its own), or to
+P(t) without it. P(t) is the solver's power, the ratio of the fission neutron
+production; the power density takes its shape from `kappa_fission`. The files hold
+`time` and `relative_power`.
+
+**transient_view(result)** holds `times`, `power`, `k0`, `method`, the counts in
+`work`, and `history`: P(t), the power in W, and where the result has them the peak
+and mean temperature, the reactivity and the amplitude (quasi-static). `initial`
+and `final` are the states at both ends, with `basic_results`, `to_vtk` and
+`to_pyvista` as a steady view but without k and balance. The final state also has
+the precursors, except after a quasi-static run. For k and the balance at t = 0, use
+`garnet.steady_view(result.steady)`.
+
+In a coupled run the power density uses the feedback at the temperature saved with
+it. The step itself was solved at the temperature of the exchange before it.
 
 ## Results of the low-level solvers
 

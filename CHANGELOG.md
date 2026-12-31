@@ -13,6 +13,11 @@ The work plan and its rationale are in
   files of every geometry for ParaView and PyVista, no new dependency) and
   `result.to_pyvista()` (extra `viz`). Even Legendre moments of SP_N and SDP_N
   on request. See docs/postprocessing.md.
+- **Postprocessing of transients:** `garnet.FieldWriter` as `on_step` saves
+  fields in time (`.vtu` files and a `.pvd` index), with the materials, drums and
+  temperature of each time and without changing the march.
+  `garnet.transient_view` gives the history, the initial and final states, JSON,
+  CSV and VTK.
 - **`HexLattice.set_drum(..., outside=material)`:** the material between a
   drum's circle and its hexagon, at its exact area, on the raster and on the
   refined drum band. For zones and homogenization take

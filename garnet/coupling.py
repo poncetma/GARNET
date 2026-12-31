@@ -632,6 +632,8 @@ def coupled_transient(ctx: CouplingContext, t_end, dt, *, problem_at=None,
               if initial_coupled_steady is None else initial_coupled_steady)
     if not steady.converged:
         raise RuntimeError(f"coupled steady state did not converge: {steady}")
+    if hasattr(on_step, "begin_coupled"):       # garnet.FieldWriter: the t = 0 state
+        on_step.begin_coupled(ctx, steady)
     if np.asarray(steady.temperature).shape != tuple(ctx.shape):
         raise ValueError("initial_coupled_steady temperature shape is "
                          "incompatible with the coupling context")

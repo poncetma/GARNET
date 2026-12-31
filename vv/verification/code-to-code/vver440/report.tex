@@ -127,6 +127,18 @@ data fail the refine-8 test by much more: fuel types 1 and 2 swapped
 10\pct), the FEMFFUSION data ($-636$~pcm). A rotation or mirror of the map
 cannot be detected: the core is 12-fold symmetric.
 
+\section{Flux and power distributions}
+
+\fig{fields.pdf}{1.0}{Original data at refine 8: group fluxes and power density on the
+triangles, and the assembly powers against the published reference column in its
+1/12 sector.}{fig:fields}
+
+The power is largest in a ring near the edge, and the seven control positions are
+sharp depressions in both groups (Fig.~\ref{fig:fields}). The thermal flux has a second
+maximum in the reflector. What remains against the published powers is a smooth tilt,
+high in the centre and low at the edge, not errors of single assemblies; it shrinks with
+the mesh (Table~\ref{tab:cs}).
+
 \section*{Caveats}
 
 \begin{itemize}
@@ -165,5 +177,9 @@ reruns (a few minutes on one thread), \code{make} rebuilds this PDF. Refine
 16 (646k triangles) was not run on the CPU. Test:
 \code{tests/benchmarks/test\_vver440.py}; builder and $k_{\rm ref}$:
 \code{garnet/benchmarks/vver440.py}.
+
+The field maps (\code{make\_fields.py}, \code{data/fields.npz}) are the refine 8 case of
+Table~\ref{tab:cs}, solved again: the same $k$ to $10^{-4}$~pcm and the same sector
+powers to $2\cdot10^{-7}$.
 
 \end{document}

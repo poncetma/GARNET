@@ -334,3 +334,8 @@ ax.minorticks_off()
 ax.legend(fontsize=6.5, loc="lower right")
 R.save_fig(fig, "lmw_convergence")
 print("figures and tables written")
+
+# flux and power distributions, from data/fields* (make_fields.py solves the case)
+import make_fields  # noqa: E402
+
+make_fields.draw()

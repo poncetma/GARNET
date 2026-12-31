@@ -29,6 +29,7 @@ from .noise import (NoiseResult, NoiseSolver, NoiseSource,
                     zero_power_transfer_function)
 from .perturbation import first_order_reactivity
 from .postprocess import SteadyView, steady_view
+from .postprocess_transient import FieldWriter, TransientView, transient_view
 from .power import fission_energy_xs, power_density
 from .quasistatic import (EffectiveKinetics, FixedShapeQuasiStaticResult,
                           adiabatic_point_kinetics,
@@ -121,6 +122,9 @@ __all__ = [
     "ReactorResult",
     "SteadyView",
     "steady_view",
+    "FieldWriter",
+    "TransientView",
+    "transient_view",
     "TransientModelResult",
     "DiffusionEigenSolver",
     "SP1EigenSolver",

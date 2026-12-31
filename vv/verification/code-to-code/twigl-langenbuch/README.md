@@ -30,6 +30,11 @@ make data PYTHON=python   # rerun (about 20-30 min on one CPU thread)
   and the deliberate-break results
 - FEMFFUSION reference: `../garnet-vs-femffusion/data/reference/langenbuch3d.json`
 
+`make_fields.py` (~5 min, needs `garnet[viz]`) marches the 10 cm, 0.25 s Langenbuch case
+again with a `garnet.FieldWriter`, checks k0 and P(t) against `data/langenbuch.json`, and
+writes `data/fields.npz` and `data/fields-3d-*.png`; `make` draws `lmw_fields.pdf` and
+`lmw_sections.pdf` from them without a solve or PyVista.
+
 Tests covered: `tests/benchmarks/test_twigl_langenbuch.py`, `tests/benchmarks/test_model_twigl.py`.
 
 Static k: compare with FEMFFUSION's FE3 limit 0.999484 (same input, corners

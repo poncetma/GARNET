@@ -207,3 +207,8 @@ for ax, r in ((axs[1], rows[0]), (axs[2], rows[-2])):
     hexmap(ax, err, f"error (%), refine {r['refine']} vs {rows[-1]['refine']}", "RdBu_r", -lim, lim)
 R.save_fig(fig, "maps")
 print("ok")
+
+# flux and power distributions, from data/fields* (make_fields.py solves the case)
+import make_fields  # noqa: E402
+
+make_fields.draw()

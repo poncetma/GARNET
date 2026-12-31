@@ -16,6 +16,7 @@ Groups count from 0, in the file names too (``flux_g0`` is ``flux[0]``).
 
 from __future__ import annotations
 
+import copy
 import csv
 import json
 import math
@@ -191,7 +192,7 @@ def steady_view(result, problem=None, *, materials=None, material_map=None, acti
     assemblies : instead, an integer per cell, -1 outside every assembly.
     """
     if isinstance(result, TransientModelResult):
-        raise TypeError("steady states only: pass the transient's .steady")
+        raise TypeError("a transient: use garnet.transient_view(result), or pass its .steady")
     if not isinstance(result, ReactorResult):
         if not (hasattr(result, "k_eff") and hasattr(result, "flux")):
             raise TypeError(f"{type(result).__name__} is not the result of a steady solve"
@@ -308,6 +309,9 @@ class SteadyView:
         self._pitch = getattr(result.model, "lattice_pitch", None) if pitch is None else pitch
         self._assemblies = assemblies
         self._cells = None
+        # (G, *cells) ratio a temperature feedback puts on the fission cross
+        # sections (coupled states, garnet.postprocess_transient)
+        self._fission_scale = None
 
     # ---- geometry ---------------------------------------------------------
     @property
@@ -380,7 +384,16 @@ class SteadyView:
     def power_density(self, total_power=None):
         """Power density (*cells), W/cm3 at ``total_power`` W in the modelled
         domain; without it, per cm3 for a total power of 1."""
-        return self.result.power_density(1.0 if total_power is None else total_power)
+        return self._fission_result().power_density(1.0 if total_power is None else total_power)
+
+    def _fission_result(self):
+        """The result whose flux gives the fission rates with the tabulated
+        cross sections: its own, or with the feedback's ratio in it."""
+        if self._fission_scale is None:
+            return self.result
+        out = copy.copy(self.result)
+        out.flux, out._report_values = self.flux * self._fission_scale, None
+        return out
 
     def flux_scale(self, normalization="production"):
         """Factor from ``flux`` to a normalisation all methods share:
@@ -507,7 +520,8 @@ class SteadyView:
             relabelled = [m.replace(nu_sigma_f=x, name=str(i))
                           for i, (m, x) in enumerate(zip(self.materials, xs))]
             return _diagnostics(relabelled, self.material_map,
-                                self.flux.reshape(self.n_groups, -1), self.volumes.reshape(-1),
+                                self._fission_result().flux.reshape(self.n_groups, -1),
+                                self.volumes.reshape(-1),
                                 self.active.reshape(-1), mix_material=self.mix_material,
                                 mix_weight=self.mix_weight)[2]
         production = {int(r[0]): r[3] for r in split([m.nu_sigma_f for m in self.materials])}
@@ -571,30 +585,7 @@ class SteadyView:
         """Write :meth:`basic_results` as one long table with the columns
         ``table, index, name, quantity, value`` (a group value is the quantity
         ``mu_g0``, ...); returns the path."""
-        def rows(table, index, name, values):
-            for key, value in values.items():
-                if isinstance(value, dict):
-                    yield from rows(key, "", "", value)
-                elif isinstance(value, list) and value and isinstance(value[0], dict):
-                    prefix = f"{table}." if table else ""
-                    for i, item in enumerate(value):
-                        item = dict(item)
-                        yield from rows(prefix + key, item.pop("index", i),
-                                        item.pop("name", ""), item)
-                elif isinstance(value, list):
-                    numbered = np.asarray(value, dtype=object)
-                    tag = "_g{}" if numbered.ndim == 1 else "[{}]"
-                    for at in np.ndindex(numbered.shape):
-                        yield (table, index, name,
-                               key + tag.format(",".join(map(str, at))), numbered[at])
-                else:
-                    yield table, index, name, key, value
-        path = Path(path)
-        with open(path, "w", newline="") as out:
-            writer = csv.writer(out)
-            writer.writerow(("table", "index", "name", "quantity", "value"))
-            writer.writerows(rows("", "", "", self.basic_results(total_power, pins=pins)))
-        return path
+        return _write_table(path, self.basic_results(total_power, pins=pins))
 
     # ---- VTK --------------------------------------------------------------
     def _selected_groups(self, groups):
@@ -603,6 +594,14 @@ class SteadyView:
             if isinstance(g, bool) or not isinstance(g, int) or not 0 <= g < self.n_groups:
                 raise ValueError(f"groups count from 0 to {self.n_groups - 1}, got {g!r}")
         return list(chosen)
+
+    #: the names ``fields`` may hold
+    _FIELDS = FIELDS
+
+    def _vtk_info(self, scale):
+        """The field data every file has."""
+        return dict(k_eff=self.k_eff, converged=float(self.converged), method=self.method,
+                    geometry=self.geometry, flux_scale=scale)
 
     def _vtk_data(self, fields, groups, total_power, normalization, dtype):
         """(cell data, field data) of a file."""
@@ -615,14 +614,12 @@ class SteadyView:
             fields += [] if self.sph is None else ["sph"]
         else:
             fields = [fields] if isinstance(fields, str) else list(fields)
-            unknown = [f for f in fields if f not in FIELDS]
+            unknown = [f for f in fields if f not in self._FIELDS]
             if unknown:
-                raise ValueError(f"unknown fields {unknown}; choose from {FIELDS}")
+                raise ValueError(f"unknown fields {unknown}; choose from {self._FIELDS}")
         groups, width = self._selected_groups(groups), len(str(self.n_groups - 1))
         scale, active = self.flux_scale(normalization), self.active
-        data, info = {}, dict(
-            k_eff=self.k_eff, converged=float(self.converged), method=self.method,
-            geometry=self.geometry, flux_scale=scale)
+        data, info = {}, self._vtk_info(scale)
 
         def put(name, values):
             data[name] = np.asarray(values)[active].astype(dtype)
@@ -708,6 +705,34 @@ class SteadyView:
                               "to_vtk writes the file without it") from error
         with tempfile.TemporaryDirectory() as folder:
             return pyvista.read(self.to_vtk(Path(folder) / "view.vtu", fields, groups, **options))
+
+
+def _write_table(path, results):
+    """The dictionary of basic results as one long table (:meth:`SteadyView.to_csv`)."""
+    def rows(table, index, name, values):
+        for key, value in values.items():
+            if isinstance(value, dict):
+                yield from rows(key, "", "", value)
+            elif isinstance(value, list) and value and isinstance(value[0], dict):
+                prefix = f"{table}." if table else ""
+                for i, item in enumerate(value):
+                    item = dict(item)
+                    yield from rows(prefix + key, item.pop("index", i),
+                                    item.pop("name", ""), item)
+            elif isinstance(value, list):
+                numbered = np.asarray(value, dtype=object)
+                tag = "_g{}" if numbered.ndim == 1 else "[{}]"
+                for at in np.ndindex(numbered.shape):
+                    yield (table, index, name,
+                           key + tag.format(",".join(map(str, at))), numbered[at])
+            else:
+                yield table, index, name, key, value
+    path = Path(path)
+    with open(path, "w", newline="") as out:
+        writer = csv.writer(out)
+        writer.writerow(("table", "index", "name", "quantity", "value"))
+        writer.writerows(rows("", "", "", results))
+    return path
 
 
 def _plain(value):

@@ -133,6 +133,22 @@ uncertainty, triangles QUANDRY with the cusping adjustment, squares the
 uncorrected QUANDRY run; the band is Smith's own $\pm1$\pct{} estimate of
 his reference.}{fig:lmw}
 
+\subsection*{Flux and power distributions}
+
+\fig{lmw_fields.pdf}{1.0}{Langenbuch, 10~cm cells: power density in the fuel at the
+start, at the peak, while bank 2 goes in, and at the end; one corner removed, one
+colour scale.}{fig:lmwfields}
+
+\fig{lmw_sections.pdf}{1.0}{The same states in the plane $x = 110$~cm, which holds two
+rods of bank 1 and the central rod of bank 2 (outlined, from the tip up).}{fig:lmwsections}
+
+The rods change the level of the power far more than its shape. The highest power
+density goes from 360 to 604~W/cm$^3$ at the peak and to 132~W/cm$^3$ at the end, with
+the maximum always at mid-height (Figs.~\ref{fig:lmwfields} and~\ref{fig:lmwsections}):
+a rod adds only 4\pct{} to the thermal absorption of its fuel. Relative to the fuel
+average of the plane, the column of the central rod drops from 1.33 to 1.20 as bank 2
+goes in.
+
 \subsection*{Mesh convergence and the published traces}
 
 At each reference time and for the peak, the three fine meshes (refinement
@@ -283,5 +299,9 @@ FEMFFUSION reference is read from
 \code{vv/verification/code-to-code/garnet-vs-femffusion/data/reference/langenbuch3d.json}.
 Unit tests covered: \code{tests/benchmarks/test\_twigl\_langenbuch.py},
 \code{tests/benchmarks/test\_model\_twigl.py}.
+
+The field maps (\code{make\_fields.py}, \code{data/fields*}) are the 10~cm, 0.25~s CPU
+run of the transient table, marched again: the same $k_0$ and $P(t)$
+($k_0$ to $2\cdot10^{-4}$~pcm, $P(t)$ to a relative $5\cdot10^{-6}$).
 
 \end{document}

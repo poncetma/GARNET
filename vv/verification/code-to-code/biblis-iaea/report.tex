@@ -128,6 +128,19 @@ the finest stored mesh.}{fig:imap}
 \fig{iaea_axial.pdf}{0.5}{IAEA-3D: error of the core-integrated power per
 20~cm plane.}{fig:iax}
 
+\section{Flux and power distributions}
+
+\fig{iaea_fields.pdf}{1.0}{IAEA-3D at 4 cells per node side. Left: power density
+in the fuel, with one corner removed to show the two planes $x = 130$~cm and
+$y = 130$~cm. Centre and right: the group fluxes in the plane $x = 130$~cm; dashed,
+the fuel; solid, the two rods this plane cuts.}{fig:ifields}
+
+The partly inserted rods, with their tips at 280~cm, push the power down
+(Fig.~\ref{fig:ifields}): it peaks at $z = 170$~cm, and the top 80~cm of the fuel, a
+quarter of its height, make 11\pct{} of the power. The thermal flux rises again in the
+reflectors, where fast neutrons slow down and little absorbs them; the fast flux only
+falls.
+
 \section{Caveats}
 
 \begin{itemize}
@@ -180,5 +193,9 @@ GH200 records of \code{../garnet-vs-femffusion/data/perf/}
 (\code{244314-*-gpu-steady}, \code{246226-*-gpu-iaea-fine}; tolerance
 $10^{-7}$). Test: \code{tests/benchmarks/test\_biblis\_iaea.py}; builders and
 constants: \code{garnet/benchmarks/biblis.py}, \code{iaea.py}.
+
+The field maps (\code{make\_fields.py}, \code{data/fields*}) are the $r=4$ row of the
+first IAEA table, solved again: the same $k$ to $10^{-4}$~pcm and the same node powers
+to $3\cdot10^{-6}$.
 
 \end{document}

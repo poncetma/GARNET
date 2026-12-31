@@ -25,5 +25,9 @@ make PYTHON=python        # figures, tables and PDF from data/
 make data PYTHON=python   # rerun (a few minutes, one thread)
 ```
 
+`make_fields.py` (~1 min) solves the original data at refine 8 again, checks k and the
+sector powers against `data/chao_shatilla.json`, and writes `data/fields.npz`; `make` draws
+`fields.pdf` from it without a solve.
+
 Test covered: `tests/benchmarks/test_vver440.py` (incl. `test_vver440_chao_shatilla_k_and_assembly_powers`,
 ~25 s, and the slow refine-16 variant).

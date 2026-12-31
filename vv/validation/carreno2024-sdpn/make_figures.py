@@ -767,6 +767,9 @@ def main():
     cost_tables(runs, load_timing())
     summary["performance"] = perf_analysis(load_perf())
     (HERE / "data/summary.json").write_text(json.dumps(summary, indent=1, default=float))
+    # flux and power distributions, from data/fields.npz (make_fields.py solves the case)
+    import make_fields
+    make_fields.draw()
     print(f"{len(runs)} runs, {len(unconverged)} not converged")
 
 

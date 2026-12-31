@@ -100,6 +100,24 @@ right).}
 
 \input{sections/c5g7_pins_result}
 
+\subsection{Flux and power distributions}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{c5g7_fields.pdf}
+\caption{C5G7 with SP3 at $s = 8$: fluxes of groups 1 and 7 and fission power density
+on the pin-resolved mesh, and the pin powers against MCNP. Lines: assembly borders.}
+\label{fig:c5g7-fields}
+\end{figure}
+
+Fast neutrons spread smoothly over the fuel; thermal ones collect where there is water,
+in the guide tubes of the inner UO$_2$ assembly and in the reflector next to the core,
+and are few in the strongly absorbing MOX (Fig.~\ref{fig:c5g7-fields}). SP3 at this
+mesh gives the pin powers to 0.8\% on average, as on the finest mesh
+(Table~\ref{tab:c5g7-pins}). The error follows the assemblies: the pins of the inner
+UO$_2$ are on average 0.5\% high and those of the MOX 0.7\% low; the largest error, 2.1\%,
+is at the outer corner of the fuel.
+
 \subsection{Flux along the assembly diagonals}
 
 \begin{figure}[h]

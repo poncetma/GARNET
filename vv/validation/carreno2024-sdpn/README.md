@@ -27,6 +27,10 @@ Runs: `run_sweep.sh`, `run_timing.sh`, `collect_perf.sh` (cluster);
 `tools/assess_carreno2024.py`. Records in `data/runs*/`, `data/timing/`,
 `data/perf/`, with `PROVENANCE-*.txt` files.
 
+`make_fields.py` (~10 min) solves the C5G7 SP3 case at s = 8 again, checks k and the pin powers
+against `data/runs/c5g7-pin-SP3-marshak-s8.json`, and writes `data/fields.npz`; `make` draws
+`c5g7_fields.pdf` from it without a solve.
+
 Tests covered: `tests/validation/test_c5g7.py` (C5G7, Monte Carlo reference),
 `tests/benchmarks/test_brantley_larsen_2d.py` (Brantley–Larsen),
 `tests/verification/test_sdpn_derivation.py` (angular coefficients).
