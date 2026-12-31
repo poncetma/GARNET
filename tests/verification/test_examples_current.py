@@ -75,3 +75,22 @@ def test_hpmr_example_metadata_is_public_and_immutable():
     assert isinstance(HPMR_BE_SITES, tuple) and len(HPMR_BE_SITES) == 12
     assert isinstance(HPMR_DRUM_SITES, tuple) and len(HPMR_DRUM_SITES) == 12
     assert len(hpmr_placeholder_materials()) == 6
+
+
+def test_hpmr_drum_trajectories_build_on_the_published_core():
+    """The core's list ends with drum-rim blends that its builder adds itself:
+    passing the whole list back in raised a ValueError (2026-12-30 to 31)."""
+    import sys
+
+    import numpy as np
+
+    from garnet.benchmarks.hpmr import build_hpmr2d
+    sys.path.insert(0, str(EXAMPLES))
+    try:
+        from hpmr_bdf_cpu_benchmark import _trajectory_frames
+    finally:
+        sys.path.remove(str(EXAMPLES))
+    core = build_hpmr2d(refine=2, drum_angle_deg=150.0, absorber="polar", samples=6)
+    frames = _trajectory_frames(core, 2, 3)
+    assert np.array_equal(frames[0][0], core.mix_material)
+    assert np.allclose(frames[0][1], core.mix_weight) and not np.allclose(frames[2][1], core.mix_weight)

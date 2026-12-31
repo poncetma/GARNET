@@ -73,6 +73,6 @@ print(f"  k_eff (drums OUT) = {r_out.k_eff:.5f}   drum worth = {worth:+.0f} pcm"
 kd = TriDiffusionEigenSolver(
     p.grid, p.materials, p.material_map, active=p.active, mask_bc=p.mask_bc,
     bc=p.bc, mix_material=p.mix_material, mix_weight=p.mix_weight,
-    device="cpu").solve(tol_k=1e-6, tol_source=1e-5).k_eff
+    axial_diffusion_limit=p.axial_diffusion_limit, device="cpu").solve(tol_k=1e-6, tol_source=1e-5).k_eff
 print(f"  3D diffusion k (drums IN) = {kd:.5f}   S_N - diffusion = "
       f"{1e5 * (r.k_eff - kd):+.0f} pcm")

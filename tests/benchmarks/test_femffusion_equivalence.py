@@ -122,3 +122,49 @@ def test_langenbuch_default_keeps_the_corner_reflector():
     assert p.active is None
     q = build_langenbuch(2, excise_corners=True)
     assert int((~q.active).sum()) == 4 * 2 * 2 * 20
+
+
+@pytest.mark.parametrize("geometry", ["published", "former"])
+def test_hpmr_export_and_garnet_pose_the_same_core(geometry, tmp_path, monkeypatch):
+    """Every cell of tools/export_femffusion.py's GARNET core has the cross
+    sections written for its hexagon and plane, read back from hpmr.xml. Broken on purpose:
+    the published map with the former materials (2026-12-30 to 31) has a
+    material number the list lacks; the reflectors exchanged differ."""
+    import sys
+    import xml.etree.ElementTree as ET
+    from pathlib import Path
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "tools"))
+    monkeypatch.delitem(sys.modules, "export_femffusion", raising=False)
+    import export_femffusion as ff
+    from assess_garnet_vs_femffusion import _hex_index_of_cells
+
+    from garnet.benchmarks.hpmr import CENTRAL, DRUM_BE, DRUM_OUTSIDE_AREA_FRACTION
+    core = ff.hpmr_core(2, 10, geometry)
+    ff.export_hpmr(str(tmp_path), n_planes=10, dollars=0.0, geometry=geometry)
+    mixes = {int(m.get("id")): m for m in ET.parse(tmp_path / "hpmr.xml").getroot().iter("mix")}
+    assert len(mixes) == 550
+
+    def numbers(mix, tag):
+        return np.array(mix.find(tag).text.replace(";", " ").split(), dtype=float)
+    tag = next(t for t in ("SigmaA", "Sigma_a", "SigmaTR", "Sigma_tr", "SigmaT")
+               if mixes[0].find(t) is not None)
+    of = {"SigmaA": lambda m: m.sigma_a, "Sigma_a": lambda m: m.sigma_a}.get(
+        tag, lambda m: 1.0 / (3.0 * m.diffusion))
+    hexagon = _hex_index_of_cells(core.raster)
+    checked = set()
+    for a, b, t in zip(*np.nonzero(hexagon >= 0)):
+        for z in range(10):
+            index = z * 55 + hexagon[a, b, t]
+            material = core.materials[core.material_map[a, b, t, z]]
+            np.testing.assert_allclose(numbers(mixes[index], tag), of(material), rtol=1e-6)
+            checked.add(index)
+    assert len(checked) == 550
+    # the two geometries differ where they should
+    air, drum = core.materials[CENTRAL], core.materials[DRUM_BE]
+    plain = ff.hpmr_endfb8_builtin(three_d=True, geometry=geometry)[DRUM_BE]
+    share = 1.0 - drum.sigma_a[0] / plain.sigma_a[0]
+    if geometry == "published":
+        assert air.diffusion.min() > 20.0
+        assert share == pytest.approx(DRUM_OUTSIDE_AREA_FRACTION, abs=0.01)
+    else:
+        assert air.diffusion.max() < 10.0 and share == 0.0

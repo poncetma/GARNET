@@ -21,9 +21,11 @@ TOL = dict(tol_k=1e-8, tol_source=1e-7)
 # The reference is the refine-16 value; it still falls by 22 pcm from refine 12.
 # (Former geometry: 2713.7 at refine 16.)
 HPMR2D_DRUM_WORTH_PCM = 2732.0
-# The same in 3-D, refine 6, 20 layers: more than in 2-D, as neutrons stream
-# along the empty central cell. 10 layers: 3127.2; refine 4, 10 layers: 3054.4.
-HPMR3D_DRUM_WORTH_PCM = 3123.6
+# The same in 3-D with 10 layers and the core's axial diffusion limits, by refine
+# (20 layers: 2874.1 and 2967.2). Without the limits 3054.4 and 3127.2, so the
+# 30 pcm of these tests see a solve that lost them.
+HPMR3D_DRUM_WORTH_PCM = {4: 2879.3, 6: 2972.9}
+WORTH_TOL_3D_PCM = 30.0
 # Absorbs the refine-6 error (+19 pcm) and rejects the refine-4 raster (-829 pcm)
 # and even the refine-4 polar (-66). The exact arc area is checked in
 # tests/verification/test_drum_absorber.py.
@@ -201,7 +203,8 @@ def _solve3d_polar(refine, nz, angle):
     r = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map,
                                 active=p.active, mask_bc=p.mask_bc, bc=p.bc,
                                 mix_material=p.mix_material,
-                                mix_weight=p.mix_weight, device="cpu").solve(
+                                mix_weight=p.mix_weight, device="cpu",
+                                axial_diffusion_limit=p.axial_diffusion_limit).solve(
         tol_k=1e-7, tol_source=1e-6)
     assert r.converged
     return p, r
@@ -216,21 +219,19 @@ def hpmr3d_polar_r4():
 
 
 def test_3d_polar_worth_resolved_at_coarse_mesh(hpmr3d_polar_r4):
-    # Cheap guard for the 3-D worth: 3054.4 pcm at refine 4, nz 10, -69 pcm from
-    # refine 6, as in 2-D (-66). The 50 pcm check is the slow refine-6 test below.
+    # Cheap guard for the 3-D worth, 94 pcm below that of refine 6 (in 2-D 66).
     _, r_out, r_in = hpmr3d_polar_r4
     assert r_out.k_eff > r_in.k_eff
     worth_pcm = (1 / r_in.k_eff - 1 / r_out.k_eff) * 1e5
-    assert worth_pcm == pytest.approx(HPMR3D_DRUM_WORTH_PCM, abs=2 * WORTH_TOL_PCM)
+    assert worth_pcm == pytest.approx(HPMR3D_DRUM_WORTH_PCM[4], abs=WORTH_TOL_3D_PCM)
 
 
 @pytest.mark.slow
 def test_3d_polar_worth_at_refine_6():
-    # Measured 3127.2 pcm with 10 layers, +3.6 from 20 layers.
     _, r_out = _solve3d_polar(6, 10, 180.0)
     _, r_in = _solve3d_polar(6, 10, 0.0)
     worth_pcm = (1 / r_in.k_eff - 1 / r_out.k_eff) * 1e5
-    assert worth_pcm == pytest.approx(HPMR3D_DRUM_WORTH_PCM, abs=WORTH_TOL_PCM)
+    assert worth_pcm == pytest.approx(HPMR3D_DRUM_WORTH_PCM[6], abs=WORTH_TOL_3D_PCM)
 
 
 def test_3d_geometry_counts():

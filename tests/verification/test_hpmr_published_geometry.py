@@ -261,3 +261,53 @@ def test_refusals():
     core = H.build_hpmr2d(3, absorber="polar", geometry="former")
     with pytest.raises(ValueError, match="geometry"):
         H.hpmr_conforming_problem(core=core)
+
+
+def test_every_builder_defaults_to_the_published_geometry():
+    """All public functions of the HP-MR modules that take ``geometry``."""
+    import inspect
+
+    from garnet.benchmarks import hpmr, hpmr_core_pins, hpmr_thermal
+    found = {}
+    for module in (hpmr, hpmr_core_pins, hpmr_thermal):
+        for name, function in inspect.getmembers(module, inspect.isfunction):
+            parameter = inspect.signature(function).parameters.get("geometry")
+            if parameter is not None and parameter.default is not parameter.empty:
+                found[name] = parameter.default
+    assert {"build_hpmr2d", "build_hpmr3d", "build_hpmr2d_pins", "hpmr_locally_refined_problem",
+            "hpmr_conforming_problem"} <= set(found)
+    assert set(found.values()) == {"published"}, found
+
+
+def test_the_pin_resolved_core_has_the_limits_of_the_homogenized_one():
+    from garnet.benchmarks.hpmr import build_hpmr3d
+    from garnet.benchmarks.hpmr_core_pins import build_hpmr3d_pins
+    core, pins = build_hpmr3d(4, 10, 30.0, absorber="polar"), build_hpmr3d_pins(4, 10, 30.0)[0]
+    limited = [np.isfinite(p.axial_diffusion_limit[0]) & p.active for p in (core, pins)]
+    assert limited[0].any() and np.array_equal(*limited)
+
+
+def test_no_3d_script_solves_diffusion_without_the_axial_limits():
+    """Scripts that take a 3-D core apart for a diffusion or SP_N solver must hand
+    over its axial_diffusion_limit; four did not on 2026-12-31."""
+    import ast
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    solver = re.compile(r"TriDiffusionEigenSolver|TriSD?P\w*EigenSolver|TransientSolver")
+    seen, missing = 0, []
+    for folder in ("examples", "tools", "garnet/benchmarks", "vv"):
+        for path in sorted((root / folder).rglob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            if "build_hpmr3d" not in text:
+                continue
+            calls = [(getattr(node.func, "id", getattr(node.func, "attr", "")), node)
+                     for node in ast.walk(ast.parse(text)) if isinstance(node, ast.Call)]
+            if not any(name.startswith("build_hpmr3d") for name, _ in calls):
+                continue
+            for name, node in calls:
+                if solver.fullmatch(name):
+                    seen += 1                             # a ** argument counts as given
+                    if not {"axial_diffusion_limit", None} & {k.arg for k in node.keywords}:
+                        missing.append(f"{path.relative_to(root)}:{node.lineno}")
+    assert seen >= 5 and not missing, missing

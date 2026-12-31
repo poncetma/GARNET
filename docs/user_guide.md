@@ -256,6 +256,16 @@ discontinuity factors, tables in drum angle) see `garnet.equivalence` and the
 model API guide. The absorber area fraction of
 each triangle is computed exactly.
 
+**Method for drum worths.** Diffusion, SP_N and SDP_N without SPH factors
+underestimate the drum worth of the 3-D HP-MR: next to a near-black absorber the
+flux is too anisotropic for them. Against S_N on the same mesh (11 groups,
+published geometry, axial diffusion limits, refine 4 to 16, 2026-12-31) diffusion
+is 7 to 15 % low, SP3 11 to 19 %, SDP1 14 % (refine 8); 2D/1D is within about
+1 %. With the drums in, diffusion also gives the assemblies beside them up to 20 % too much
+power. Use S_N or 2D/1D for drum worths, or diffusion with SPH factors where
+they exist (2-D). Close agreement of plain diffusion without the axial limits is a cancellation
+of errors: its k is then 3400 pcm low.
+
 **Mesh for worth curves and drum transients: refine ≥ 12 in the drum cells.**
 The exact area fraction keeps the absorber area right, but each cell the arc
 cuts holds a linear volume mix of the near-black absorber, which misses its

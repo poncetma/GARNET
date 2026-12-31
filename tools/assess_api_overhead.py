@@ -102,7 +102,8 @@ def cases(size, device):
 def _tri_raw(p, device):
     return TriDiffusionEigenSolver(p.grid, p.materials, p.material_map, active=p.active,
                                    mask_bc=p.mask_bc, bc=p.bc, mix_material=p.mix_material,
-                                   mix_weight=p.mix_weight, device=device).solve(**TOL)
+                                   mix_weight=p.mix_weight, device=device,
+                                   axial_diffusion_limit=p.axial_diffusion_limit).solve(**TOL)
 
 
 def best_time(call, repeat, xp):

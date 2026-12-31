@@ -41,6 +41,25 @@ documented. `docs/model_api_expansion_plan.md` set the design rules; they hold.
 **Order:** after the solver commits, the 2D/1D default for the HP-MR and the
 postprocessing module, since all three change what the API must expose.
 
+## One HP-MR builder (raised by the user, 2026-12-31)
+
+Seven functions build the HP-MR core today: `build_hpmr2d`, `build_hpmr3d`,
+`build_hpmr2d_pins`, `build_hpmr3d_pins`, `hpmr_locally_refined_problem`,
+`hpmr_locally_refined_mesh` and `hpmr_conforming_problem`. They agree on geometry and
+limits, but not on defaults (`absorber="raster"` against the recommended "polar"), arguments or
+return values (a problem, a pair, a tuple of four). Six scripts that took a core apart by
+hand broke or lost the axial limits when the geometry changed.
+
+Proposal: one `hpmr_core(refine, layers=None, drums=0.0, pins=False, mesh="uniform" | "local" |
+"conforming", data="endfb8" | "placeholder", geometry="published")` that returns a model
+(`.steady`, `.transient`), exact drum arcs always. The present functions become its inner
+parts or thin aliases with a deprecation warning; about 70 scripts and tests move to it in
+steps.
+
+Acceptance: for every combination in use, material map, blends, cross sections, limits and k are
+identical to the present builders, bit for bit. Then no stored result has to be computed again.
+A changed default is chosen explicitly where a script relies on the former one.
+
 ## Risks
 
 - Changed defaults move results: each one is listed with its effect on k.

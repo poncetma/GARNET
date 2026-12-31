@@ -160,7 +160,7 @@ def transient_bench(refine: int = 4, nz: int = 0, *, groups: str = "11",
         mix_material=p.mix_material, mix_weight=p.mix_weight,
         group_operator=TriGroupOperator, eig_solver=TriDiffusionEigenSolver,
         precond_degree=precond_degree, precond_dtype=precond_dtype,
-        device=device, dtype=dtype)
+        axial_diffusion_limit=p.axial_diffusion_limit, device=device, dtype=dtype)
 
     kwargs = dict(dt=dt, tol_step=tol_step, anderson_depth=anderson_depth,
                   rebalance=rebalance, max_sweeps=max_sweeps,

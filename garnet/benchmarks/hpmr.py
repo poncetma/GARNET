@@ -1037,7 +1037,10 @@ def build_hpmr3d(refine: int = 4, nz: int = 20, drum_angle_deg=0.0,
         res = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map,
                                       active=p.active, mask_bc=p.mask_bc,
                                       bc=p.bc, mix_material=p.mix_material,
-                                      mix_weight=p.mix_weight).solve()
+                                      mix_weight=p.mix_weight,
+                                      axial_diffusion_limit=p.axial_diffusion_limit).solve()
+
+    or, with all of these filled in, ``p.to_model().steady()``.
     """
     if nz % 10 != 0:
         raise ValueError("nz must be a multiple of 10 so layer boundaries "

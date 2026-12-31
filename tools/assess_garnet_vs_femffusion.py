@@ -60,7 +60,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import export_femffusion as ff  # noqa: E402  (tools/ is not a package)
 
 from garnet.backend import asnumpy, synchronize  # noqa: E402
-from garnet.benchmarks.hpmr import PITCH, build_hpmr3d  # noqa: E402
+from garnet.benchmarks.hpmr import PITCH  # noqa: E402
 from garnet.benchmarks.hpmr_transient_bench import SUBSWEEPS  # noqa: E402
 from garnet.benchmarks.iaea import build_iaea  # noqa: E402
 from garnet.benchmarks.langenbuch import build_langenbuch  # noqa: E402
@@ -79,7 +79,7 @@ def _power_weight(m):
 
 # --- problems -------------------------------------------------------------
 
-def build(case, mesh, nz):
+def build(case, mesh, nz, geometry="published"):
     """Solver inputs plus the node map: (problem dict, node_of_cell, node layout)."""
     if case == "iaea3d":
         # FEMFFUSION's own rod layout (build_iaea defaults to the
@@ -97,11 +97,8 @@ def build(case, mesh, nz):
     if case.startswith("hpmr3d"):
         if nz % FF_PLANES:
             raise SystemExit("--nz must be a multiple of 10")
-        # absorber="smeared" paints each drum hexagon as one material (the
-        # DRUM_BE slot); the benchmark's list puts plain drum beryllium there.
-        p = build_hpmr3d(refine=mesh, nz=nz, absorber="smeared",
-                         materials=ff.hpmr_endfb8_builtin(three_d=True))
-        prob = dict(grid=p.grid, materials=ff.hpmr_materials(),
+        p = ff.hpmr_core(mesh, nz, geometry)
+        prob = dict(grid=p.grid, materials=p.materials,
                     material_map=p.material_map,
                     active=p.active, bc=p.bc, mask_bc=p.mask_bc,
                     solver=TriDiffusionEigenSolver)
@@ -399,6 +396,8 @@ def main():
     parser.add_argument("--mesh", type=int, required=True,
                         help="cells per 20 cm node (Cartesian) or hex refinement (HP-MR)")
     parser.add_argument("--nz", type=int, default=20, help="HP-MR axial layers")
+    parser.add_argument("--geometry", choices=("published", "former"), default="published",
+                        help="HP-MR geometry, as in export_femffusion.py (November 2026: former)")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--tol-k", type=float, default=1e-8)
@@ -441,7 +440,7 @@ def main():
 
     wall0 = time.perf_counter()
     t0 = time.perf_counter()
-    prob, layout = build(args.case, args.mesh, args.nz)
+    prob, layout = build(args.case, args.mesh, args.nz, args.geometry)
     build_seconds = time.perf_counter() - t0
     G = prob["materials"][0].n_groups
     cells = int(np.count_nonzero(prob["active"])) if prob["active"] is not None \

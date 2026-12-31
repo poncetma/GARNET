@@ -493,7 +493,9 @@ def hpmr_drum_worth(angle_from, angles, *, refine: int = 4, nz: int = 0,
     So treat values from a coarse mesh as internally consistent -- fine for
     driving a transient, or for checking kinetics against theory, where the same
     number appears on both sides -- but do not quote them as the reactor's drum
-    worth without a mesh-convergence study.
+    worth without a mesh-convergence study. The 11-group set is worse than the
+    two-group one: at refine 4 in 2-D, k rises by 1050 pcm from 89 to 91 degrees and by
+    8 pcm from 91 to 92 (2026-12-31).
     """
     from ..tri import TriDiffusionEigenSolver
     from .hpmr import build_hpmr2d, build_hpmr3d
@@ -506,9 +508,9 @@ def hpmr_drum_worth(angle_from, angles, *, refine: int = 4, nz: int = 0,
                           absorber="polar", materials=materials, geometry=geometry))
         r = TriDiffusionEigenSolver(
             p.grid, p.materials, p.material_map, bc=p.bc, active=p.active,
-            mask_bc=p.mask_bc, mix_material=p.mix_material,
-            mix_weight=p.mix_weight, device=device).solve(tol_k=1e-10,
-                                                          tol_source=1e-9)
+            mask_bc=p.mask_bc, mix_material=p.mix_material, mix_weight=p.mix_weight,
+            axial_diffusion_limit=p.axial_diffusion_limit,
+            device=device).solve(tol_k=1e-10, tol_source=1e-9)
         return r.k_eff
 
     k0 = k_of(angle_from)
@@ -544,8 +546,10 @@ def hpmr_angle_for_dollars(angle_from, dollars, *, beta=None, scan=None,
         # (the first 5 deg from 90 is already 0.3 $) or wastes solves on the
         # flat tail.
         # Starts fine: at refine 3 even one degree from 90 is worth ~0.8 $,
-        # so a scan beginning at 5 deg cannot bracket a small target.
-        offsets = (0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 8.0, 12.0,
+        # so a scan beginning at 5 deg cannot bracket a small target. At refine 4
+        # with 11 groups the first quarter degree from 90 is +225 pcm (3-D): the
+        # arc's edge leaves a row of cells it shares with the lattice there.
+        offsets = (0.03, 0.1, 0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 8.0, 12.0,
                    18.0, 27.0, 40.0, 60.0)
         sign = 1.0 if dollars >= 0 else -1.0
         scan = [angle_from + sign * d for d in offsets]

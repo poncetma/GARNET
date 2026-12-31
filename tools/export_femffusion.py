@@ -1,6 +1,16 @@
 """Pose the hex-homogenized 3-D HP-MR to FEMFFUSION, for the GARNET vs FEMFFUSION report.
 
     PYTHONPATH=. python tools/export_femffusion.py OUT_DIR [--dollars 0.5]
+        [--geometry published|former]
+
+``--geometry published`` (default): the core as ANL describes it, with air in the central
+cell over the full height, the air around the drums mixed into the drum hexagons by
+area (11 %) and the heat pipes in the upper reflector. ``former``: the core until
+30 December 2026 (graphite central cell, beryllium drum hexagons, two equal
+reflectors), which the report of November 2026 uses. FEMFFUSION takes one diffusion
+coefficient per material, so the axial diffusion limits of GARNET's published 3-D core
+(garnet.benchmarks.hpmr.hpmr_axial_diffusion_limit) have no counterpart: the
+comparison solves plain diffusion in both codes.
 
 Writes, into OUT_DIR:
 
@@ -12,8 +22,8 @@ Writes, into OUT_DIR:
   hexagons of flat-to-flat ``PITCH``.
 - ``hpmr.xml``: one ``<mix>`` per hexagon and axial plane (no
   ``<Composition>``; FEMFFUSION's identity map then gives mix id
-  ``plane * 55 + hex - 1``, the user index of an extruded cell). Fuel and the
-  central cell become axial reflector in the 20 cm end planes, as in
+  ``plane * 55 + hex - 1``, the user index of an extruded cell). Fuel (former
+  geometry: and the central cell) becomes axial reflector in the 20 cm end planes, as in
   :func:`garnet.benchmarks.hpmr.build_hpmr3d`. The drums are withdrawn: every
   drum hexagon is the library's drum beryllium, no B4C. (Smeared over the
   hexagon by area, :func:`garnet.benchmarks.hpmr.smeared_drum_material`, the
@@ -47,9 +57,11 @@ import math
 import os
 
 from garnet.benchmarks.hpmr import (AXIAL_REFLECTOR, AXIAL_REFLECTOR_HEIGHT, BE_REFLECTOR,
-                                   CENTRAL, DRUM_ARC_AREA_FRACTION, DRUM_BE, FUEL,
+                                   CENTRAL, DRUM_ARC_AREA_FRACTION, DRUM_BE,
+                                   DRUM_OUTSIDE_AREA_FRACTION, FUEL,
                                    HPMR_BE_SITES, HPMR_DRUM_SITES, HPMR_FUEL_SITES, PITCH,
-                                   TOTAL_HEIGHT, smeared_drum_material)
+                                   TOTAL_HEIGHT, UPPER_REFLECTOR, build_hpmr3d,
+                                   smeared_drum_material)
 from garnet.benchmarks.hpmr_thermal import hpmr_endfb8_builtin, hpmr_kinetics_11g
 from garnet.femffusion import write_material_xml
 from garnet.hexraster import hex_site_xy
@@ -108,17 +120,20 @@ def write_hex_msh(rows, pitch, path):
 
 
 def plane_materials(rows, mats, n_planes):
-    """The material of every (plane, hexagon), plane-major from the bottom."""
+    """The material of every (plane, hexagon), plane-major from the bottom, for the
+    list of :func:`hpmr_materials` in either geometry."""
+    published = len(mats) > UPPER_REFLECTOR
     dz = TOTAL_HEIGHT / n_planes
     out = []
     for k in range(n_planes):
         zc = (k + 0.5) * dz
-        axial = zc < AXIAL_REFLECTOR_HEIGHT or zc > TOTAL_HEIGHT - AXIAL_REFLECTOR_HEIGHT
+        upper = zc > TOTAL_HEIGHT - AXIAL_REFLECTOR_HEIGHT
+        axial = upper or zc < AXIAL_REFLECTOR_HEIGHT
         for row in rows:
             for _, _, kind in row:
                 m = KIND_MATERIAL[kind]
-                if axial and m in (FUEL, CENTRAL):
-                    m = AXIAL_REFLECTOR
+                if axial and (m == FUEL or m == CENTRAL and not published):
+                    m = UPPER_REFLECTOR if upper and published else AXIAL_REFLECTOR
                 out.append(mats[m])
     return out
 
@@ -127,15 +142,26 @@ def plane_materials(rows, mats, n_planes):
 BENCHMARK_DRUM_FRACTION = 0.0
 
 
-def hpmr_materials(drum_fraction=BENCHMARK_DRUM_FRACTION):
-    """11-group 3-D material list (MATERIAL_NAMES_3D order) with the drum body
-    smeared at ``drum_fraction``; 0 keeps the library's drum beryllium as is."""
-    # the comparison keeps the geometry it was made with (graphite central cell,
-    # beryllium up to the drum hexagons' corners); it compares codes, not cores
-    mats = hpmr_endfb8_builtin(three_d=True, geometry="former")
-    if drum_fraction:
-        mats[DRUM_BE] = smeared_drum_material(mats, drum_fraction)
+def hpmr_materials(drum_fraction=BENCHMARK_DRUM_FRACTION, geometry="published"):
+    """11-group 3-D material list (MATERIAL_NAMES_3D order) of a core whose drum
+    hexagons are one material: the drum body with ``drum_fraction`` of B4C and,
+    in the published geometry, the air around the drum."""
+    mats = hpmr_endfb8_builtin(three_d=True, geometry=geometry)
+    outside = DRUM_OUTSIDE_AREA_FRACTION if geometry == "published" else 0.0
+    if drum_fraction or outside:
+        mats[DRUM_BE] = smeared_drum_material(mats, drum_fraction, outside=outside)
     return mats
+
+
+def hpmr_core(refine, nz, geometry="published", drum_fraction=BENCHMARK_DRUM_FRACTION):
+    """GARNET's side of the comparison: :func:`garnet.benchmarks.hpmr.build_hpmr3d` with
+    the materials of :func:`hpmr_materials`. Its ``axial_diffusion_limit`` is not
+    for this comparison (see the module docstring)."""
+    # absorber="smeared" paints each drum hexagon as one material, the DRUM_BE slot
+    core = build_hpmr3d(refine=refine, nz=nz, absorber="smeared", geometry=geometry,
+                        materials=hpmr_endfb8_builtin(three_d=True, geometry=geometry))
+    core.materials = hpmr_materials(drum_fraction, geometry)
+    return core
 
 
 def insertion_epsilon(dollars, kinetics):
@@ -160,13 +186,13 @@ def _prm(entries):
     return "".join(f"set {key:<24s}= {value}\n" for key, value in entries)
 
 
-def export_hpmr(out, n_planes=10, dollars=0.5, ramp=2.0):
+def export_hpmr(out, n_planes=10, dollars=0.5, ramp=2.0, geometry="published"):
     os.makedirs(out, exist_ok=True)
     out = os.path.abspath(out)
     rows = hpmr_rows()
     n_hex = sum(len(r) for r in rows)
     n_nodes, n_quads = write_hex_msh(rows, PITCH, os.path.join(out, "hpmr.msh"))
-    mats = hpmr_materials()
+    mats = hpmr_materials(geometry=geometry)
     kinetics = hpmr_benchmark_kinetics()
     per_cell = plane_materials(rows, mats, n_planes)
     write_material_xml(per_cell, os.path.join(out, "hpmr.xml"), kinetics=kinetics)
@@ -191,7 +217,7 @@ def export_hpmr(out, n_planes=10, dollars=0.5, ramp=2.0):
     with open(os.path.join(out, "hpmr.prm"), "w") as fh:
         fh.write("# Hex-homogenized 3-D HP-MR, written by tools/export_femffusion.py\n")
         fh.write(_prm(steady))
-    layout = dict(pitch=PITCH, n_planes=n_planes, height=TOTAL_HEIGHT, n_hex=n_hex,
+    layout = dict(geometry=geometry, pitch=PITCH, n_planes=n_planes, height=TOTAL_HEIGHT, n_hex=n_hex,
                   n_nodes=n_nodes, n_quads=n_quads,
                   rows=[[[R, C, kind] for R, C, kind in row] for row in rows],
                   drum_fraction=BENCHMARK_DRUM_FRACTION,
@@ -229,10 +255,11 @@ def main():
     parser.add_argument("--dollars", type=float, default=0.5,
                         help="external reactivity at the end of the ramp, $ (0: no transient)")
     parser.add_argument("--ramp", type=float, default=2.0, help="ramp duration, s")
+    parser.add_argument("--geometry", choices=("published", "former"), default="published")
     args = parser.parse_args()
     if args.planes % 10:
         parser.error("--planes must be a multiple of 10 (20 cm axial reflectors)")
-    layout = export_hpmr(args.out, args.planes, args.dollars, args.ramp)
+    layout = export_hpmr(args.out, args.planes, args.dollars, args.ramp, args.geometry)
     print(json.dumps({k: v for k, v in layout.items() if k != "rows"}, indent=1))
 
 

@@ -31,7 +31,8 @@ def solve(angle):
     res = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map,
                                   active=p.active, mask_bc=p.mask_bc, bc=p.bc,
                                   mix_material=p.mix_material,
-                                  mix_weight=p.mix_weight, device=device).solve(
+                                  mix_weight=p.mix_weight, device=device,
+                                  axial_diffusion_limit=p.axial_diffusion_limit).solve(
         tol_k=1e-7, tol_source=1e-6)
     if not res.converged:
         raise SystemExit(f"not converged at {angle} deg: {res}")

@@ -986,6 +986,17 @@ The work plan and its rationale are in
 
 ### Fixed
 
+- **HP-MR against FEMFFUSION in both geometries:** `tools/export_femffusion.py` and
+  `tools/assess_garnet_vs_femffusion.py` take `--geometry published` (default) or
+  `former` (the report of November 2026), and `export_femffusion.hpmr_core` builds
+  GARNET's side for every script. Since 30 December they had mixed the published core
+  with the former materials, which failed.
+- **HP-MR examples on the published geometry:** `hpmr_bdf_cpu_benchmark.py`,
+  `hpmr_adaptive_coupled_benchmark.py` and `hpmr_bulk_insertion.py` raised a
+  ValueError about the number of materials. `hpmr_3d.py`, `hpmr_3d_sn.py`,
+  `hpmr_bulk_insertion.py` and the 3-D cases of
+  `garnet.benchmarks.hpmr_transient_bench` now solve diffusion with the core's
+  axial diffusion limits, as the model does, and so does `tools/assess_api_overhead.py`.
 - `HexLattice.refine_mesh` with drums that have another material around them
   (`set_drum(outside=)`) took the material numbers of the finer lattice, whose
   drum rims have their own blends: an IndexError, or wrong materials.

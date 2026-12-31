@@ -145,6 +145,11 @@ for name in REFERENCES:
     w_ref = 1e5 * (fam_w[name]["k_ref"] - fam_i[name]["k_ref"])
     w_sph = 1e5 * (fam_w[name]["k_sph"] - fam_i[name]["k_sph"])
     print(f"  {name + ' reference':>22} {w_ref:>9.0f}")
+    if not (fam_w[name]["ok"] and fam_i[name]["ok"]):
+        # one SPH region per material has no solution for S_N with the drums in; the
+        # method for that is SPH-DF with sector zones (garnet.equivalence)
+        print(f"  {name + ' SPH diffusion':>22} {'-':>9}   (SPH did not converge: no worth)")
+        continue
     print(f"  {name + ' SPH diffusion':>22} {w_sph:>9.0f}   "
           f"(recovers {100 * (w_sph - 1e5 * (dif_w - dif_i)) / (w_ref - 1e5 * (dif_w - dif_i)):.0f}% "
           f"of the {name}-vs-diffusion gap)")
