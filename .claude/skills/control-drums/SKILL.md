@@ -7,243 +7,294 @@ description: Default modelling approach for any reactor with rotating control dr
 
 A control drum puts a thin absorber arc (HP-MR: 1 cm of B4C on a 13.25 cm
 drum) into a mesh whose cells are several centimetres across, and then rotates
-it. Two things go wrong when that is treated casually, and both are silent:
+it. Three things go wrong when that is treated casually, and all are silent:
 
-- the absorber is lost or misplaced when it is thinner than a cell, which
-  shows up as a wrong worth;
-- the discretization error changes *irregularly* with the drum angle, because
-  the arc cuts the cells differently at every angle. A worth curve, a
-  cross-section or SPH table interpolated in angle, or a drum transient then
-  inherits an error that no table spacing removes.
+- the absorber is lost or misplaced when it is thinner than a cell;
+- absorber smeared linearly into the cells it cuts absorbs too much, so the
+  worth comes out too high (HP-MR, 1.9 cm cells: 8075 pcm against 7558);
+- the error changes irregularly with the drum angle, because the arc cuts the
+  cells differently at every angle. Worth curves, tables and drum transients
+  inherit that ripple, and no table spacing removes it.
 
-The defaults below are what the 2026 SPH work on the 2-D HP-MR measured
-(docs/qa/sph_audit_2026-11-13.md §10.4; data in docs/qa/sph_audit_evidence/,
-tools/assess_sph_angle_tables.py, tools/assess_sph_form_functions.py).
+Measurements: `docs/qa/hpmr_modelling_review_2026-12.md` ("the review", 2-D
+HP-MR unless noted) and `docs/qa/sph_audit_2026-11-13.md` §10. The numbers
+below are for the HP-MR; repeat the checks of §4 on another core.
 
-## 1. Volume-mix the arc at its exact area
+## 1. Which drum model for which job
+
+| Job | Drum model | Solver |
+|---|---|---|
+| Reference `k` and drum worth | conforming drums (§2) | mesh S_N, or diffusion/SP_N with 48 rings |
+| References for SPH-DF tables | pin-resolved raster, volume-mixed, as fine as affordable (§5) | triangular S_N |
+| Worth curve, critical angle through the lattice API | volume-mixed, refine >= 12 | any |
+| Assembly-level model, tables, drum transients | volume-mixed node, drum band refined once, SPH-DF | diffusion |
+| 3-D | volume-mixed raster, or `extrude_mesh` of a conforming mesh | S_N, 2D/1D, diffusion |
+
+Always state the drum model next to a worth. Never quote one from linearly
+mixed cells above 1 cm as converged: it is high by up to several hundred pcm.
+
+## 2. Conforming drums: the reference
+
+Every cell is pure absorber or pure drum body, so there is no mixing error.
+
+```python
+from garnet import SN
+from garnet.benchmarks.hpmr import hpmr_conforming_problem
+
+q = hpmr_conforming_problem(refine=8, drum_angle_deg=90.0, materials=mats,
+                            sectors=48, absorber_rings=3)
+r = q.to_model().steady("sn", transport=SN(n_polar=4, n_azi=16))
+```
+
+`core=` takes a `build_hpmr2d_pins` problem for pin-resolved assemblies. For
+any hex core with `set_drum`:
+
+```python
+from garnet.drum_mesh import conform_drums
+core = lattice.build()
+q = conform_drums(core.raster, core.materials, lattice.drum_specs(), lattice.pitch,
+                  sectors=48, absorber_rings=3)
+```
+
+- **Sectors: 48 are converged, but the arc's ends must lie on sector lines**
+  (else `ValueError`). On the HP-MR 48 allow multiples of 7.5 degrees, 72 of
+  5 degrees, 144 of 2.5 degrees.
+- **Absorber rings: 3 for S_N, 48 for diffusion, SP_N and SDP_N.** S_N moves by
+  5 pcm or less up to 12 rings. SP3 at refine 4 gives 7410 pcm with 12 rings,
+  7569 with 24, 7592 with 48. The defaults (96 sectors, 6 rings) suit S_N only.
+- **S_N scheme:** corner-form SCB, the default on triangles and meshes since
+  2026-12-29. Older S_N results that named no scheme used the step scheme:
+  do not mix them with new ones.
+- **Angles:** 4 polar x 16 azimuthal are converged below 1 pcm; 2 x 12 cost
+  3-7 pcm.
+- **Mesh S_N scatters isotropically.** Use out-scatter-corrected data
+  (+19 to +27 pcm against P2). P2 needs the triangular raster.
+
+| Method (homogenized core) | Worth at refine 4 / 8, pcm |
+|---|---|
+| S_N (refine 12: 7585) | 7612 / 7558 |
+| diffusion | 7887 / 7958 |
+| SP3 | 7592 / 7662 |
+| SP5 | 7567 / 7637 |
+| SDP1 | 7576 / 7646 |
+| SDP2 | 7559 / 7629 |
+
+SP_N and SDP_N are about 1 % off S_N at refine 8, diffusion 5 %.
+`method="hybrid-sn"` is deprecated: as slow as full S_N here, worth 13 % low.
+
+## 3. Volume-mixed drums: the working model
 
 Each cell the arc crosses is blended with the drum body at the exact area
-fraction of the annular sector, computed in closed form. The absorber area is
-then exact on any mesh, and the blend changes continuously as the drum turns.
+fraction of the annular sector. The absorber area is exact on any mesh, and the
+blend changes continuously as the drum turns.
 
 | Core | Call |
 |---|---|
-| any hex core | `HexLattice.set_drum(rc, body, absorber, inner_radius, outer_radius, arc_deg, angle_deg)` (always volume-mixed) |
+| any hex core | `HexLattice.set_drum(rc, body, absorber, inner_radius, outer_radius, arc_deg, angle_deg)` |
+| any hex core, drum band refined | `HexLattice.build_mesh(levels)` or `refine_mesh("drums", levels=)` |
 | HP-MR raster | `build_hpmr2d(..., absorber="polar")`, `build_hpmr3d(..., absorber="polar")` |
-| any hex core, drum band refined | `HexLattice.build_mesh(levels, absorber="polar")` (`garnet.drum_mesh.refine_drum_band`) |
-| HP-MR, drums locally refined | `hpmr_locally_refined_problem(..., absorber="polar")` |
+| HP-MR, drum band refined | `hpmr_locally_refined_problem(refine=4, levels=1, absorber="polar")` |
 
-The alternatives cost accuracy that tables cannot recover:
+**The HP-MR builders default to `absorber="raster"`: always pass `"polar"`.**
+Centroid painting (`"raster"`, `"centroid"`) moves the arc in steps and left
+39-55 pcm and 2 % assembly power at every table spacing; below refine 4 the arc
+disappears. The hex-homogenized drum (`"smeared"`) hides the rotation from the
+mesh.
 
-- **Centroid painting** (`absorber="raster"`, or `"centroid"` on the refined
-  mesh) moves the arc in steps. On a mesh that resolves the drums it still
-  left 39–55 pcm and about 2 % assembly power at every table spacing, where
-  volume mixing left 6–20 pcm and 0.2–0.5 %. Below raster refine 4 the arc
-  disappears entirely.
-- **The hex-homogenized drum** (`absorber="smeared"`, or flux-weighted drum
-  constants with `merge_drum=True`) makes the rotation invisible to the mesh.
-  Its constants interpolate well only on a 15° table (13 pcm); at 45° it was
-  111 pcm and 40 % worst pin error, at 90° 312 pcm. Kumar et al. (Ann. Nucl.
-  Energy 230 (2026) 112111) needed 5° tables for the same reason.
+**What mixing costs.** Two separate errors:
 
-Solvers that take one material per cell (`UnstructuredDiffusionSolver`) get the
-blend through `HpmrMeshProblem.solver_materials()` or
-`garnet.blend.per_cell_blended_materials`, which apply the raster solvers' rules
-(linear cross sections, harmonic D).
+- *Bias.* Homogenized core, refine 8 (1.9 cm), S_N, conforming value 7558 pcm:
 
-## 2. Resolve the drums, locally
+  | Mix in cut cells | Uniform | Drum band split once |
+  |---|---|---|
+  | linear (what GARNET does) | 8075 | 7849 |
+  | flux-weighted (study only) | 7848 | 7748 |
+  | transmission-preserving (study only) | 7738 | 7705 |
 
-Drum cells of about 2 cm or less against a 1 cm arc make the model smooth in
-drum angle. Refine only the band the arc sweeps:
-`hpmr_locally_refined_problem(refine=4, levels=1 or 2, absorber="polar")`
-splits every cell in that band into 4**levels triangles for all rotations,
-with conservative hanging nodes. Measured on the 2-D HP-MR against refine-16
-references, fuel-only SPH, linear 45° tables, worst between table points:
+  On the pin-resolved core, raster refine 16 is about 210 pcm high in `k` with
+  the drums in and 400 out, and 100-140 pcm high in worth.
+- *Ripple in angle.* In diffusion, rms / max: 25 / 57 pcm at refine 4, 18 / 50
+  at refine 6, 12 / 32 at refine 8, 1.8 / 4.7 at refine 12. In a transient it
+  acts as a spurious reactivity oscillation.
 
-| Node model | Cells | `k`, assembly power | `k`, pin RMS, worst pin (with form functions) |
-|---|---|---|---|
-| uniform refine 4 (3.9 cm) | 5,280 | 95 pcm, 1.7 % | 174 pcm, 1.9 %, 15 % |
-| uniform refine 8 (1.9 cm) | 21,120 | 14 pcm, 0.31 % | 13 pcm, 0.52 %, 4.0 % |
-| uniform refine 16 (0.97 cm) | 84,480 | 5.5 pcm, 0.13 % | 4.3 pcm, 0.18 %, 2.2 % |
-| refine 4, drum band x2 (1.9 cm) | 7,116 | 14 pcm, 0.32 % | 18 pcm, 0.79 %, 7.3 % |
-| refine 4, drum band x4 (0.97 cm) | 14,460 | 6.5 pcm, 0.17 % | 4.9 pcm, 0.52 %, 3.8 % |
+**So use drum cells of refine >= 12 for worth curves and for transients on
+uncorrected models:** everywhere, or `refine * 2**levels >= 12` in the band
+(ripple not measured separately for that variant). This cures the ripple; check
+the bias against a conforming solve. `drum_worth`, `critical_angle` and
+`transient` of a lattice run on the uniform raster, so there refine >= 12
+applies to the whole core.
 
-Read it as follows:
+**For an SPH-DF node, refine 4 with the band split once is enough.** The factors
+absorb the mesh error at the table angles, and a finer band changed results by
+5 pcm. For pin powers the fuel cells count too: about 2 cm or less when pin RMS
+below 0.5 % matters.
 
-- For `k`, drum worth and assembly powers, a refine-4 core with the drum band
-  refined x2 or x4 matches the uniform mesh with the same drum resolution at
-  a third to a sixth of the cells. Uniform refine 4 stays at 68–95 pcm
-  whatever the table spacing.
-- For pin powers the rest of the core counts too: the form functions see the
-  fuel at the base resolution. Refine the fuel to about 2 cm (uniform
-  refine 8 or more) when pin RMS below 0.5 % matters.
-- A coarser base does not compensate: refine 3 with the band x4 (6,210 cells)
-  gave 48 pcm.
+`TriMeshProblem.solver_materials()` or `garnet.blend.per_cell_blended_materials`
+give the blend to solvers that take one material per cell.
 
-**Mesh for worth curves and drum transients: drum cells of refine ≥ 12.**
-The exact area fraction keeps the absorber area right, but each cell the arc
-cuts holds a linear volume mix of the near-black absorber, which misses its
-self-shielding. How much is missed depends on how the arc sits in the cut
-cells, so `k` carries an angular ripple as the drum turns. On the 2-D HP-MR
-core (polar drums) the ripple, RMS / max, is 25 / 57 pcm at refine 4,
-18 / 50 at refine 6, 12 / 32 at refine 8 and 1.8 / 4.7 pcm at refine 12
-(2026-12-04). It grows with absorber strength; flux-weighted mixing only
-halves it. For drum-worth curves, differential worths and drum transients,
-use refine ≥ 12, or refine only the drum band with
-`lattice.build_mesh(levels=...)` so that `refine * 2**levels >= 12`
-(ripple not measured separately for that variant). Below that, a transient
-that rotates the drums sees the ripple as a spurious reactivity oscillation.
+## 4. Checks before quoting anything
 
-For any `HexLattice` core, `build_mesh(levels=...)` does the same (2-D,
-vacuum boundary; `levels=0` reproduces the raster exactly), and
-`garnet.equivalence.drum_core_zones` gives its equivalence zones (§4).
+Break each check on purpose once (verification-tests skill).
 
-## 3. Check every drum model before quoting it
-
-When you write any of these checks as a test, break it on purpose first and
-confirm it fails (see the verification-tests skill).
-
-1. **Absorber area**: the sum of `mix_weight * cell area` equals
+1. **Absorber area:** the sum of `mix_weight * cell area` equals
    `n_drums * (arc_deg/2 in radians) * (R_out**2 - R_in**2)` to round-off.
-2. **Angle convention**: 0° points the arc at the core centre (inserted),
-   180° away (withdrawn); `HexLattice` measures from the lattice origin.
-   Confirm with the eigenvalue, k(0°) < k(180°).
-3. **Smoothness in angle**: sweep in steps of 7.5° or less and compare with a
-   reference that is *finer* than the model near the drums. An error that
-   alternates in sign between steps (+70, −126, +44, −160 pcm at 15°, 30°,
-   45°, 60° on 7.7 cm cells) means the mesh does not resolve the arc.
-   Comparing against a reference on the same mesh hides this: identical
-   drum discretizations cancel, and refine-4 nodes looked smooth (2.8 pcm)
-   against a refine-4 reference but were 68–95 pcm off against refine 16.
-4. **Worth convergence**: quote a drum worth only with its mesh sequence.
+2. **Angle convention:** 0 degrees points the arc at the core centre (inserted),
+   180 away (withdrawn). Confirm k(0) < k(180).
+3. **Smoothness in angle:** sweep in steps of 7.5 degrees or less against a
+   reference that is *finer* near the drums. Errors that alternate in sign mean
+   the arc is not resolved. A reference on the same mesh hides this, because
+   identical drum errors cancel.
+4. **Worth convergence:** quote a worth only with its mesh sequence.
+5. **Material balance:** `Σa + ΣP0 = Σt` for every material. Be counts (n,2n)
+   twice in P0; use `net_absorption`. On the HP-MR this moves the worth by about
+   430 pcm at refine 4.
+6. **3-D:** converge the layers too. The 3-D worth is about 139 pcm above the
+   2-D one on the same plane mesh.
 
-## 4. Assembly-level homogenization and SPH
+## 5. Assembly-level SPH-DF
 
-The workflow of Kumar et al. 2026, implemented on branch SPH-dev:
+Method of Kumar et al. 2026 with the boundary factors of Labouré et al. 2019.
 
-1. **Reference**: full core, vacuum boundary, finer than the node model near
-   the drums; pin-resolved when pin powers are wanted (`build_hpmr2d_pins`).
-   Scatter anisotropically as the data allow: `TriSNTransportSolver(...,
-   scattering_order=2)` with the library's moments (`Material.sigma_s_moments`).
-   Griffin ISOXML `Total` is the TRUE total, so isotropic S_N on it, or
-   `D = 1/(3 Total)`, has no transport correction. Light moderators and
-   reflectors (hydride, Be, graphite) scatter strongly forward: on HP-MR,
-   isotropic S_N is +2400 pcm off P2, out-scatter-corrected isotropic S_N
-   +210 pcm, and P3 differs from P2 by 1 pcm. Collapse zone constants from
-   transport-corrected data (`transport_corrected`, `pin_reference(
-   homogenize_tc=...)` in `tools/sph_hpmr_nodes.py`). Check the balance
-   `Σa + ΣP0 = Σt` of every material: Be reflectors and drums count (n,2n)
-   twice in P0, and GARNET's removal then loses the gain unless the
-   absorption is made net (`net_absorption`; on HP-MR the drum worth moves by
-   about 430 pcm at refine 4).
-2. **Zones** (baseline since 2026-11-18), in `garnet.equivalence`:
-   - **Any `HexLattice` core:** `drum_core_zones(lattice, model, n_sectors=8)` on its `build()` raster or `build_mesh()` drum-band mesh. It returns the zones, the node cells, the boundary zones and the drum specs.
-   - **HP-MR:** `garnet.benchmarks.hpmr.hpmr_drum_sector_zones`; in the study tools, `sector_zoning_hooks(8, aligned=True, outer_arc_to_sector=True)`, or `SPH_DRUM_SECTORS=8 SPH_OUTER_BE=1 SPH_SECTOR_ALIGN=1` for `tools/assess_sph_df_tables.py`.
-   - **Reference zones:** `inherit_zones` carries the node zones to a nested reference by containment; it is exact when the reference refines the node mesh by an integer factor.
-   - **Node solve:** `SphDfNode.raster` or `SphDfNode.mesh` is the solve that `sph_bcf_correct` iterates.
-   - **Fuel and Be hexes:** one zone per fuel assembly and per Be reflector hex.
-   - **Inner/outer split:** every hex on the vacuum boundary is split into an inner and an outer zone (the first row of node cells).
-   - **Drum hexes, inside:** each drum is one merged hex whose inner part becomes a core (within 10.25 cm of the drum centre) and 8 ring sectors fixed in space. The sector boundaries lie on the drum's outward line and every 45° from it, so the arc edges cross them at drum angles that are multiples of 45°. The arc moves through the sectors, so their absorber content changes continuously with angle.
-   - **Drum hexes, outer layer:** it holds Be only; the absorber fraction of its cells goes to the ring sector at the same azimuth.
-   - **Zone maps:** identical on node and reference rasters (exact nesting).
-   - **Ties on sector boundaries** (fixed 2026-12-07, `_SECTOR_TIE` in
-     `garnet/equivalence.py`): with aligned sectors, 48 drum-ring cells per angle
-     sit exactly on a sector boundary. They used to be assigned by floating-point
-     round-off, which differs between GH200 (aarch64) and x86, so tables made on
-     the GH200 before the fix miss their own reference on x86 by up to 14 pcm.
-     Regenerate tables made before 2026-12-07 on the machine that uses them.
+**Reference.** Full core, vacuum boundary, pin-resolved for pin powers.
 
-   **No zone with a vacuum face may hold B4C.** A uniform boundary zone that holds part of the arc cannot reproduce where the reference leaks, and SPH-DF has no solution at some angles (`tools/probe_sph_drum_zonings.py`).
+- Scatter anisotropically (`scattering_order=2`) or use transport-corrected
+  data. The Griffin ISOXML `Total` is the true total, so isotropic S_N on it is
+  +2400 pcm off P2. P3 differs from P2 by 1-2 pcm.
+- The tools use a triangular raster, because node cells must nest in it. Its
+  mixing error (§3) enters the tables: state it, or compare one or two angles
+  with a conforming solve. Refine 16 is not enough for absolute accuracy;
+  `SPH_REF_REFINE=32` sets a finer one. Conforming references are not wired
+  into the table tool.
 
-   The older per-arc zoning, with a separate absorber-arc zone per drum that moves with the drum, has three problems:
-   - its absorber factors swing between 60 and 590 with angle;
-   - it has no solution at 165°;
-   - interpolated in angle, it keeps a floor of about 200 pcm and 2 % pin RMS at any table spacing.
-3. **Factors: SPH-DF** (Labouré et al., Ann. Nucl. Energy 128 (2019) 443), `sph_bcf_correct`:
-   - SPH factors on every zone plus a boundary discontinuity factor on each outer zone, flux-volume normalized;
-   - reference outgoing currents from `TriSNTransportSolver.region_partial_currents` (`load_or_solve_currents`), coarse leakage from `tri_boundary_leakage`.
+**Zones: 4 ring sectors per drum**, the default since 2026-12-29 (8 before).
 
-   On HP-MR, with the sector zones, it reproduces `k` and every zone rate at all 13 table angles 0°–180°. Fuel factors are 0.84–1.18, drum factors 0.3–3.6, and boundary factors 0.1–4.2.
-   - **Check feasibility first** (`tools/probe_sph_bcf_feasibility.py`, `tools/probe_sph_drum_zonings.py`). Without the inner/outer split, or with B4C in a boundary zone, the zero-flux leakage limit of the coarse model is below the reference in some groups. No solution exists then, and the boundary factors run to their upper cap.
-   - **Small boundary factors are legitimate.** A boundary zone shadowed by the arc needs γ ≈ 1e-6, which is why the floor is exp(−30).
-   - **Reference currents** must come from the S_N problem of the method (`load_or_solve_currents` builds it). Never use the problem returned by `pin_reference`, which carries transport-corrected homogenization data.
-   - **Do not use flux-volume SPH alone** with a vacuum boundary: +400 to +770 pcm.
-   - **Avoid fixed-k SPH** (`normalization="none"`): it reproduces `k` by distorting the fuel factors through the fuel–reflector interface (0.55–0.75; 0.06–20 with smeared drums).
-4. **Node model**: drums resolved and volume-mixed as in §1–2, on a uniform
-   raster (HP-MR: refine 8, 1.9 cm) or a drum-band mesh (`build_mesh`).
-   Factors on coarse drum cells absorb the drum discretization error, which
-   then does not interpolate in angle.
-   - **With SPH-DF, a finer drum band adds no accuracy.** On HP-MR with 5° tables,
-     `local:4:1:polar` (7,116 cells, band 1.9 cm) and `local:4:2:polar` (14,460,
-     band 0.97 cm) match raster:8 (21,120 cells) to 5.1 pcm and 0.02 % pin RMS at
-     all 20 test angles: the interpolation in angle dominates.
-   - **Default node with SPH-DF: the locally refined drum band**
-     (`build_mesh(levels=1)` on a refine-4 core, HP-MR `local:4:1:polar`).
-     Its benefit is performance: the same accuracy at a third of the cells.
-     Use it by default, above all for transients and 3-D cores. Keep a uniform
-     raster only as a cross-check.
-5. **Tables in drum angle**: zone cross sections, SPH factors (`apply_sph_factors`), boundary factors and per-group form functions (`pin_footprints` or `mesh_pin_footprints`, `group_form_functions`, `reconstruct_group_form_functions`), linearly interpolated. Tool: `tools/assess_sph_df_tables.py` (`generate`, `evaluate`, `attribute`).
-   - **Use a 5° table with the sector zoning.** With the 1.9 cm node mesh and SPH-DF on the HP-MR, interpolating to the midpoints between table points kept `k` within 38 pcm, assemblies within 0.28 %, pin RMS 0.22 % and the worst pin within 2.0 %.
-   - **Coarser tables lose accuracy quickly:** 10° gives 121 pcm and 1.0 % pin RMS, 15° gives 171 pcm and 1.2 %, 30° gives 670 pcm and 4.7 %.
-   - **The coarse-table error is the drum sectors' cross sections.** The arc fills a 45° sector within 45° of rotation and the constants go from Be to near-black, so linear interpolation over-predicts the absorption between table points. Fuel, reflector and boundary factors interpolate essentially exactly.
-   - **What did not help:** interpolating μΣ instead of μ and Σ, and a self-shielding rebuild of the sector constants.
-   - **Judge interpolation errors against the reference's own non-linearity** in angle (`tools/reference_angle_ripple.py`). On HP-MR, between 5° table points, the SPH-DF `k` error correlates at −0.95 with the refine-16 reference's own interpolation residual. The off-midpoint worst pins (3–5 %) match the reference's own residual as well.
-   - **Refine-16 S_N is too coarse for absolute accuracy.** Against refine 32 its `k` is 5–178 pcm low, the worth is 162 pcm high, and assembly powers are off by up to 2.7 % (`tools/compare_reference_refinement.py`). Its `k(θ)` also carries a mesh ripple of ±15–25 pcm. Generate production tables against refine 32 or finer, or against an arc-conforming mesh.
-   - **Validate the spacing for each new core** against references at the table midpoints, and use `attribute` to see which class of quantity carries the error.
-6. **Construction check**: at every table angle the reconstruction reproduces
-   the reference pin rates to round-off; anything else is a bug.
-7. **Transients**: `sph_kinetics(kinetics, factors)` gives the speeds v/mu;
-   the uncorrected 1/v biased the generation time by +20.7 %.
-   - **Tabulated model in time:** `SphDfTable.load(dir, geometry_at)`
-     (`hpmr_sphdf_geometry` for HP-MR). `table.problem_at(theta_of_t)` returns
-     the corrected zone materials, the absorber blend at θ(t) and the
-     boundary factors as `bcf`, and `table.kinetics(base, θ0)` gives v/mu.
-   - **On the drum-band mesh:** `TransientSolver(MeshGrid(mesh, alpha), ...,
-     group_operator=MeshGroupOperator, eig_solver=MeshDiffusionEigenSolver,
-     linear_solver="gmres")`. The hanging-node correction makes the operator
-     non-symmetric, so CG is rejected.
-   - **Use `step_solver="monolithic"`.** FGMRES applies the full operator and
-     its preconditioner uses the symmetric part, at 3.3 s per HP-MR step on
-     CPU. Fixed-point steps take 21 s with `rebalance=True, anderson_depth=1,
-     max_sweeps=4000, scatter_subsweeps=6`; their defaults stall near
-     criticality.
-   - **Reference:** quasi-static S_N, with `sn_effective_kinetics` (forward and
-     `adjoint=True` solves) and β_eff, Λ moving with the angle under the FIXED
-     weight φ0† (frozen at θ0 they cost up to 0.56 % in power, mostly via Λ).
-     `tools/hpmr_drum_transient.py` (`run`, `compare`); results in the audit
-     report §10.8 and `docs/sph_drum_transient_plan.md`. It is valid for
-     $0.2–0.3 moves and for insertions down to about −$1.6. Past that the
-     flux is precursor-driven, and near prompt critical the stable mode departs
-     from the static shape: there a full S_N transient is needed.
-   - **What limits accuracy:** shapes hold (pin RMS ≤ 0.17 %, worst assembly
-     ≤ 0.18 %), and with the exact k(θ) the SPH-DF kinetics reproduce the S_N
-     P(t) within 0.3 %. The power error is the static reactivity between
-     table points: linear interpolation of the cross sections makes k sag
-     10–20 pcm below the chord near 90° on 5° tables, and a $0.25 manoeuvre
-     held for seconds turns that into 3–12 % of power. Check ρ(θ) between
-     table points before trusting P(t) to 1 %; refine the table in the
-     operating window if needed.
-   - **Kinetics data:** `hpmr_kinetics_11g()`, the library's own (β = 680 pcm).
+- Any hex core: `drum_core_zones(lattice, model)`. HP-MR:
+  `hpmr_drum_sector_zones(problem)`, `hpmr_sphdf_geometry()`.
+- One zone per fuel and reflector hex; every hex on the vacuum boundary split
+  into an inner and an outer zone; each drum a core and 4 sectors fixed in
+  space, with boundaries on the drum's outward line and every 90 degrees.
+- **No zone with a vacuum face may hold B4C**, or SPH-DF has no solution at some
+  angles. The zone functions move the absorber of the drums' outer layer into
+  the ring sectors.
+- **One sector has no solution with the drums in** (0 and 15 degrees). Use it
+  only for tables that stay at 45 degrees or above; at 30 the boundary factor is
+  already 66.
+- **A table must be read with the sectors it was made with.** Older tables need
+  `n_sectors=8`; `SphDfTable` raises an error otherwise.
+- Zones reach a nested raster reference through `inherit_zones`, exact when it
+  refines the node by an integer factor.
+- Regenerate tables made before 2026-12-07 on another CPU type: cells on
+  sector boundaries were assigned by round-off (up to 14 pcm).
 
-Transport effects concentrated in the drums can also be handled by the hybrid
-solvers (`hpmr_transport_mask`, `hybrid_mask=`, `sn_mask=`); see the benchmark
-skill for their mask-window caveats.
+**Factors.** `sph_bcf_correct` with the node `SphDfNode.raster` or
+`SphDfNode.mesh`.
 
-## 5. Run the studies on GPU
+- Reference currents come from `region_partial_currents`
+  (`reference_boundary_currents`) of the same S_N solve that gives the fluxes.
+- Check feasibility first (`tools/probe_sph_bcf_feasibility.py`). Factors at
+  their upper cap mean that no solution exists. Very small boundary factors
+  (1e-6) behind an arc are legitimate.
+- Do not use flux-volume SPH alone with a vacuum boundary (488 pcm off at the
+  table angles), nor fixed-k SPH (`normalization="none"`).
+- Factors on the drum hexagon sides too (the SPH-DF hybrid, `interfaces=`) add
+  nothing between table angles. Do not use them for drum tables.
+- **2-D factors in a 3-D core are not exact:** `k` 548, 318 and 293 pcm low at
+  0, 90 and 180 degrees, assemblies within 1.0 %.
 
-Drum sweeps and full-core references are GPU jobs; the login node kills long
-processes. Stage the checkout into its own directory under
-`/data/scratch/shared/poncet_m/`, then
+Pin powers: `garnet.pin_power` (`pin_footprints` or `mesh_pin_footprints`,
+`group_form_functions`, `reconstruct_group_form_functions`).
+
+At every table angle the model must reproduce the reference `k`, zone rates and
+pin rates to the solver tolerance; anything else is a bug.
+
+## 6. Tables in drum angle: 5 degrees
+
+Interpolate zone cross sections, SPH factors, boundary factors and per-group
+form functions linearly. **Use 5 degree steps wherever a transient moves.**
+Errors halfway between table angles, against the table's own reference:
+
+| Sectors | Step | `k` rms / max, pcm | Worst assembly | Pin rms / worst |
+|---|---|---|---|---|
+| 4 | 5 (75-90 only) | 46 / 57 | 0.32 % | 0.48 / 5.0 % |
+| 8 | 5 (75-90 only) | 51 / 68 | 0.33 % | 0.48 / 5.0 % |
+| 4 | 15 | 82 / 124 | 0.76 % | 0.64 / 9.3 % |
+| 8 | 15 | 120 / 158 | 1.29 % | 0.90 / 7.8 % |
+| 8 | 30 | 415 / 680 | 4.67 % | 2.92 / 25.8 % |
+
+At 5 degrees most of what is left is the reference's own ripple (-59, +8 and
++37 pcm at three midpoints), so a finer table needs a smoother reference first.
+Measure that with `tools/reference_angle_ripple.py`. The interpolation error
+sits in the drum sectors' cross sections; interpolating mu*Sigma or rebuilding
+the self-shielding did not help.
+
+```bash
+# defaults: 4 aligned sectors, absorber-free outer layers; add references at midpoints
+python tools/assess_sph_df_tables.py generate 75,80,85,90 local:4:1:polar gpu CACHE TABLES
+python tools/assess_sph_df_tables.py evaluate local:4:1:polar gpu CACHE TABLES 5
+```
+
+`SPH_DRUM_SECTORS`, `SPH_REF_REFINE` and `SPH_TEST_STEPS` change the sectors, the
+reference mesh and the test angles. `attribute` shows which quantity carries the
+error. Validate the spacing at midpoints for every new core.
+
+## 7. Drum transients
+
+```python
+from garnet import (MeshDiffusionEigenSolver, MeshGrid, MeshGroupOperator, SphDfTable,
+                    TransientSolver)
+from garnet.benchmarks.hpmr import hpmr_sphdf_geometry
+from garnet.benchmarks.hpmr_thermal import hpmr_kinetics_11g
+
+geometry_at = hpmr_sphdf_geometry(refine=4, levels=1)      # n_sectors=8 for older tables
+table = SphDfTable.load(TABLES, geometry_at)
+q = geometry_at.problem(90.0)
+solver = TransientSolver(MeshGrid(q.mesh, q.alpha_boundary), table.problem_at(theta_of_t),
+                         table.kinetics(hpmr_kinetics_11g(), 90.0),     # speeds v/mu
+                         group_operator=MeshGroupOperator,
+                         eig_solver=MeshDiffusionEigenSolver, linear_solver="gmres")
+result = solver.solve(t_end=10.0, dt=0.05, tol_step=1e-7, step_solver="monolithic")
+```
+
+- **Check rho(angle) between table angles before any transient.** This, not the
+  kinetics, sets the power error. All drums from 90 to 82.5 degrees in 1 s,
+  -577 pcm in the reference:
+
+  | Table | Reactivity, pcm | Power error at 1 s / 10 s |
+  |---|---|---|
+  | 4 sectors, 5 degrees | -594 | -2.7 / -3.2 % |
+  | 8 sectors, 5 degrees | -595 | -2.9 / -3.3 % |
+  | 4 sectors, 15 degrees | -659 | -8.1 / -11.3 % |
+  | 8 sectors, 15 degrees | -689 | -10.4 / -14.6 % |
+  | 8 sectors, 30 degrees | -1128 | -34.9 / -45.6 % |
+
+- **Use `step_solver="monolithic"`** near criticality; the default fixed-point
+  step stalls. If you must use it: `rebalance=True, anderson_depth=1,
+  max_sweeps=4000, scatter_subsweeps=6`. On the drum-band mesh use GMRES: hanging nodes make the operator
+  non-symmetric, so CG is rejected.
+- **Always use `table.kinetics`** (or `sph_kinetics`). The uncorrected 1/v biased
+  the generation time by +20.7 %. With it, the generation time is 1.3-2.6 % low
+  and beta_eff within 0.35 %.
+- **Reference:** point kinetics with the S_N `k(angle)`, and `sn_effective_kinetics`
+  with a fixed initial adjoint weight. Good for moves of $0.2-0.3 and
+  insertions down to about -$1.6. Near prompt critical, or once precursors drive
+  the flux, use a full S_N transient. Tool: `tools/hpmr_drum_transient.py`
+  (`run`, `compare`); it reads 8-sector tables unless `SPH_DRUM_SECTORS` and
+  `SPH_TABLES` say otherwise.
+
+## 8. Running on the cluster
+
+Pin-resolved references, table generation and angle sweeps are Slurm jobs, one
+array task per angle; the login node kills long processes. On the GH200 nodes,
+stage the checkout into its own directory under `/data/scratch/shared/poncet_m/`,
+then
 
 ```bash
 GARNET_REPO=<stage>/repo \
 GARNET_PYTHON_BIN=/data/scratch/shared/poncet_m/garnet-gh-py313-v1/bin/python \
-GARNET_EXAMPLE=<stage>/repo/tools/assess_sph_angle_tables.py \
-GARNET_ARGS="16 local:4:1:polar gpu" \
+GARNET_EXAMPLE=<stage>/repo/tools/assess_sph_df_tables.py \
+GARNET_ARGS="generate 80 local:4:1:polar gpu CACHE TABLES" \
 sbatch --partition=gh-hourly --time=00:59:00 <stage>/repo/slurm/run_garnet_gh.sh
 ```
 
-Node models for both tools: `raster:R`, `smeared:R`, `local:R:L:polar|centroid`
-(tools/sph_hpmr_nodes.py). Use `gh-daily` for runs over an hour (a 25-angle
-table on an 84k-cell node mesh took 49 minutes). Logs land in
-`/data/scratch/shared/poncet_m/garnet-slurm-debug/garnet-gh-<jobid>.log`.
+Use `gh-daily` for more than an hour. Node models: `raster:R`,
+`local:R:L:polar|centroid`, `smeared:R` (`tools/sph_hpmr_nodes.py`).
