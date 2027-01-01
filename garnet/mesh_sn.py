@@ -882,4 +882,4 @@ class MeshSNTransportSolver:
             k_eff=float(out.k), flux=flux, converged=out.converged and not self._stalled,
             outer_iterations=out.outers, solve_seconds=time.perf_counter() - t0,
             n_ordinates=self.M, k_history=[float(x) for x in out.k_history],
-            n_sweeps=self._sweep_count - sweeps0)
+            n_sweeps=self._sweep_count - sweeps0, source_error_history=out.errors)

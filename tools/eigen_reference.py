@@ -294,7 +294,7 @@ def diffusion_noisy_inner(device):
         wave = xp.sin(xp.arange(x.size, dtype=x.dtype) * (1.0 + count[0] % 7)).reshape(x.shape)
         return x * (1.0 + 2e-6 * wave), n
     s._linsolve = noisy
-    return s, s.solve(max_outer=60, **TIGHT)
+    return s, s.solve(max_outer=60, wielandt_shift=None, **TIGHT)      # the power iteration's safeguard
 
 
 @case

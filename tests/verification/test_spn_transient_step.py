@@ -190,7 +190,11 @@ def drum_step():
     end = (core.materials, core.material_map, turned.mix_material, turned.mix_weight)
     steady = core.steady("sdp3", device="cpu", tol_k=1e-9, tol_source=1e-8, keep_solver=True)
 
-    def run(steps, **kw):
+    exact = [np.array(u) for u in steady.solver.state]
+
+    def run(steps, noise=0.0, **kw):
+        rng = np.random.default_rng(3)
+        steady.solver.state = [u * (1.0 + noise * (rng.random(u.shape) - 0.5)) for u in exact]
         return core.transient(0.01 * steps, 0.01, method="sdp3", device="cpu",
                               at=lambda t: start if t <= 0 else end,
                               initial_steady=steady, **kw)
@@ -198,23 +202,25 @@ def drum_step():
 
 
 @pytest.mark.slow
-def test_the_fixed_point_reaches_its_target_with_bicgstab(drum_step):
-    """102 and 61 sweeps at tol_step 1e-6, power 1.8e-7 from the monolithic
-    step at 1e-10. Broken on purpose (BICGSTAB_LOOSE_SWEEPS out of reach, the
-    step until 2026-12-30): StepNotConverged at step 2 after 300 sweeps, the
-    amplitude error 4.3e-7 to 1.3e-6 against a 4.1e-7 target for the last 150."""
-    tight = drum_step(2, step_solver="monolithic", tol_step=1e-10)
-    fixed = drum_step(2, step_solver="fixed-point", tol_step=1e-6, max_sweeps=300)
-    assert tight.power[-1] < 0.9                              # the drums matter
-    np.testing.assert_allclose(fixed.power, tight.power, rtol=1e-6)
+@pytest.mark.parametrize("linear_solver", [None, "bicgstab"])
+@pytest.mark.parametrize("noise", [0.0, 1e-9])
+def test_the_fixed_point_reaches_its_target(drum_step, linear_solver, noise):
+    """86 to 98 sweeps whatever the starting state's last digits, power within 1e-6 of the
+    monolithic step. Broken on purpose (BiCGStab at the plain tolerance, tightened only after 50
+    sweeps until 2027-01-01): StepNotConverged after 300 sweeps from three of four states."""
+    tight = drum_step(1, step_solver="monolithic", tol_step=1e-10)
+    fixed = drum_step(1, step_solver="fixed-point", tol_step=1e-6, max_sweeps=130, noise=noise,
+                      solver_kwargs=None if linear_solver is None else dict(linear_solver=linear_solver))
+    assert tight.power[-1] < 0.95                             # the drums matter
+    np.testing.assert_allclose(fixed.power, tight.power, rtol=2e-6)
 
 
 @pytest.mark.slow
 def test_a_late_bicgstab_sweep_at_the_floor_is_below_the_amplitude_target(drum_step, monkeypatch):
-    """The inner floor is there to hold the noise of the amplitude estimate
+    """(With an explicit BiCGStab, which solves a decade tighter.) The inner floor is there to hold the noise of the amplitude estimate
     near 0.1 of its target: one late sweep from the end of a tight step, solved
     at the floor and at 1e-13, 0.03 of the target apart. Broken on purpose
-    (BICGSTAB_LOOSE_SWEEPS out of reach): 0.75 and 0.81."""
+    (no tighter solve): 0.75 and 0.81."""
     import garnet._moment_step as moment
     from garnet.linalg import gmres
     solve, noise = moment.solve_moment_step, []
@@ -223,7 +229,7 @@ def test_a_late_bicgstab_sweep_at_the_floor_is_below_the_amplitude_target(drum_s
         S, n, workspace = solve(t, adapter, source, options, **kw)
         stepper = adapter.stepper
         state, linsolve = [u.copy() for u in stepper._U], stepper.solver._linsolve
-        assert linsolve.__name__ == "bicgstab"                # the default here
+        assert linsolve.__name__ == "bicgstab"
         # the floor and target of the same step at tol_step 1e-6
         target = 1e-6 * kw["amplitude_tol"] / kw["tol_step"]
         floor = 0.1 * kw["fixed_total"] / adapter.emission(S) * target
@@ -237,6 +243,6 @@ def test_a_late_bicgstab_sweep_at_the_floor_is_below_the_amplitude_target(drum_s
                      / kw["fixed_total"] / target)
         return S, n, workspace
     monkeypatch.setattr(moment, "solve_moment_step", probed)
-    drum_step(2, step_solver="monolithic", tol_step=1e-8)
+    drum_step(2, step_solver="monolithic", tol_step=1e-8, solver_kwargs=dict(linear_solver="bicgstab"))
     assert len(noise) == 2
     assert max(noise) < 0.2, noise

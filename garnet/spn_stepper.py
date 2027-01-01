@@ -59,14 +59,10 @@ from ._kinetics import DelayedEmission
 from .backend import asnumpy, synchronize
 from .capabilities import Unsupported
 from .kinetics_stepper import KineticsStepper
-from .linalg import bicgstab
+from .linalg import bicgstab, gmres
 from ._step_kernel import FixedPointDriver
 from .problem_state import normalize_problem
 from .timescheme import TimeScheme
-
-# A fixed-point step still open after this many sweeps solves its groups one
-# decade tighter if they use BiCGStab (_SDPNStepAdapter.sweep)
-BICGSTAB_LOOSE_SWEEPS = 50
 
 
 def problem_arrays(spec):
@@ -812,14 +808,17 @@ class _SDPNStepAdapter:
         w_fis, src_w, w_src = self.w_fis, st._src_w, st._w_src
         state, phi0_of = st._U, st._phi0_of
         self.sweeps += 1
-        if self.sweeps > BICGSTAB_LOOSE_SWEEPS and st.solver._linsolve is bicgstab:
-            # BiCGStab's error at a given rtol is irregular (the steady solver
-            # always solves a decade tighter). On the 11-group HP-MR (SDP3,
-            # drums turning, W / Fx = 54) a sweep at the floor left an
-            # amplitude error of 3.7e-7 against a 4.1e-7 target, and the step
-            # stalled there. From the first sweep on it costs 1.8x the inner
-            # iterations where the step converges anyway (2026-12-30).
-            rtol = max(0.1 * rtol, 1e-12)
+        linsolve = st.solver._linsolve
+        if linsolve is bicgstab:
+            # BiCGStab's error at a given rtol is irregular, which spoils the Anderson
+            # mixing: the 11-group HP-MR (SDP3, drums turning, W / Fx = 54) stalled from
+            # three of four starting states that differ at 1e-9. GMRES takes 78 to 86
+            # sweeps there and the least time; an explicit BiCGStab solves a decade
+            # tighter, as in the steady solver: 98 sweeps (2027-01-01)
+            if st.solver._default_linsolve:
+                linsolve = gmres
+            else:
+                rtol = max(0.1 * rtol, 1e-12)
         phi0 = [phi0_of(state[g]) for g in range(G)]
         for _ in range(self.n_sub):
             for g in range(G):
@@ -839,7 +838,7 @@ class _SDPNStepAdapter:
                     rhs[i] = w_src[i] * q
                     if tsrc[g][i] is not None:
                         rhs[i] += tsrc[g][i]
-                state[g], n_it = st.solver._linsolve(
+                state[g], n_it = linsolve(
                     ops[g].apply, rhs, state[g], ops[g].inv_diag, xp,
                     rtol=rtol, precond=preconds[g])
                 st.inner_total += n_it

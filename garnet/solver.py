@@ -72,6 +72,8 @@ class Result:
     multigroup_iterations: int = 0
     # coarse-mesh CMFD (solve(cmfd=...)) only: shifted coarse multigroup solves.
     cmfd_iterations: int = 0
+    # the Wielandt shift delta_k that ran, or None (solve(wielandt_shift="auto"))
+    wielandt_shift: float | None = None
 
     @property
     def flux_numpy(self) -> np.ndarray:
@@ -268,7 +270,9 @@ _MULTIGROUP_DEFAULTS = dict(scatter_sweeps=None, inner_rtol=0.1, inner_maxiter=2
 #: fewest inner iterations of None, 0.05 and 0.3 (2027-01-01, docs/model_api_overhaul_plan.md)
 AUTO_WIELANDT_SHIFT = 0.3
 _AUTO_SHIFT_MEMORY = 0.6      # share of the free GPU memory its FGMRES vectors may take
-_AUTO_SHIFT_RESTART = 8       # a shifted solve takes about six FGMRES iterations
+# (fewest, most) vectors of its FGMRES. A solve at 0.3 took 3 to 8 iterations on the HP-MR and C5G7, so
+# 10 repeats the iteration of 20; 4 cost at most half again the inner iterations (2027-01-01)
+_AUTO_SHIFT_RESTARTS = (4, 10)
 
 
 def _has_upscatter(sigma_s, groups):
@@ -364,6 +368,23 @@ class _ShiftedMultigroupSystem:
         self.lam_s = 0.0
         self.inner_iterations = 0
         self.workspace = None
+        # FGMRES keeps the cells of the core only: outside, the states are zero
+        self.cells = _core_cells(solver)
+
+    def _pack(self, values, out=None):
+        """One group's state on the cells FGMRES keeps."""
+        if self.cells is None:
+            return values
+        return self.xp.take(values.reshape(*values.shape[:-len(self.solver.grid.shape)], -1),
+                            self.cells, axis=-1)
+
+    def _unpack(self, values):
+        if self.cells is None:
+            return values
+        shape = self.solver.grid.shape
+        out = self.xp.zeros((*values.shape[:-1], int(np.prod(shape))), dtype=values.dtype)
+        out[..., self.cells] = values
+        return out.reshape(*values.shape[:-1], *shape)
 
     # -- couplings ------------------------------------------------------------
     def _phis(self, X):
@@ -404,27 +425,30 @@ class _ShiftedMultigroupSystem:
         return s._rhs(g, _as_dtype(self.xp, q, s.dtype), self.adjoint)
 
     # -- operator and preconditioner -----------------------------------------
-    def apply(self, X):
+    def apply(self, packed):
+        X = [self._unpack(packed[g]) for g in range(self.groups)]
         phi = self._phis(X)
         fission = self._production(phi) if self.lam_s else None
-        out = self.xp.empty_like(X)
+        out = self.xp.empty_like(packed)
         for g in range(self.groups):
             q = self._in_scatter(g, phi)
             if fission is not None:
                 term = (self.lam_s * self.emission[g]) * fission
                 q = term if q is None else q + term
-            out[g] = self.components[g][0](X[g])
+            out[g] = self._pack(self.components[g][0](X[g]))
             if q is not None:
-                out[g] -= self._into_rows(g, q)
+                out[g] -= self._pack(self._into_rows(g, q))
         return out
 
     def precondition(self, R):
         """Approximate M^{-1} R: Gauss--Seidel sweeps over the groups, the
         in-scatter from the freshest group values, fission omitted."""
         xp, s = self.xp, self.solver
-        Z = xp.zeros_like(R)
+        out = xp.empty_like(R)
+        R = [self._unpack(R[g]) for g in range(self.groups)]
+        Z = [None] * self.groups
         phi = xp.zeros((self.groups,) + tuple(s._phi(R[0], self.adjoint).shape),
-                       dtype=R.dtype)
+                       dtype=out.dtype)
         for sweep in range(self.scatter_sweeps):
             for g in self.order:
                 rhs = R[g]
@@ -432,14 +456,18 @@ class _ShiftedMultigroupSystem:
                 if q is not None:
                     rhs = rhs + self._into_rows(g, q)
                 apply_A, precond = self.components[g]
-                x0 = None if (sweep == 0 and self.zero_start) else Z[g]
+                x0 = Z[g]
+                if x0 is None and not self.zero_start:
+                    x0 = xp.zeros_like(rhs)
                 Z[g], n_it = s._linsolve(
                     apply_A, rhs, x0, s.ops[g].inv_diag, xp,
                     rtol=self.inner_rtol, maxiter=self.inner_maxiter,
                     precond=precond, raise_on_fail=False)
                 phi[g] = s._phi(Z[g], self.adjoint)
                 self.inner_iterations += n_it
-        return Z
+        for g in range(self.groups):
+            out[g] = self._pack(Z[g])
+        return out
 
     def solve(self, state, fission_source, coefficient, lam_s, rtol):
         """New group state for (M - lam_s F) Psi = coefficient * chi (x) source.
@@ -449,8 +477,8 @@ class _ShiftedMultigroupSystem:
         """
         xp = self.xp
         self.lam_s = float(lam_s)
-        X0 = xp.stack(state)
-        b = xp.stack([self._into_rows(g, coefficient * self.emission[g] * fission_source)
+        X0 = xp.stack([self._pack(x) for x in state])
+        b = xp.stack([self._pack(self._into_rows(g, coefficient * self.emission[g] * fission_source))
                       for g in range(self.groups)])
         if self.workspace is None:
             self.workspace = FGMRESWorkspace.like(X0, restart=self.restart)
@@ -460,14 +488,24 @@ class _ShiftedMultigroupSystem:
         # r2/nz20, shift 0.1: 3670 -> 11777 inner iterations).
         eps = float(np.finfo(X0.dtype).eps)
         if eps > np.finfo(np.float64).eps:      # as in the group solves: _ROUNDING_RTOL
-            product = np.sqrt(sum(float(xp.linalg.norm(x / op.inv_diag)) ** 2
-                                  for x, op in zip(X0, self.solver.ops)))
+            product = np.sqrt(sum(float(xp.linalg.norm(self._pack(x / op.inv_diag))) ** 2
+                                  for x, op in zip(state, self.solver.ops)))
             rtol = max(rtol, _ROUNDING_RTOL * eps * product / float(xp.linalg.norm(b)))
         X, n_mg = fgmres(self.apply, b, X0, None, xp, precond=self.precondition,
                          rtol=rtol, restart=self.restart, maxiter=self.maxiter,
                          raise_on_fail=False, workspace=self.workspace)
-        X = X.copy()                     # X is the workspace's; free it for the next solve
-        return [X[g] for g in range(self.groups)], n_mg
+        # X is the workspace's: the next solve needs it
+        return [X[g].copy() if self.cells is None else self._unpack(X[g])
+                for g in range(self.groups)], n_mg
+
+
+def _core_cells(solver):
+    """Flat indices of the active cells where they are fewer than nine in ten, else None."""
+    active = solver.active
+    if active is None:
+        return None
+    cells = solver.xp.flatnonzero(active)
+    return cells if cells.size < 0.9 * active.size else None
 
 
 def _as_dtype(xp, value, dtype):
@@ -825,19 +863,25 @@ class _PowerIterationSolver:
         return _has_upscatter(self.sigma_s, self.n_groups)
 
     def _auto_shift(self, multigroup_kwargs):
-        """(shift, multigroup_kwargs) of ``wielandt_shift="auto"`` with upscatter. On a
-        GPU the FGMRES workspace, 2 restart + 4 copies of the group states, may take
+        """(shift, multigroup_kwargs) of ``wielandt_shift="auto"`` with upscatter: a
+        restart of :data:`_AUTO_SHIFT_RESTARTS` [1]. On a GPU the FGMRES workspace, 2 restart + 4
+        copies of the group states on the core's cells, may take
         :data:`_AUTO_SHIFT_MEMORY` of the free memory: a longer restart than fits is
-        cut, and below :data:`_AUTO_SHIFT_RESTART` the plain iteration stays."""
+        cut, and below :data:`_AUTO_SHIFT_RESTARTS` [0] the plain iteration stays."""
         options = dict(multigroup_kwargs or {})
-        if self.xp is np or "restart" in options:
+        if "restart" in options:
             return AUTO_WIELANDT_SHIFT, options
+        fewest, restart = _AUTO_SHIFT_RESTARTS
+        if self.xp is np:
+            return AUTO_WIELANDT_SHIFT, dict(options, restart=restart)
         pool = self.xp.get_default_memory_pool()
         free = self.xp.cuda.Device().mem_info[0] + pool.free_bytes()
+        cells = _core_cells(self)
         state = sum(int(s.nbytes) for s in self._initial_state())
-        restart = min(_MULTIGROUP_DEFAULTS["restart"],
-                      (int(_AUTO_SHIFT_MEMORY * free / state) - 4) // 2)
-        if restart < _AUTO_SHIFT_RESTART:
+        if cells is not None:
+            state *= int(cells.size) / self.active.size
+        restart = min(restart, (int(_AUTO_SHIFT_MEMORY * free / state) - 4) // 2)
+        if restart < fewest:
             return None, None
         return AUTO_WIELANDT_SHIFT, dict(options, restart=restart)
 
@@ -1013,6 +1057,9 @@ class _PowerIterationSolver:
             state = self._state_from_flux(initial_flux, adjoint)
         else:
             state = self._initial_state()
+        if self.active is not None:
+            # nothing outside the core couples to it, but the start would linger there
+            state = [s * self.active for s in state]
         engine = _DiffusionEigenEngine(
             self, state, adjoint, cmfd=cm,
             shifted_options=None if wielandt_shift is None else dict(multigroup_kwargs or {}))
@@ -1028,9 +1075,15 @@ class _PowerIterationSolver:
             resolvable=max(10.0 * float(np.finfo(self.dtype).eps), resolvable))
         shift = None if wielandt_shift is None else WielandtShift(
             wielandt_shift, wielandt_mode, cap=engine.shifted.rtol_cap)
-        out = EigenDriver(engine, xp, tolerance=tolerance, stopping=stopping, mixing=mixing,
-                          shift=shift, max_outer=max_outer, verbose=verbose
-                          ).solve(engine.source(), k_guess)
+        try:
+            out = EigenDriver(engine, xp, tolerance=tolerance, stopping=stopping, mixing=mixing,
+                              shift=shift, max_outer=max_outer, verbose=verbose
+                              ).solve(engine.source(), k_guess)
+        finally:
+            # the FGMRES vectors, most of a solve's memory: reference cycles would keep them
+            # until the next garbage collection
+            if engine.shifted is not None:
+                engine.shifted.workspace = None
         synchronize(xp)
         inner = engine.inner_iterations
         if engine.shifted is not None:
@@ -1043,6 +1096,7 @@ class _PowerIterationSolver:
             solve_seconds=time.perf_counter() - t0, device=self.device,
             k_history=out.k_history, source_error_history=out.errors,
             multigroup_iterations=engine.multigroup_iterations,
+            wielandt_shift=self.wielandt_shift_used,
             cmfd_iterations=(0 if cm is None
                              else cm.c.cmfd.iterations["shifted"] - cmfd_shifted0))
 

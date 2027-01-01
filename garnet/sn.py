@@ -625,6 +625,7 @@ class SNResult:
     n_ordinates: int
     k_history: list = field(default_factory=list)
     n_sweeps: int = 0                            # full transport sweeps performed
+    source_error_history: list = field(default_factory=list)     # as Result's
 
     def __repr__(self):
         status = "converged" if self.converged else "NOT CONVERGED"
@@ -2112,4 +2113,5 @@ class SNTransportSolver:
             k_eff=out.k, flux=np.stack([asnumpy(p) for p in engine.phi]),
             converged=out.converged, outer_iterations=out.outers,
             solve_seconds=time.perf_counter() - t0, n_ordinates=self.M,
-            k_history=out.k_history, n_sweeps=self._sweep_count - sweeps0)
+            k_history=out.k_history, n_sweeps=self._sweep_count - sweeps0,
+            source_error_history=out.errors)

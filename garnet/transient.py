@@ -2648,7 +2648,8 @@ class TransientSDPNSolver:
     :class:`TransientResult` as :class:`TransientSolver`; the within-step
     block is non-symmetric (double-PN closure), so it is solved with CG in a
     symmetrizing basis when the tables and boundary conditions admit one (same
-    auto-selection as the steady solver) and with BiCGStab otherwise.
+    auto-selection as the steady solver) and with BiCGStab otherwise, GMRES in
+    ``step_solver="fixed-point"`` steps.
     ``linear_solver`` ("cg", "gmres", "bicgstab" or a callable with
     :func:`~garnet.linalg.pcg`'s signature) overrides that choice.
     """
@@ -2756,6 +2757,8 @@ class TransientSDPNSolver:
         # change, and BiCGStab converged every step on BIBLIS and a
         # Brantley-Larsen-style core with the same trajectory error as GMRES
         # in 27-32% less CPU time (vv/studies/transient-sdpn-inner-solver).
+        # a fixed-point step takes GMRES for the default BiCGStab (_SDPNStepAdapter.sweep)
+        self._default_linsolve = linear_solver is None
         if linear_solver is None:
             linear_solver = "cg" if symmetric else "bicgstab"
         self._linsolve = get_linear_solver(linear_solver)

@@ -53,6 +53,20 @@ def replace_materials(base, replacements, *, context="replacement materials"):
                              context=context)
 
 
+def replaced_materials(base, replacements, rims=None):
+    """(materials, rims) of a model's ``with_materials``: :func:`replace_materials`, and with a
+    partial mapping the blends on the drums' rims (:class:`garnet.drum_mesh.DrumRims`) follow
+    the materials they are made of. A full list is taken as it is."""
+    values = replace_materials(base, replacements)
+    if rims is None:
+        return values, None
+    if not isinstance(replacements, Mapping):
+        return rims.with_materials(base, values, given=range(len(values)))
+    given = {next(i for i, m in enumerate(base) if m.name == key) if isinstance(key, str) else int(key)
+             for key in replacements}
+    return rims.with_materials(base, values, given)
+
+
 def solver_options(defaults, options):
     """Keep construction options separate from the model's geometry and device."""
     options = dict(options or {})

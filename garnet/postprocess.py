@@ -275,7 +275,10 @@ class SteadyView:
         for the S_N methods, ``sweeps`` for the others (and for hybrid S_N,
         which does not count them).
     solve_seconds, timings : wall time, and its parts where the solver has them.
-    k_history : k after every outer iteration, or None.
+    k_history, source_error_history : k and the change of the fission source
+        after every outer iteration, or None.
+    wielandt_shift : the shift of the eigenvalue iteration that ran, or None.
+    geometry : ``"cartesian"``, ``"r-z"``, ``"triangular"`` or ``"mesh"``.
     device, precision : the device, and the dtype of the returned flux.
     flux : (G, *cells) host scalar flux as the solver normalised it.
     volumes, active, material_map, mix_material, mix_weight : (*cells), the
@@ -285,7 +288,6 @@ class SteadyView:
 
     def __init__(self, result, *, sph=None, pitch=None, assemblies=None):
         self.result = result
-        raw = getattr(result, "raw", None)
         self.k_eff, self.reactivity_pcm = result.k_eff, result.reactivity_pcm
         self.converged, self.adjoint = result.converged, bool(result.adjoint)
         self.method, self.sweeps = result.method, result.sweeps
@@ -293,12 +295,12 @@ class SteadyView:
         transport = self.method in _TRANSPORT or self.sweeps is not None
         self.inner_iterations = None if transport else result.inner_iterations
         self.solve_seconds = float(result.solve_seconds)
-        self.timings = dict(getattr(raw, "timings", None) or {})
-        history = getattr(raw, "k_history", None)
-        self.k_history = [float(k) for k in history] if history is not None and len(history) else None
-        self.device = getattr(result, "_solve_device", None) or result.device
+        self.timings, self.k_history = result.timings, result.k_history
+        self.source_error_history = result.source_error_history
+        self.wielandt_shift = result.wielandt_shift
+        self.device = result._solve_device or result.device
         self.flux, self.n_groups = result.flux, result.n_groups
-        self.precision = str(self.flux.dtype)
+        self.precision, self.geometry = result.precision, result.geometry
         self.volumes, self.active = result.cell_volumes, result._active
         self.materials, self.material_map = result._materials, result._material_map
         self.mix_material, self.mix_weight = result._mix_material, result._mix_weight
@@ -317,16 +319,6 @@ class SteadyView:
     @property
     def shape(self):
         return self.flux.shape[1:]
-
-    @property
-    def geometry(self):
-        """``"cartesian"``, ``"r-z"``, ``"triangular"`` or ``"mesh"``."""
-        grid = self.result.grid
-        if grid is None:
-            return "mesh"
-        if isinstance(grid, TriGrid):
-            return "triangular"
-        return "r-z" if grid.geometry == "cylindrical" else "cartesian"
 
     @property
     def cells(self):
@@ -534,7 +526,8 @@ class SteadyView:
             precision=self.precision, geometry=self.geometry, n_groups=self.n_groups,
             n_cells=int(active.sum()), volume_cm3=float(volumes.sum()),
             outer_iterations=self.outer_iterations, inner_iterations=self.inner_iterations,
-            sweeps=self.sweeps, solve_seconds=self.solve_seconds)
+            sweeps=self.sweeps, wielandt_shift=self.wielandt_shift,
+            solve_seconds=self.solve_seconds)
         out["peaking"] = {"thermal_flux": self.result.peaking}
         if not self.adjoint:
             if not self.result._external_xs:

@@ -46,7 +46,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ._model_support import (box_range, checked_kinetics, checked_materials,
-                             material_map as checked_map, replace_materials,
+                             material_map as checked_map, replace_materials, replaced_materials,
                              solver_options, transient_schedule)
 from .backend import asnumpy, device_name
 from .capabilities import METHODS as _REGISTRY_METHODS, Unsupported, refuse, require
@@ -157,6 +157,8 @@ def _keep(out, solver, keep_solver, solver_kwargs=None):
     out.solver = solver if keep_solver else None
     from .postprocess import _solver_device
     out._solve_device = _solver_device(solver)
+    if out._solve_device is not None:
+        out.device = out._solve_device           # S_N results held the requested one, "auto"
     out._solver_kwargs = _copied_options(solver_kwargs)
     return out
 
@@ -462,12 +464,32 @@ class MaterialSummary:
     fission_fraction: float
 
 
+def _read_only(values):
+    if values is None:
+        return None
+    view = values.view()
+    view.flags.writeable = False
+    return view
+
+
 class ReactorResult:
     """A solved reactor with a human-readable report.
 
     Printing it (or :meth:`summary`) shows k_eff, reactivity, the converged
     neutron balance, flux peaking and per-material power. Numeric fields
     (:attr:`k_eff`, :attr:`flux`, :attr:`leakage_fraction`, ...) are plain values.
+
+    Every method and geometry gives the same attributes:
+
+    - the solve: ``k_eff``, ``reactivity_pcm``, ``converged``, ``method``, ``adjoint``,
+      ``outer_iterations``, ``inner_iterations`` (S_N methods: the sweeps), ``sweeps`` (S_N
+      methods), ``solve_seconds``, ``timings``, ``device``, ``precision``,
+      ``k_history``, ``source_error_history``, ``wielandt_shift``;
+    - the state: ``flux`` (G, *cells), ``cell_volumes``, ``active``, ``materials``,
+      ``material_map``, ``mix_material``, ``mix_weight``, ``absorber_fraction()``, ``grid``,
+      ``geometry``, ``boundary_conditions``, ``model``;
+    - results: ``summary()``, ``power_density()``, ``basic_results()``, ``moments()``,
+      ``angular_moments()``, ``to_vtk()``, ``to_pyvista()``.
     """
 
     def __init__(self, *, k_eff, converged, outer_iterations, inner_iterations,
@@ -568,6 +590,89 @@ class ReactorResult:
     def flux_numpy(self):
         """Host scalar flux; also available as ``flux`` on public results."""
         return self.flux
+
+    # ---- the same for every method and geometry -----------------------------
+    @property
+    def active(self):
+        """(*cells) bool, the cells of the core (read-only, as the arrays below)."""
+        return _read_only(self._active)
+
+    @property
+    def materials(self):
+        """The materials of the solved state, in index order."""
+        return list(self._materials)
+
+    @property
+    def material_map(self):
+        """(*cells) index into :attr:`materials`."""
+        return _read_only(self._material_map)
+
+    @property
+    def mix_material(self):
+        """(*cells) index of the material mixed into a cell (-1: none), or None."""
+        return _read_only(self._mix_material)
+
+    @property
+    def mix_weight(self):
+        """(*cells) volume fraction of that material, or None."""
+        return _read_only(self._mix_weight)
+
+    @property
+    def geometry(self):
+        """``"cartesian"``, ``"r-z"``, ``"triangular"`` or ``"mesh"``."""
+        if self.grid is None:
+            return "mesh"
+        if isinstance(self.grid, TriGrid):
+            return "triangular"
+        return "r-z" if self.grid.geometry == "cylindrical" else "cartesian"
+
+    @property
+    def precision(self):
+        """The dtype of the returned flux, ``"float64"`` or ``"float32"``."""
+        return str(self.flux.dtype)
+
+    def _history(self, name):
+        values = getattr(getattr(self, "raw", None), name, None)
+        return None if values is None or not len(values) else [float(v) for v in values]
+
+    @property
+    def k_history(self):
+        """k after every outer iteration, or None where the solver keeps none."""
+        return self._history("k_history")
+
+    @property
+    def source_error_history(self):
+        """The change of the fission source in every outer iteration, or None."""
+        return self._history("source_error_history")
+
+    @property
+    def timings(self):
+        """Wall time by part of the solve, s, where the solver has it; else empty."""
+        return dict(getattr(getattr(self, "raw", None), "timings", None) or {})
+
+    @property
+    def wielandt_shift(self):
+        """The Wielandt shift that ran (``EigenControl(shift="auto")`` chooses), or None."""
+        return getattr(getattr(self, "raw", None), "wielandt_shift", None)
+
+    def _view(self, **options):
+        from .postprocess import steady_view
+        return steady_view(self, **options)
+
+    def absorber_fraction(self):
+        """(*cells) volume fraction of the mixed material, in a drum the absorber
+        (:meth:`garnet.postprocess.SteadyView.absorber_fraction`)."""
+        return self._view().absorber_fraction()
+
+    def moments(self):
+        """(G, M, *cells) even Legendre moments of an SP_N or SDP_N solve kept with
+        ``keep_solver=True`` (:meth:`garnet.postprocess.SteadyView.moments`)."""
+        return self._view().moments()
+
+    def angular_moments(self, order=2, *, tolerance=None):
+        """Net current and moments of the angular flux of an S_N or 2D/1D solve kept with
+        ``keep_solver=True`` (:meth:`garnet.postprocess.SteadyView.angular_moments`)."""
+        return self._view().angular_moments(order, tolerance=tolerance)
 
     @property
     def solver_kwargs(self):
@@ -2555,10 +2660,32 @@ class MeshModel:
         """Per-cell material indices, in mesh cell order (a copy)."""
         return self._cellmat.copy()
 
+    @property
+    def n_groups(self):
+        if not self._materials:
+            raise ValueError("empty model: call fill() with a material first")
+        return self._materials[0].n_groups
+
+    @property
+    def mix_material(self):
+        """Per-cell volume-mix partner index (-1 where pure), or ``None``."""
+        return None if self._mix_material is None else self._mix_material.copy()
+
+    @property
+    def mix_weight(self):
+        """Per-cell volume fraction of the mix partner, or ``None``."""
+        return None if self._mix_weight is None else self._mix_weight.copy()
+
+    @property
+    def boundary_conditions(self):
+        """The law of all boundary faces, or a list with one per face (after ``refine``)."""
+        return self._bc if self._face_bc is None else list(self._face_bc)
+
     def with_materials(self, materials) -> "MeshModel":
         """Copy this mesh model with a full list or partial name/index mapping."""
         out = copy(self)
-        out._materials = replace_materials(self._materials, materials)
+        out._materials, out._drum_rims = replaced_materials(self._materials, materials,
+                                                            self._drum_rims)
         out._cellmat = self._cellmat.copy()
         out._mix_material, out._mix_weight = _checked_mix(
             self._mix_material, self._mix_weight, (self.mesh.n_cells,), len(out._materials))
@@ -2674,6 +2801,7 @@ class MeshModel:
             device=res.device, method="diffusion", flux=res.flux, materials=self._materials,
             cell_material=self._cellmat, cell_volume=self.mesh.area,
             mix_material=self._mix_material, mix_weight=self._mix_weight,
+            boundary_conditions=self.boundary_conditions,
             geometry_line=self._geometry_line(), boundary_line=self._boundary_line())
         out.model = self
         out.raw = res
@@ -2719,6 +2847,7 @@ class MeshModel:
             solve_seconds=result.solve_seconds, device=result.device, method=method,
             flux=flux, materials=materials, cell_material=cells, cell_volume=self.mesh.area,
             mix_material=mix, mix_weight=weight, adjoint=adjoint,
+            boundary_conditions=self.boundary_conditions,
             geometry_line=self._geometry_line(), boundary_line=self._boundary_line())
         out.model = self
         out.raw = result
@@ -2840,6 +2969,13 @@ class MeshModel:
     def coupled_transient(self, *args, **kwargs):
         """Not available on meshes (no thermal coupling): raises."""
         refuse(self, "diffusion", "coupled_transient")
+
+    def _no_coupling(self, *args, **kwargs):
+        """Not available on meshes (no thermal coupling): raises."""
+        refuse(self, "diffusion", "coupled_steady")
+
+    coupling_context = field_map = face_geometry = _no_coupling
+    precice_participant = moose_app = _no_coupling
 
     def reactivity_worth(self, *args, **kwargs):
         """Not available on meshes: raises."""
@@ -3025,6 +3161,11 @@ class TriReactor(_CoupledModel):
     def is_3d(self):
         return len(self.shape) == 4
 
+    @property
+    def boundary_conditions(self):
+        """(lattice law per axis and side, core-edge law), as a result's."""
+        return normalize_tri_bc(self.bc), self.mask_bc
+
     def set_boundary(self, spec=None, *, z=None) -> "TriReactor":
         """Set the core-edge law (``mask_bc``: name or albedo), which every
         exposed in-plane face takes (``bc``'s non-periodic in-plane entries
@@ -3186,8 +3327,10 @@ class TriReactor(_CoupledModel):
         ``{"fuel": hot_fuel}``. This is the direct hand-off for
         ``SphResult.corrected_materials`` or a new cross-section library while
         preserving the validated mesh, controls, kinetics, and thermal setup.
+        With a mapping, the blends of a replaced drum body, absorber or outside
+        material on the drums' rims follow it.
         """
-        materials = replace_materials(self.materials, materials)
+        materials, rims = replaced_materials(self.materials, materials, self.drum_rims)
         out = TriReactor(
             self.grid, materials, self.material_map, active=self.active,
             bc=self.bc, mask_bc=self.mask_bc,
@@ -3206,6 +3349,7 @@ class TriReactor(_CoupledModel):
         if self._cavity_own:                         # the new material's absorption
             out.cavity = out._cavity_from(self.cavity.mask)
         out.lattice_pitch = self.lattice_pitch
+        out.drum_rims, out.material_slot = rims, self.material_slot
         return out
 
     def steady(self, method="diffusion", device="auto", adjoint=False,
@@ -3474,6 +3618,13 @@ class HexLattice:
         # computed from; build() hands out copies (a built reactor may be
         # changed), so a drum-angle sweep rasterizes once.
         self._cache = {}
+
+    def __getattr__(self, name):
+        # only names the class lacks come here
+        if not name.startswith("_") and hasattr(TriReactor, name):
+            raise AttributeError(f"HexLattice has no {name}: it belongs to the built reactor, "
+                                 f"lattice.build().{name}")
+        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
 
     def set_site(self, rc, material) -> "HexLattice":
         """Place ``material`` at hex site ``rc = (R, C)`` (axial coordinates)."""

@@ -240,6 +240,18 @@ result.reactivity_pcm            # (1 - 1/k) * 1e5
 result.leakage_fraction          # fraction of produced neutrons that leak out
 ```
 
+Every method and geometry returns the same attributes:
+
+| Of | Attributes |
+|---|---|
+| the solve | `k_eff`, `reactivity_pcm`, `converged`, `method`, `adjoint`, `outer_iterations`, `inner_iterations` (S_N methods: the sweeps), `sweeps` (S_N methods), `solve_seconds`, `timings`, `device`, `precision`, `k_history`, `source_error_history`, `wielandt_shift` |
+| the solved state | `flux` (G, *cells), `cell_volumes`, `active`, `materials`, `material_map`, `mix_material`, `mix_weight`, `absorber_fraction()`, `grid`, `geometry`, `boundary_conditions`, `model` |
+| results | `summary()`, `power_density()`, `basic_results()`, `moments()` (SP_N, SDP_N), `angular_moments()` (S_N, 2D/1D), `to_vtk()`, `to_pyvista()` |
+
+The maps, masks and materials are copies of the solved state: editing the model afterwards
+does not change them. The moments need `keep_solver=True`. `garnet.steady_view(raw, problem)` gives a bare solver's
+result the same attributes.
+
 `method` accepts `"diffusion"`, `"sp1"`, `"sp3"`, `"sp5"`, `"sp7"`,
 `"sdp1"`, `"sdp2"`, or `"sdp3"`; `device` is `"auto"` / `"cpu"` / `"gpu"`.
 Tolerances default to `tol_k=1e-7`, `tol_source=1e-6`, those of the solvers
@@ -307,9 +319,10 @@ The shift replaces the single group sweep of each outer with a multigroup solve,
 and fission included. `"auto"` takes δk = 0.3 where the cross sections have upscatter, and no
 shift otherwise: there it costs more than it saves. On the 11-group HP-MR it takes about 10 outers
 for 100 to 300 and 2 to 4 times fewer inner iterations. Moving fuel and the CMFD run
-without it. The shifted solve keeps `2·restart + 4` copies of the multigroup flux
-(restart 20, set by `multigroup_kwargs`); on a GPU `"auto"` shortens the restart to fit the
-free memory, or leaves the shift off. `solver.wielandt_shift_used` tells which shift ran.
+without it. The shifted solve keeps `2·restart + 4` copies of the multigroup flux on the cells of the
+core. `"auto"` takes restart 10, enough for its 3 to 8 iterations; a shift given as a number takes 20
+unless `multigroup_kwargs=dict(restart=...)` says otherwise. On a GPU `"auto"` shortens the restart
+further, down to 4, to fit the free memory, or leaves the shift off. `solver.wielandt_shift_used` tells which shift ran.
 The former keywords `wielandt_shift`, `wielandt_mode`, `anderson_depth` and `cmfd` of
 `steady()` still work and warn; S_N and 2D/1D refuse `eigen=`, their settings are in
 `transport=`. See

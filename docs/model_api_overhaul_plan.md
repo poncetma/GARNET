@@ -1,6 +1,6 @@
 # Plan addition: final check and overhaul of the model API
 
-Status 2027-01-01: started; steps 1 and 2 done ("Findings" below), steps 3 to 8 open.
+Status 2027-01-01: written ("Findings" below); the full suite with all of it is still to run.
 
 **Goal:** everything added to the solvers since about 2026-12-22 is reachable
 from the model API with a typed setting, has the intended default there, and is
@@ -54,12 +54,21 @@ HP-MR, 11 groups, drums in; 2-D refine 2 and 3-D refine 1 with 10 layers; CPU.
 - **Untyped transport options in use** (files of examples, tools, studies and docs that set them): `inner` 15,
   `sweep` 12, `scb_form` 10, `cmfd_solver` 10, `cmfd_coarsening` 9, `cmfd_eigen` 6, `cmfd_cells` (the mesh
   engine's name for the block size) 6; of the moment methods `dtype`, `wielandt_shift`.
+- **GPU** (GH200, plain / automatic shift, s): HP-MR refine 4: diffusion 14.0 / 2.7, SP3 18.1 / 3.9, SDP1 19.2 / 5.5; refine 8:
+  41.5 / 6.7, 48.5 / 9.2, 73.7 / 15.0. C5G7 2-D refine 8: 5.8 / 5.2, SP3 8.6 / 6.1; C5G7 3-D refine 2: 1.3 / 1.2, SP3 1.6 / 2.0.
+  IAEA-3D, no upscatter: unchanged.
+- **Memory of the shift:** its solves take 3 to 8 iterations, so restart 10 repeats restart 20 (24 copies of the flux for
+  44); the vectors hold the core's cells only; they are freed when the solve ends.
 - `cmfd_coarsening` defaults to 1 in Cartesian S_N and to "auto" on triangles and in 2D/1D.
 - `SN.n_polar=None` is the geometry's default, `SN2D1D.n_polar=None` raises.
 - `MeshModel` has no `n_groups`, `mix_material`, `mix_weight`, `field_map`, `boundary_conditions`; `TriReactor`
   has no `boundary_conditions`. `HexLattice` solves only through `steady` and `drum_worth`; transients,
   steppers, coupled runs and SPH go through `build()`.
 - `docs/model_api.md` covers the shift, float32 and the S_N block size; `sweep` and `scb_form` are missing there.
+
+Decided by the maintainer (2027-01-01): the shift is automatic (0.3 with upscatter), `steady()` takes the solvers'
+tolerances, former names stay for one release. Found in step 5: refining an SPH-corrected model lost its boundary
+factors, and replacing a drum material missed the blended rim cells (both corrected, see the changelog).
 
 **Order:** after the solver commits, the 2D/1D default for the HP-MR and the
 postprocessing module, since all three change what the API must expose.

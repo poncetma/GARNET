@@ -22,6 +22,8 @@ over exactly to such a reference (:func:`garnet.equivalence.inherit_zones`).
 
 from __future__ import annotations
 
+import copy
+
 import math
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -165,6 +167,22 @@ class DrumRims:
                 self._slot.append(self._slot[i])
             self.outside_share[pair] = key[0]
         return pair, (pair + 1 if weight > 0.0 else -1), min(weight / (1.0 - key[0]), 1.0)
+
+    def with_materials(self, former, materials, given=()):
+        """(materials, rims) after a replacement of materials: the rim blends of a replaced
+        body, absorber or outside material are blended again, unless ``given`` (indices) names
+        them. ``former``: the list before."""
+        from .blend import blend_materials
+        materials, given = list(materials), set(given)
+        for pair, y in self.outside_share.items():
+            for blend in (pair, pair + 1):
+                parts = (self._slot[blend], self.outside_id)
+                if blend not in given and any(materials[i] is not former[i] for i in parts):
+                    materials[blend] = blend_materials([materials[i] for i in parts], [1.0 - y, y],
+                                                       name=former[blend].name)
+        out = copy.copy(self)
+        out.materials = list(materials)
+        return materials, out
 
 
 def pure_absorber(problem):

@@ -94,17 +94,17 @@ def test_multigroup_settings_need_the_shift():
         up.solve(wielandt_shift="on")
 
 
-@pytest.mark.parametrize("states_free, restart", [(1000, 20), (60, 16), (41, 10), (20, None)])
+@pytest.mark.parametrize("states_free, restart", [(1000, 10), (30, 7), (21, 4), (19, None)])
 def test_the_shifted_solves_vectors_must_fit_on_a_gpu(states_free, restart):
     """2 restart + 4 copies of the group states within 0.6 of the free memory (a stand-in for
-    CuPy; no GPU needed). Broken on purpose: without the test every case keeps restart 20."""
+    CuPy; no GPU needed). Broken on purpose: without the test every case keeps restart 10."""
     state = [np.zeros((10, 10)) for _ in range(3)]
     size = sum(s.nbytes for s in state)
     device = SimpleNamespace(mem_info=(states_free * size // 2, 0))
     xp = SimpleNamespace(get_default_memory_pool=lambda: SimpleNamespace(
         free_bytes=lambda: states_free * size - states_free * size // 2),
         cuda=SimpleNamespace(Device=lambda: device))
-    solver = SimpleNamespace(xp=xp, _initial_state=lambda: state)
+    solver = SimpleNamespace(xp=xp, _initial_state=lambda: state, active=None)
     shift, options = _PowerIterationSolver._auto_shift(solver, None)
     if restart is None:
         assert shift is None and options is None
@@ -113,6 +113,90 @@ def test_the_shifted_solves_vectors_must_fit_on_a_gpu(states_free, restart):
         assert (2 * restart + 4) * size <= 0.6 * states_free * size
     assert _PowerIterationSolver._auto_shift(solver, dict(restart=30)) == (
         AUTO_WIELANDT_SHIFT, dict(restart=30))
+    # a third of the cells in the core: a third of the memory
+    if states_free == 19:
+        xp.flatnonzero = np.flatnonzero
+        solver.active = np.arange(100).reshape(10, 10) % 3 == 0
+        assert _PowerIterationSolver._auto_shift(solver, None) == (AUTO_WIELANDT_SHIFT, dict(restart=10))
+
+
+@pytest.mark.parametrize("adjoint", [False, True])
+@pytest.mark.parametrize("method", ["diffusion", "sp3", "sdp2"])
+def test_the_vectors_hold_the_cores_cells_only(method, adjoint, monkeypatch):
+    """A core in less than half of its array: the same k and flux as with vectors of the whole array.
+    Broken on purpose: a cell of the core left out of them moves k by far more."""
+    from garnet import solver as module
+    from garnet.linalg import FGMRESWorkspace
+    grid = TriGrid((12, 12, 2), 6.0, 40.0)
+    i, j = np.indices((12, 12))
+    active = np.repeat((np.hypot(i - 5.5, j - 5.5) < 4.2)[..., None], 2, axis=2)
+    assert active.mean() < 0.5
+    core = TriReactor(grid, [_fuel(UP)], np.zeros(grid.shape, dtype=np.int64), active=active)
+    shapes, like = [], FGMRESWorkspace.like.__func__
+
+    def spy(cls, template, *args, **kwargs):
+        shapes.append(template.shape)
+        return like(cls, template, *args, **kwargs)
+    monkeypatch.setattr(FGMRESWorkspace, "like", classmethod(spy))
+    tol = dict(device="cpu", adjoint=adjoint, tol_k=1e-11, tol_source=1e-10)
+    packed = core.steady(method, **tol)
+    monkeypatch.setattr(module, "_core_cells", lambda solver: None)
+    whole = core.steady(method, **tol)
+    assert shapes[0][-1] == active.sum() and shapes[-1][-3:] == grid.shape
+    assert packed.k_eff == pytest.approx(whole.k_eff, abs=1e-10)
+    np.testing.assert_allclose(packed.flux, whole.flux, rtol=1e-7, atol=1e-9 * whole.flux.max())
+    assert np.all(packed.flux[:, ~active] == 0.0)
+
+
+@pytest.mark.parametrize("shift", [None, 0.3])
+@pytest.mark.parametrize("method", ["diffusion", "sp3", "sdp2"])
+def test_nothing_is_left_outside_the_core(method, shift):
+    """The states began as ones everywhere, and what stayed of them outside the core went into results
+    and transients."""
+    grid = TriGrid((8, 8, 2), 6.0, 40.0)
+    active = np.ones(grid.shape, bool)
+    active[:, 5:] = False
+    core = TriReactor(grid, [_fuel(UP)], np.zeros(grid.shape, dtype=np.int64), active=active)
+    r = core.steady(method, device="cpu", eigen=EigenControl(shift=shift), keep_solver=True,
+                    tol_k=1e-2, tol_source=1e-1, max_outer=3)
+    for state in r.solver.state:
+        assert np.all(state[..., ~active] == 0.0) and np.all(state[..., active] != 0.0)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_solve_gives_its_vectors_back_at_once(fails, monkeypatch):
+    """44 copies of the group states stayed until a garbage collection (a cycle; 14 GiB on the HP-MR at
+    refine 8), which also misled the memory test of the next solve."""
+    import gc
+    import weakref
+
+    from garnet._eigen_driver import EigenDriver
+    from garnet.linalg import FGMRESWorkspace
+    made, like, drive = [], FGMRESWorkspace.like.__func__, EigenDriver.solve
+
+    def spy(cls, *args, **kwargs):
+        workspace = like(cls, *args, **kwargs)
+        made.append(weakref.ref(workspace.V))
+        return workspace
+
+    def broken(self, *args):
+        drive(self, *args)
+        raise RuntimeError("stop")
+    monkeypatch.setattr(FGMRESWorkspace, "like", classmethod(spy))
+    if fails:
+        monkeypatch.setattr(EigenDriver, "solve", broken)
+    solver = _cartesian()._eigen_solver("sp3", "cpu")
+    gc.collect()
+    gc.disable()
+    try:
+        if fails:
+            with pytest.raises(RuntimeError, match="stop"):
+                solver.solve(tol_k=1e-4, tol_source=1e-3)
+        else:
+            solver.solve(tol_k=1e-4, tol_source=1e-3)
+        assert made and all(ref() is None for ref in made)
+    finally:
+        gc.enable()
 
 
 # ------------------------------------------------------------ steady(eigen=)
@@ -218,3 +302,27 @@ def test_transport_settings_an_engine_lacks_are_refused():
             SN2D1D(**bad)
     with pytest.raises(ValueError, match="inner"):
         SN2D1D(inner="x")
+
+
+# ------------------------------------------------------------ the same solve through both layers
+@pytest.mark.parametrize("method", ["sdp2", pytest.param("sn", marks=pytest.mark.slow), "sn-2d1d"])
+def test_the_model_runs_the_solver_with_its_defaults(method):
+    """The 3-D HP-MR (streaming channel, axial limits, drums): k and flux bit for bit those of the solver
+    built by hand. Broken on purpose: without the axial limits (converged, 2D/1D 0.938 for 0.963)."""
+    from garnet import TriSDP2EigenSolver, TriSN2D1DSolver, TriSNTransportSolver
+    from garnet.benchmarks import hpmr_core
+    m = hpmr_core(1, layers=10, data="endfb8")
+    common = dict(active=m.active, mix_material=m.mix_material, mix_weight=m.mix_weight, device="cpu")
+    if method == "sdp2":
+        solver = TriSDP2EigenSolver(m.grid, m.materials, m.material_map, mask_bc=m.mask_bc, bc=m.bc, cavity=m.cavity,
+                                    axial_diffusion_limit=m.axial_diffusion_limit, **common)
+    elif method == "sn":
+        solver = TriSNTransportSolver(m.grid, m.materials, m.material_map, n_polar=1, n_azi=4, **common)
+    else:
+        solver = TriSN2D1DSolver(m.grid, m.materials, m.material_map, axial_diffusion_limit=m.axial_diffusion_limit,
+                                 n_polar=1, n_azi=4, **common)
+    limit = dict(max_outer=1 if method == "sn" else 2)            # as many outers of both: the same solve
+    transport = {"sn": SN(n_polar=1, n_azi=4), "sn-2d1d": SN2D1D(n_polar=1, n_azi=4)}.get(method)
+    bare, model = solver.solve(**limit), m.steady(method, device="cpu", transport=transport, **limit)
+    assert model.k_eff == bare.k_eff
+    np.testing.assert_array_equal(model.flux, np.asarray(bare.flux).reshape(model.flux.shape))

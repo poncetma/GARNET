@@ -16,6 +16,8 @@ whole multigroup system (upscatter included) each time.
 import numpy as np
 import pytest
 
+import garnet
+
 from garnet import CylindricalModel, Grid, Material
 from garnet.benchmarks.iaea import build_iaea
 from garnet.solver import (DiffusionEigenSolver, SDP3EigenSolver,
@@ -152,7 +154,9 @@ def test_cylindrical_model_passes_the_shift_through():
                 .fill(mat).set_boundary(r=("reflective", "zero-flux"), z="zero-flux")
                 .steady(device="cpu", **TIGHT, **kw))
 
-    assert abs(steady(wielandt_shift=0.2).k_eff - steady().k_eff) <= EQUIVALENT
+    shifted = steady(eigen=garnet.EigenControl(shift=0.2))
+    assert shifted.wielandt_shift == 0.2 and steady().wielandt_shift is None      # one group: no upscatter
+    assert abs(shifted.k_eff - steady().k_eff) <= EQUIVALENT
 
 
 def test_options_are_validated(iaea):

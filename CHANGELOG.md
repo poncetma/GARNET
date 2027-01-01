@@ -10,6 +10,14 @@ The work plan and its rationale are in
 
 - **`garnet.EigenControl`,** the eigenvalue iteration's settings as `steady(eigen=EigenControl(shift=,
   shift_mode=, anderson_depth=, cmfd=, dtype=))` on every model class.
+- **Every steady result has the same attributes,** whatever the method and geometry: `active`, `materials`,
+  `material_map`, `mix_material`, `mix_weight`, `geometry`, `precision`, `k_history`, `source_error_history`,
+  `timings`, `wielandt_shift` (the one that ran), `absorber_fraction()`, `moments()` and `angular_moments()`; before,
+  most were in `garnet.steady_view` only. S_N, 2D/1D and mesh results keep the error of the fission source, and
+  `device` names the device that ran, no longer "auto". `boundary_conditions` is there on meshes too.
+- **The model classes share more members:** `n_groups`, `mix_material`, `mix_weight` and `boundary_conditions` on
+  `MeshModel`, `boundary_conditions` on `TriReactor`; the coupling members a mesh lacks raise `garnet.Unsupported`;
+  `HexLattice.transient` and the like name `lattice.build()`.
 - **`SN` and `SN2D1D` have `scb_form`, `sweep` and `cmfd_coarsening`,** `SN2D1D` also `inner`; before, they
   went through `solver_kwargs`, which still takes them.
 - **An empty channel without a mesh, in 3-D diffusion, SP_N and SDP_N:** `TriReactor.set_cavity(...)`,
@@ -422,6 +430,8 @@ The work plan and its rationale are in
   moving fuel, with `cmfd=` and where its vectors do not fit on the GPU. Same eigenpair: on the 11-group HP-MR
   k moves by at most 0.1 pcm at the default tolerances, with about 10 outers for 100 to 300 and 2 to 4 times
   fewer inner iterations. `wielandt_shift=None` is the former iteration. SPH-DF fits keep it.
+  A shifted solve keeps its vectors on the cells of the core only (37 % of the array on the 3-D HP-MR), 24 copies of
+  the flux for 44 with the automatic shift, and frees them when it ends.
 - **`steady()` of every model solves to the solvers' tolerances,** `tol_k=1e-7` and `tol_source=1e-6`; 1e-6 and 1e-5
   before, which left k up to 1.1 pcm off (SDP1 on the 3-D HP-MR).
 - **The 3-D HP-MR of the published geometry leaves its central cell out** in diffusion, SP_N and SDP_N
@@ -1037,6 +1047,19 @@ The work plan and its rationale are in
 
 ### Fixed
 
+- **Fixed-point SP_N/SDP_N steps with a vacuum boundary converge reliably:** they solve their groups with GMRES by
+  default, no longer BiCGStab, whose irregular error spoiled the Anderson mixing. SDP3 on the coarse HP-MR, drums turning, stalled
+  from three of four starting states that differ at 1e-9; now 78 to 86 sweeps from each, in less time. An explicit
+  `linear_solver="bicgstab"` solves a decade tighter from the first sweep. The default monolithic steps are unchanged.
+- **Diffusion, SP_N and SDP_N solves leave nothing outside the core:** the iteration started with ones in every cell
+  of the array.
+- **`with_materials({"drum_absorber": ...})` on a core with drums** reaches the blended cells on the drums'
+  rims, for the drum body, the absorber and the material around the drum, on `TriReactor` and `MeshModel`. They kept the
+  former material: 50 % more absorption in the HP-MR's absorber changed k by 0.0 pcm at refine 2. A full list is
+  taken as it is, and so is a blend named in the mapping.
+- **`refine()` of an SPH-corrected model is refused.** It dropped the boundary factors and kept the corrected
+  materials, without a word.
+- **`TriReactor.with_materials` keeps the drum rims** (`drum_rims`, `material_slot`), `refine` the lattice pitch.
 - **SP_N and SDP_N on a `MeshModel` with vacuum boundaries** took the Robin condition of each moment
   instead of the coupled Marshak one that the guide names and the other models use: k was 0.7 pcm
   low on the 2-D HP-MR at refine 2 and 7 to 10 pcm in 3-D.

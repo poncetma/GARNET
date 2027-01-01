@@ -4940,7 +4940,8 @@ class TriSNTransportSolver:
             k_eff=out.k, flux=np.stack([x.reshape(self.grid.shape) for x in engine.phi]),
             converged=out.converged, outer_iterations=out.outers,
             solve_seconds=time.perf_counter() - t0, n_ordinates=self.M,
-            k_history=out.k_history, n_sweeps=self._sweep_count - sweeps0)
+            k_history=out.k_history, n_sweeps=self._sweep_count - sweeps0,
+            source_error_history=out.errors)
 
 
 def sn_effective_kinetics(forward_solver, forward, adjoint_solver, adjoint, kinetics, *,

@@ -320,7 +320,10 @@ print(diffusion)
 
 importance = core.steady(method="diffusion", adjoint=True)
 sp3 = core.steady(method="sp3", device="gpu")
+sn = core.steady(method="sn", transport=garnet.SN(n_polar=2, n_azi=12))
 ```
+
+The defaults (`tol_k=1e-7`, `tol_source=1e-6`) leave k within about 0.1 pcm of the converged value.
 
 On a `TriReactor`, `method` can be `diffusion`, `sp1`, `sp3`, `sp5`, `sp7`,
 `sdp1`, `sdp2`, `sdp3`, `sn` (discrete ordinates, settings in
@@ -330,9 +333,16 @@ class (`run()` was removed). A method a model does not support raises
 `garnet.Unsupported` naming the reason; the
 [capability tables](_generated/capabilities.md) list them.
 
-The adjoint uses plain power iteration, and its tolerances are scaled by
+Diffusion, SP_N and SDP_N shift the eigenvalue iteration by themselves where the cross
+sections have upscatter, as the 11-group HP-MR data do: about 10 outer iterations for 100 to
+300, and 5 to 6 times faster on a GPU at refine 8. The shift needs more memory; on a GPU it
+is cut to what is free. `eigen=garnet.EigenControl(shift=None)` turns it off, and other
+fields set the Anderson depth, the CMFD and single precision
+([model reference](model_api.md#running)). `result.wielandt_shift` tells what ran.
+
+Without the shift, the adjoint uses plain power iteration, and its tolerances are scaled by
 `1 − ρ̂` (the estimated dominance ratio) so that they bound the error rather
-than the last step. It therefore takes more outer iterations than the
+than the last step. It then takes more outer iterations than the
 Anderson-accelerated forward solve. Every SP_N/SDP_N solve applies the coupled
 Marshak vacuum condition by default, on Cartesian, r-z and triangular grids
 (`"sp3"` and `"sdp1"` are the unified U-form solvers since 2026-12-15). See the
@@ -1025,9 +1035,9 @@ accepts either one delayed spectrum or one per precursor family (S_N and
 for prompt production and delayed precursor emission separately. See the
 [kinetics API](model_api.md) for the spectrum convention and an example.
 Construction controls such as the Neumann preconditioner degree go in
-`solver_kwargs={"precond_degree": 1}`; tolerance and time-integration controls
-go directly to `steady` or `transient`. Steady `MeshModel` runs use this split
-too. `result.raw` retains the underlying solver result and its telemetry.
+`solver_kwargs={"precond_degree": 1}`; tolerances go directly to `steady` or `transient`, the
+eigenvalue iteration in `eigen=EigenControl(...)`, the S_N and 2D/1D settings in `transport=` and
+the time integration in `time=TimeControl(...)`. `MeshModel` uses this split too. `result.raw` retains the underlying solver result and its telemetry.
 
 Steady forward results expose `material_summary` rows (`name`,
 `volume_fraction`, `fission_fraction`) and `power_density(total_power=...)`.
@@ -1198,6 +1208,9 @@ MeshModel(mesh, scale=1.0)
 
 ReactorResult
   .model / .power_density(total_power=...) / .cell_volumes / .material_summary / .raw
+  .active / .materials / .material_map / .mix_material / .mix_weight / .geometry
+  .k_history / .source_error_history / .timings / .precision / .wielandt_shift
+  .basic_results(...) / .moments() / .angular_moments() / .to_vtk(path) / .to_pyvista()
   .solver_kwargs / .effective_kinetics(adjoint) / .pin_powers(...) / .power_at(points)
   .homogenize(regions, transport_correction=...) / .region_flux(regions)
 

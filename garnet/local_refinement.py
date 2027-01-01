@@ -17,6 +17,8 @@ from copy import copy
 
 import numpy as np
 
+from .capabilities import Unsupported
+
 #: 2**8 = 256 cells per edge: beyond it, a typing error rather than a mesh
 MAX_LEVELS = 8
 
@@ -213,9 +215,18 @@ def selected_cells(where, cells, materials, material_map, mix_material, mix_weig
     return out
 
 
+def _refuse_sph(model):
+    """SPH factors reproduce the reference on the mesh of their fit only, and a mesh model has
+    no place for the boundary factors: until 2027-01-01 refine() dropped those silently."""
+    if model._sph_corrected:
+        raise Unsupported("this model is SPH-corrected (sph()): its factors belong to its own mesh. "
+                          "Refine the uncorrected model and fit the factors there")
+
+
 def refine_model(model, where, levels, axial):
     """:meth:`garnet.Model.refine`."""
     from .model import MeshModel
+    _refuse_sph(model)
     from .stencil import normalize_bc
     levels = checked_levels(levels)
     if model.ndim == 1:
@@ -280,6 +291,7 @@ def refine_triangular(reactor, where, levels, axial, finer=None):
     """:meth:`garnet.TriReactor.refine`; with ``finer(level)``, the reactor on
     the lattice cut 2**level times, the parts take their composition there
     (:meth:`garnet.HexLattice.refine`)."""
+    _refuse_sph(reactor)
     from .model import MeshModel
     from .stencil import BC_PERIODIC, normalize_tri_bc
     levels = checked_levels(levels)
@@ -327,6 +339,7 @@ def refine_triangular(reactor, where, levels, axial, finer=None):
                     field[own] = values[tuple(at.T)]
     out = MeshModel(mesh)
     out._materials, out._drum_rims = materials, rims
+    out.lattice_pitch = reactor.lattice_pitch
     out._cellmat, out._mix_material, out._mix_weight = fields
     out._kinetics = reactor.kinetics
     limit = reactor.axial_diffusion_limit

@@ -78,6 +78,7 @@ class TriSN2D1DResult:
     cmfd_failures: int
     n_ordinates: int
     timings: dict
+    source_error_history: list = None
 
 
 AXIAL_ORDER = {"diffusion": 0, "sp3": 1, "sdp1": 1, "sp5": 2, "sdp2": 2}
@@ -1504,4 +1505,4 @@ class TriSN2D1DSolver:
             k_history=[float(x) for x in out.k_history], n_sweeps=p._sweep_count - sweeps0,
             solve_seconds=time.perf_counter() - t0, transport_residual=float(engine.residual),
             negative_source_cells=engine.negative, cmfd_failures=engine.failures,
-            n_ordinates=p.M, timings=engine.timing)
+            n_ordinates=p.M, timings=engine.timing, source_error_history=out.errors)

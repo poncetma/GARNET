@@ -982,6 +982,7 @@ class MeshResult:
     device: str = "cpu (numpy)"
     inner_iterations: int = 0
     k_history: list = None
+    source_error_history: list = None
 
 
 def _build_ell(face_i, face_j, n):
@@ -1934,4 +1935,5 @@ class UnstructuredDiffusionSolver:
             k_eff=out.k, flux=np.array([asnumpy(p) for p in engine.phi]),
             converged=out.converged, outer_iterations=out.outers,
             solve_seconds=time.perf_counter() - t0, device=self.device,
-            inner_iterations=engine.inner_iterations, k_history=out.k_history)
+            inner_iterations=engine.inner_iterations, k_history=out.k_history,
+            source_error_history=out.errors)
