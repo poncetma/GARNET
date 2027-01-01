@@ -124,8 +124,9 @@ def test_langenbuch_default_keeps_the_corner_reflector():
     assert int((~q.active).sum()) == 4 * 2 * 2 * 20
 
 
-@pytest.mark.parametrize("geometry", ["published", "former"])
-def test_hpmr_export_and_garnet_pose_the_same_core(geometry, tmp_path, monkeypatch):
+@pytest.mark.parametrize("geometry, data", [("published", "prepared"), ("former", "prepared"),
+                                            ("former", "library")])
+def test_hpmr_export_and_garnet_pose_the_same_core(geometry, data, tmp_path, monkeypatch):
     """Every cell of tools/export_femffusion.py's GARNET core has the cross
     sections written for its hexagon and plane, read back from hpmr.xml. Broken on purpose:
     the published map with the former materials (2026-12-30 to 31) has a
@@ -139,8 +140,8 @@ def test_hpmr_export_and_garnet_pose_the_same_core(geometry, tmp_path, monkeypat
     from assess_garnet_vs_femffusion import _hex_index_of_cells
 
     from garnet.benchmarks.hpmr import CENTRAL, DRUM_BE, DRUM_OUTSIDE_AREA_FRACTION
-    core = ff.hpmr_core(2, 10, geometry)
-    ff.export_hpmr(str(tmp_path), n_planes=10, dollars=0.0, geometry=geometry)
+    core = ff.hpmr_core(2, 10, geometry, data=data)
+    ff.export_hpmr(str(tmp_path), n_planes=10, dollars=0.0, geometry=geometry, data=data)
     mixes = {int(m.get("id")): m for m in ET.parse(tmp_path / "hpmr.xml").getroot().iter("mix")}
     assert len(mixes) == 550
 
@@ -161,10 +162,32 @@ def test_hpmr_export_and_garnet_pose_the_same_core(geometry, tmp_path, monkeypat
     assert len(checked) == 550
     # the two geometries differ where they should
     air, drum = core.materials[CENTRAL], core.materials[DRUM_BE]
-    plain = ff.hpmr_endfb8_builtin(three_d=True, geometry=geometry)[DRUM_BE]
+    plain = ff.hpmr_endfb8_builtin(three_d=True, geometry=geometry,
+                                   prepared=data == "prepared")[DRUM_BE]
     share = 1.0 - drum.sigma_a[0] / plain.sigma_a[0]
     if geometry == "published":
         assert air.diffusion.min() > 20.0
         assert share == pytest.approx(DRUM_OUTSIDE_AREA_FRACTION, abs=0.01)
     else:
         assert air.diffusion.max() < 10.0 and share == 0.0
+
+
+def test_the_hpmr_of_the_november_report_is_repeated(monkeypatch):
+    """Former geometry with the library's own data gives the k of the November 2026 report
+    (cpu-hpmr-wf-r2z30.json); with the prepared data k is 864 pcm lower."""
+    import json
+    import sys
+    from pathlib import Path
+
+    from garnet import TriDiffusionEigenSolver
+    root = Path(__file__).resolve().parents[2]
+    monkeypatch.syspath_prepend(str(root / "tools"))
+    monkeypatch.delitem(sys.modules, "export_femffusion", raising=False)
+    import export_femffusion as ff
+    record = next((root / "vv/verification/code-to-code/garnet-vs-femffusion/data/perf").glob(
+        "*/cpu-hpmr-wf-r2z30.json"))
+    p = ff.hpmr_core(2, 30, "former", data="library")
+    r = TriDiffusionEigenSolver(p.grid, p.materials, p.material_map, active=p.active, bc=p.bc,
+                                mask_bc=p.mask_bc).solve(tol_k=1e-7, tol_source=1e-6, wielandt_shift=0.05)
+    assert r.converged
+    assert r.k_eff == pytest.approx(json.loads(record.read_text())["k"], abs=2e-7)

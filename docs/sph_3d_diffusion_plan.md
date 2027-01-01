@@ -1,7 +1,6 @@
 # Plan: 3-D SPH-corrected diffusion with axial diffusion limits, HP-MR
 
-Status 2026-12-31: decisions made, **low priority**: starts only when the rest of the code development is
-in, matured and tested, and on the maintainer's word.
+Status 2027-01-01: decisions made, **priority** (maintainer; low priority until then), not started.
 
 **Question:** does SPH-corrected 3-D diffusion with the axial limit recover S_N's integral and
 differential drum worth, power distribution, and global and local transients on the HP-MR?
@@ -50,4 +49,4 @@ differential drum worth, power distribution, and global and local transients on 
 - Targets as above for the time being.
 - Reference: pin-resolved S_N, not the homogenized core.
 - One turning drum is part of the first round.
-- Low priority, after the other developments are in and tested.
+- Priority since 2027-01-01; before that, low priority until the other developments were in and tested.

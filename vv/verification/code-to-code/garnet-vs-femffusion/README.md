@@ -1,7 +1,7 @@
 # GARNET versus FEMFFUSION: time to accuracy
 
 The primary artifact is [garnet-vs-femffusion.pdf](garnet-vs-femffusion.pdf)
-(November 2026, 18 pages). It times GARNET against FEMFFUSION on the same
+(November 2026, the published HP-MR added in January 2027). It times GARNET against FEMFFUSION on the same
 multigroup diffusion problems, solved to the same accuracy: IAEA-3D, the 3-D
 Langenbuch core at t = 0, the 11-group hex-homogenized HP-MR, and a +0.5 $
 insertion in the HP-MR. Both codes run on one core of an AMD EPYC 7742 node;
@@ -17,9 +17,11 @@ FEMFFUSION references in `data/reference/` are also used by
 make PYTHON=python    # figures, tables and PDF from data/ (no recomputation)
 ```
 
-The HP-MR of this report is the core until 30 December 2026: repeat its runs with
-`--geometry former`. `--geometry published` (the default since) poses the published
-core, air in the centre and around the drums, to both codes.
+The HP-MR of this report is the core until 30 December 2026, with the cross sections
+until 16 December: repeat its runs with `--geometry former --data library`. The
+defaults since, `--geometry published --data prepared`, pose the published core (air in
+the centre and around the drums) to both codes; the section "The published HP-MR" has
+its results (31 December 2026, `data/published/`).
 
 Runs: `tools/export_femffusion.py`, `tools/run_femffusion.py`,
 `tools/assess_garnet_vs_femffusion.py`; records with provenance in

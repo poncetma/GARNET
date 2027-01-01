@@ -1,7 +1,7 @@
 """Pose the hex-homogenized 3-D HP-MR to FEMFFUSION, for the GARNET vs FEMFFUSION report.
 
     PYTHONPATH=. python tools/export_femffusion.py OUT_DIR [--dollars 0.5]
-        [--geometry published|former]
+        [--geometry published|former] [--data prepared|library]
 
 ``--geometry published`` (default): the core as ANL describes it, with air in the central
 cell over the full height, the air around the drums mixed into the drum hexagons by
@@ -11,6 +11,10 @@ reflectors), which the report of November 2026 uses. FEMFFUSION takes one diffus
 coefficient per material, so the axial diffusion limits of GARNET's published 3-D core
 (garnet.benchmarks.hpmr.hpmr_axial_diffusion_limit) have no counterpart: the
 comparison solves plain diffusion in both codes.
+
+``--data prepared`` (default): net absorption and the out-scatter transport correction,
+GARNET's HP-MR data since 16 December 2026. ``library``: the library's own absorption and
+D. The report's runs of November 2026 are ``--geometry former --data library``.
 
 Writes, into OUT_DIR:
 
@@ -141,24 +145,25 @@ def plane_materials(rows, mats, n_planes):
 BENCHMARK_DRUM_FRACTION = 0.0
 
 
-def hpmr_materials(drum_fraction=BENCHMARK_DRUM_FRACTION, geometry="published"):
+def hpmr_materials(drum_fraction=BENCHMARK_DRUM_FRACTION, geometry="published", data="prepared"):
     """11-group 3-D material list (MATERIAL_NAMES_3D order) of a core whose drum
     hexagons are one material: the drum body with ``drum_fraction`` of B4C and,
     in the published geometry, the air around the drum."""
-    mats = hpmr_endfb8_builtin(three_d=True, geometry=geometry)
+    mats = hpmr_endfb8_builtin(three_d=True, geometry=geometry, prepared=data == "prepared")
     outside = DRUM_OUTSIDE_AREA_FRACTION if geometry == "published" else 0.0
     if drum_fraction or outside:
         mats[DRUM_BE] = smeared_drum_material(mats, drum_fraction, outside=outside)
     return mats
 
 
-def hpmr_core(refine, nz, geometry="published", drum_fraction=BENCHMARK_DRUM_FRACTION):
+def hpmr_core(refine, nz, geometry="published", drum_fraction=BENCHMARK_DRUM_FRACTION,
+              data="prepared"):
     """GARNET's side of the comparison: :func:`garnet.benchmarks.hpmr_core.hpmr_problem` with
     the materials of :func:`hpmr_materials`. Its ``axial_diffusion_limit`` is not
     for this comparison (see the module docstring)."""
     # absorber="smeared" paints each drum hexagon as one material, the DRUM_BE slot
     core = hpmr_problem(refine, nz, data="endfb8", absorber="smeared", geometry=geometry)
-    core.materials = hpmr_materials(drum_fraction, geometry)
+    core.materials = hpmr_materials(drum_fraction, geometry, data)
     return core
 
 
@@ -184,13 +189,14 @@ def _prm(entries):
     return "".join(f"set {key:<24s}= {value}\n" for key, value in entries)
 
 
-def export_hpmr(out, n_planes=10, dollars=0.5, ramp=2.0, geometry="published"):
+def export_hpmr(out, n_planes=10, dollars=0.5, ramp=2.0, geometry="published",
+                data="prepared"):
     os.makedirs(out, exist_ok=True)
     out = os.path.abspath(out)
     rows = hpmr_rows()
     n_hex = sum(len(r) for r in rows)
     n_nodes, n_quads = write_hex_msh(rows, PITCH, os.path.join(out, "hpmr.msh"))
-    mats = hpmr_materials(geometry=geometry)
+    mats = hpmr_materials(geometry=geometry, data=data)
     kinetics = hpmr_benchmark_kinetics()
     per_cell = plane_materials(rows, mats, n_planes)
     write_material_xml(per_cell, os.path.join(out, "hpmr.xml"), kinetics=kinetics)
@@ -215,7 +221,7 @@ def export_hpmr(out, n_planes=10, dollars=0.5, ramp=2.0, geometry="published"):
     with open(os.path.join(out, "hpmr.prm"), "w") as fh:
         fh.write("# Hex-homogenized 3-D HP-MR, written by tools/export_femffusion.py\n")
         fh.write(_prm(steady))
-    layout = dict(geometry=geometry, pitch=PITCH, n_planes=n_planes, height=TOTAL_HEIGHT, n_hex=n_hex,
+    layout = dict(geometry=geometry, data=data, pitch=PITCH, n_planes=n_planes, height=TOTAL_HEIGHT, n_hex=n_hex,
                   n_nodes=n_nodes, n_quads=n_quads,
                   rows=[[[R, C, kind] for R, C, kind in row] for row in rows],
                   drum_fraction=BENCHMARK_DRUM_FRACTION,
@@ -254,10 +260,12 @@ def main():
                         help="external reactivity at the end of the ramp, $ (0: no transient)")
     parser.add_argument("--ramp", type=float, default=2.0, help="ramp duration, s")
     parser.add_argument("--geometry", choices=("published", "former"), default="published")
+    parser.add_argument("--data", choices=("prepared", "library"), default="prepared",
+                        help="cross sections (November 2026: library)")
     args = parser.parse_args()
     if args.planes % 10:
         parser.error("--planes must be a multiple of 10 (20 cm axial reflectors)")
-    layout = export_hpmr(args.out, args.planes, args.dollars, args.ramp, args.geometry)
+    layout = export_hpmr(args.out, args.planes, args.dollars, args.ramp, args.geometry, args.data)
     print(json.dumps({k: v for k, v in layout.items() if k != "rows"}, indent=1))
 
 

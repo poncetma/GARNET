@@ -18,8 +18,12 @@ and runs \code{femffusion.exe -t}.
 \paragraph{2. HP-MR input for \ffn{}.}
 \begin{verbatim}
 PYTHONPATH=. python tools/export_femffusion.py \
-    /data/scratch/shared/poncet_m/garnet-femffusion-perf/inputs/hpmr-v2
+    /data/scratch/shared/poncet_m/garnet-femffusion-perf/inputs/hpmr-v2 \
+    --geometry former --data library
 \end{verbatim}
+The two options give the core and the cross sections of November 2026, for
+\code{tools/assess\_garnet\_vs\_femffusion.py} too; they were the only ones then. The
+defaults since give the published core of Section~\ref{sec:published}.
 The output is the hexagonal mesh, the XML materials (kinetics included), the
 steady \code{.prm} and the transient \code{.prm} with its final-state XML. The
 steady runs used \code{hpmr-v1}, written before the kinetics moved into the

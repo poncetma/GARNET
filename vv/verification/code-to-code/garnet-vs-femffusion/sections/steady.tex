@@ -170,3 +170,29 @@ targets; grey: below the reference's uncertainty (hollow markers sit there).}
 \caption{HP-MR, hex-homogenized, 11 groups, as Figure~\ref{fig:iaea}.}
 \label{fig:hpmr}
 \end{figure}
+
+\subsection{The published HP-MR}
+\label{sec:published}
+
+The HP-MR above is \garnet's core of November 2026: graphite in the central cell,
+beryllium drum hexagons without the air around the drums, and the library's cross
+sections as they are. On 31~December 2026 both codes also solved the published core of
+ANL: air in the central cell over the full height, the air around the drums mixed into
+their hexagons by area (11\%), heat pipes in the upper reflector, and cross sections with
+net absorption and an out-scatter transport correction. The drums are withdrawn, and
+neither code limits the diffusion coefficient in the air.
+
+\begin{table}[h]
+\tablefile{published}
+\caption{Published HP-MR, steady, 11 groups, against \ffn's run of degree 5.}
+\label{tab:published}
+\end{table}
+
+\garnet's finest mesh and \ffn's run of degree 5 agree to 22~pcm and 0.25\% in every
+node. This core is harder for both codes than the former one, where the finest \ffn{}
+runs lay within 0.6~pcm: here $k$ still rises by 4 to 10~pcm from the next coarser \ffn{}
+runs to degree 5, so part of the 22~pcm is \ffn's own mesh error. The air, with a diffusion
+coefficient far above its neighbours', is the obvious difference, but was not tested
+separately. The runs compare the solutions, not the speed: each was made once, with
+\ffn's generalized Davidson solver and \garnet's power iteration, and no time to
+accuracy is given.

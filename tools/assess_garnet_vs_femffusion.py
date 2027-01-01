@@ -79,7 +79,7 @@ def _power_weight(m):
 
 # --- problems -------------------------------------------------------------
 
-def build(case, mesh, nz, geometry="published"):
+def build(case, mesh, nz, geometry="published", data="prepared"):
     """Solver inputs plus the node map: (problem dict, node_of_cell, node layout)."""
     if case == "iaea3d":
         # FEMFFUSION's own rod layout (build_iaea defaults to the
@@ -97,7 +97,7 @@ def build(case, mesh, nz, geometry="published"):
     if case.startswith("hpmr3d"):
         if nz % FF_PLANES:
             raise SystemExit("--nz must be a multiple of 10")
-        p = ff.hpmr_core(mesh, nz, geometry)
+        p = ff.hpmr_core(mesh, nz, geometry, data=data)
         prob = dict(grid=p.grid, materials=p.materials,
                     material_map=p.material_map,
                     active=p.active, bc=p.bc, mask_bc=p.mask_bc,
@@ -398,6 +398,8 @@ def main():
     parser.add_argument("--nz", type=int, default=20, help="HP-MR axial layers")
     parser.add_argument("--geometry", choices=("published", "former"), default="published",
                         help="HP-MR geometry, as in export_femffusion.py (November 2026: former)")
+    parser.add_argument("--data", choices=("prepared", "library"), default="prepared",
+                        help="HP-MR cross sections, as in export_femffusion.py (November 2026: library)")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--tol-k", type=float, default=1e-8)
@@ -440,7 +442,7 @@ def main():
 
     wall0 = time.perf_counter()
     t0 = time.perf_counter()
-    prob, layout = build(args.case, args.mesh, args.nz, args.geometry)
+    prob, layout = build(args.case, args.mesh, args.nz, args.geometry, args.data)
     build_seconds = time.perf_counter() - t0
     G = prob["materials"][0].n_groups
     cells = int(np.count_nonzero(prob["active"])) if prob["active"] is not None \

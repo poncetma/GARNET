@@ -483,6 +483,28 @@ def write_reference_table():
         fh.write("\n".join(lines) + "\n")
 
 
+def write_published_table():
+    """The published HP-MR (31 December 2026): both codes against FEMFFUSION's FE5 run."""
+    runs = [json.load(open(f)) for f in glob.glob(os.path.join(HERE, "data", "published", "*.json"))]
+    ref = next(r for r in runs if r["mesh"].get("degree") == 5)
+    lines = ["\\begin{tabular}{llrrrr}", "\\hline",
+             "Code & Mesh & Unknowns & $k$ & $\\Delta k$ (pcm) & Largest node-power difference \\\\",
+             "\\hline"]
+    for r in sorted(runs, key=lambda r: ("refine" in r["mesh"], r["mesh"]["unknowns"])):
+        m, score = r["mesh"], score_steady(r, ref)
+        assert r["converged"], m
+        code = "\\garnet" if "refine" in m else "\\ffn"
+        mesh = (f"$r={m['refine']}$, $n_z={m['nz']}$" if "refine" in m else
+                f"FE{m['degree']} $r={m['refinements']}$")
+        unknowns = f"{m['unknowns']:,}".replace(",", "{,}")
+        rest = ("reference & reference" if r is ref else
+                f"${score['dk_pcm']:+.1f}$ & {100 * score['power_max']:.2f}\\%")
+        lines.append(f"{code}{{}} & {mesh} & {unknowns} & {r['k']:.6f} & {rest} \\\\")
+    lines += ["\\hline", "\\end{tabular}"]
+    with open(os.path.join(HERE, "tables", "published.tex"), "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
 def main():
     summary = {}
     for case in CASES:
@@ -509,6 +531,7 @@ def main():
     write_ratio_table(summary)
     write_reference_table()
     write_wielandt_table()
+    write_published_table()
     os.makedirs(os.path.join(HERE, "data"), exist_ok=True)
     with open(os.path.join(HERE, "data", "summary.json"), "w") as fh:
         json.dump(summary, fh, indent=1, default=float)

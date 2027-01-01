@@ -240,7 +240,8 @@ def hpmr_feedback(n_materials: int, target_pcm_per_K: float = -2.5,
                            expansion=expansion)
 
 
-def hpmr_endfb8_builtin(three_d: bool = False, geometry: str = DEFAULT_GEOMETRY):
+def hpmr_endfb8_builtin(three_d: bool = False, geometry: str = DEFAULT_GEOMETRY,
+                        prepared: bool = True):
     """The real 11-group ENDF/B-8 core material list, self-contained.
 
     Flat-flux volume homogenization of the pin lattice into the fuel assembly
@@ -253,6 +254,10 @@ def hpmr_endfb8_builtin(three_d: bool = False, geometry: str = DEFAULT_GEOMETRY)
     placeholders carry no ``kappa_fission``, so the power density silently
     falls back to nu-weighting and the temperature shape is tilted by the
     local spectrum.
+
+    ``prepared=False`` returns the library's own absorption and D without the
+    preparation below, as before 2026-12-16: only to repeat older results (on the
+    former 3-D core, drums withdrawn, k is about 860 pcm higher at refine 2).
 
     The data are prepared for diffusion (since 2026-12-16, the defaults of
     :func:`~garnet.griffin_xs.volume_homogenize` and
@@ -280,11 +285,12 @@ def hpmr_endfb8_builtin(three_d: bool = False, geometry: str = DEFAULT_GEOMETRY)
     from .hpmr_assembly import PIN_XS_IDS, pin_materials_builtin
 
     lib = dict(zip(PIN_XS_IDS, pin_materials_builtin()))
+    raw = {} if prepared else dict(transport_correction=None, absorption="library")
     fuel = volume_homogenize(lib, _ASSEMBLY_VOLUME_FRACTIONS,
-                             chi_from=_XS_FUEL_COMPACT, name="hpmr-fuel-asm")
+                             chi_from=_XS_FUEL_COMPACT, name="hpmr-fuel-asm", **raw)
     if fuel.kappa_fission is None:                       # pragma: no cover
         raise RuntimeError("homogenized fuel lost its kappaFission")
-    return hpmr_materials_builtin(fuel, three_d=three_d, geometry=geometry)
+    return hpmr_materials_builtin(fuel, three_d=three_d, geometry=geometry, **raw)
 
 
 #: Fallback 11-group boundaries in eV, high to low, used ONLY when no library
