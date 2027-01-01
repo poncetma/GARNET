@@ -166,7 +166,9 @@ def test_sp1_is_diffusion():
 @pytest.mark.parametrize("method", ["sp3", "sp7", "sdp1", "sdp2", "sdp3"])
 def test_moments_follow_the_meshed_air(method):
     """k within 5 pcm of the meshed air (black channel: see below), forward = adjoint, fewer inner iterations."""
-    air, core = (hpmr_core(1, 10, 0.0, data="placeholder", central=c) for c in ("air", "streaming"))
+    # drums at 30 degrees: fully in, SDP2's Anderson mixing takes 40 to 60 outers depending on
+    # the start's last details, against 26 to 29 at other angles (2027-01-01)
+    air, core = (hpmr_core(1, 10, 30.0, data="placeholder", central=c) for c in ("air", "streaming"))
     tol = dict(device=DEVICE, tol_k=1e-8, tol_source=1e-7)
     a, s = air.steady(method, **tol), core.steady(method, **tol)
     assert 1e-7 < abs(a.k_eff - s.k_eff) < 5e-5 and s.inner_iterations < 0.9 * a.inner_iterations

@@ -425,6 +425,15 @@ The work plan and its rationale are in
 
 ### Changed
 
+- **S_N and 2D/1D on a CPU take much less memory, same answers:** (1) the DSA's 3-D diffusion solves use CG with a
+  multigrid preconditioner above 20,000 cells, and elsewhere an LU in a symmetric ordering with half the fill: ``dsa_solver="auto"``, ``"lu"`` or
+  ``"amg"`` on ``TriSNTransportSolver`` and ``TriSN2D1DSolver`` (without pyamg: LU). Those factors were most of the memory of a fine 3-D mesh,
+  and reading them most of 2D/1D's time there. (2) The level sweep stores each distinct corner block once (cells of one
+  material and orientation share it; the sweep is the same to the last bit), and its levels share one scratch.
+- **Less memory in transients and after every solve, same results:** the Krylov vectors of the implicit diffusion, SP_N
+  and SDP_N steps hold the cells of the core only (37 % of the array on the 3-D HP-MR); a transient frees its steady solver before the
+  first step; and no solver outlives its solve until a garbage collection (a reference loop in the shared eigenvalue
+  driver, every method). Peak of a BDF2 transient on the 3-D HP-MR: diffusion -41 %, SP3 -43 %.
 - **The Wielandt shift is automatic in diffusion, SP_N and SDP_N:** `solve(wielandt_shift="auto")`, the
   default, takes 0.3 where the cross sections have upscatter and the plain power iteration elsewhere, with
   moving fuel, with `cmfd=` and where its vectors do not fit on the GPU. Same eigenpair: on the 11-group HP-MR

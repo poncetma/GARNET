@@ -50,7 +50,7 @@ from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnde
 from ._mesh_layers import LayeredMesh
 from ._mesh_sweep import LevelSweep
 from .backend import asnumpy, get_backend, resolve_device
-from .linalg import amg_cycles
+from .linalg import AMG_CELLS, checked_dsa_solver, diffusion_accelerator
 from .materials import Material
 from .mesh import Mesh, MeshGrid
 from .sn import (DEFAULT_N_POLAR, DEFAULT_N_POLAR_PRISMS, SNResult, _cmfd_power,
@@ -249,10 +249,8 @@ class MeshSNTransportSolver:
         if unknown:
             raise ValueError("mesh S_N boundary faces are 'vacuum' or 'reflective', not "
                              + ", ".join(unknown))
-        if dsa_solver not in ("auto", "lu", "amg"):
-            raise ValueError("dsa_solver must be 'auto', 'lu' or 'amg'")
-        if dsa_solver == "auto":
-            large = grid.centroid.shape[1] == 3 and grid.n_cells > 3000
+        if checked_dsa_solver(dsa_solver) == "auto":
+            large = grid.centroid.shape[1] == 3 and grid.n_cells > AMG_CELLS
             dsa_solver = "amg" if large and find_spec("pyamg") else "lu"
         self.dsa_solver = dsa_solver
         if engine not in (None, "lu", "levels"):
@@ -660,7 +658,7 @@ class MeshSNTransportSolver:
         if self._dsa[g] is None:
             weight = self._diffusion_weight(g)
             A = self._cell_matrix(g, weight, np.zeros_like(weight), self._vacuum_weight(g))
-            self._dsa[g] = splu(A).solve if self.dsa_solver == "lu" else amg_cycles(A.tocsr())
+            self._dsa[g] = diffusion_accelerator(A, self.dsa_solver, fixed=True)
         return self._dsa[g]
 
     def _cmfd_matrix(self, g, phi, J, Jb, sign=1.0):

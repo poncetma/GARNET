@@ -65,6 +65,7 @@ from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnde
                             StoppingTest, coarse_tolerance, inner_floor)
 from .backend import asnumpy, get_backend, resolve_device
 from .capabilities import Unsupported, refuse
+from .linalg import checked_dsa_solver, diffusion_accelerator
 from .materials import Material
 from .sn import (DEFAULT_N_POLAR, DEFAULT_N_POLAR_PRISMS, SNResult,
                  _cmfd_power, quadrature_2d, quadrature_3d)
@@ -115,6 +116,13 @@ class _CornerWork(NamedTuple):
     interface_source: object
     matrix_products: object
     corner_flux: object
+
+
+class _SharedBlocks(NamedTuple):
+    """One level's corner-block inverses where many cells share a block: the
+    distinct blocks (of every level) and the one of each cell of this level."""
+    blocks: object
+    index: object
 
 
 class _LazyBufs(dict):
@@ -535,6 +543,11 @@ class TriSNTransportSolver:
     cmfd_coarse_backend : "auto" (host up to
                     :data:`garnet._coarse_cmfd.HOST_MAX_CELLS` coarse
                     cells, else the device), "host" or "device".
+    dsa_solver    : the DSA's diffusion solves on a CPU: "lu" (exact), "amg" (CG
+                    with multigrid; needs pyamg) or "auto" (amg on prisms above
+                    20,000 cells, whose LU fills in and becomes most of the
+                    memory and time). Changes the cost, not the answer. The GPU
+                    solves them by CG.
     level_cache   : SCB on prisms, levels engine: keep every group's corner-block
                     inverses ("all", default) or only the group being swept
                     ("group"; one table refilled in place on a group switch, so
@@ -625,7 +638,7 @@ class TriSNTransportSolver:
                  outer_acceleration: str = "cmfd", max_inner: int = 800,
                  engine: str | None = None, device: str = "auto",
                  lu_cache: str = "all",
-                 dsa_rtol: float = 1e-4, dsa_maxiter: int = 100,
+                 dsa_rtol: float = 1e-4, dsa_maxiter: int = 100, dsa_solver: str = "auto",
                  cmfd_solver: str = "lu", sigma_t_shift=None,
                  graphs: bool = True, scattering_order: int = 0,
                  adjoint: bool = False, cmfd_aggregate: int | None = None,
@@ -756,6 +769,7 @@ class TriSNTransportSolver:
         # assumed -- and note that what capture *forbids* used to cost more than
         # it saved on large problems (see _run_levels).
         self.graphs = bool(graphs)
+        self.dsa_solver = checked_dsa_solver(dsa_solver)
         self.dsa_rtol = dsa_rtol            # device DSA solve: loose tol + capped
         self.dsa_maxiter = dsa_maxiter      # iters (a preconditioner, not exact)
         self.cmfd_solver = cmfd_solver      # CMFD solve: "lu" or "mg" (O(N), 3D)
@@ -1469,6 +1483,7 @@ class TriSNTransportSolver:
         self._level_by_direction = level_by_direction      # fused sweep (_fused_sweep)
         self._w_xp = xp.asarray(self.w)
         self._lv_group = {}
+        self._lv_classes = self._lv_index = None
         self._graphs = {}
         self.graphs_active = None
         self._graph_error = None
@@ -1584,11 +1599,17 @@ class TriSNTransportSolver:
                                  xp.asarray(sidx.astype(np.int32)),
                                  xp.asarray(nbr_f[p].astype(np.int32)),
                                  xp.asarray(coef[p])))
-        self._bufs["work"] = [
-            _CornerWork(xp.zeros((n, nco, width)), xp.zeros((n, nco)), xp.zeros(n),
-                        xp.zeros((n, nco)), self._reduce_buf((n, nco, nco)),
-                        xp.zeros((n, nco)))
-            for n in (b - a for a, b in spans)]
+        self._bufs["work"] = self._level_work(spans, nco, width)
+
+    def _level_work(self, spans, corners, inflows):
+        """The corner sweep's scratch arrays per level: views of one buffer of the
+        widest level, since a level's scratch is dead once its flux is stored."""
+        xp, sizes = self.xp, [b - a for a, b in spans]
+        shapes = ((corners, inflows), (corners,), (), (corners,), (corners, corners), (corners,))
+        widest = max(sizes, default=0)
+        whole = [self._reduce_buf((widest, *s)) if i == 4 else xp.zeros((widest, *s))
+                 for i, s in enumerate(shapes)]              # 4: empty with the fused kernels
+        return [_CornerWork(*(w[:n] for w in whole)) for n in sizes]
 
     def _sweep_3d(self, g, src_flat):
         """One isotropic-source sweep on the prism mesh: phi = sum_m w_m psi_m,
@@ -1690,6 +1711,7 @@ class TriSNTransportSolver:
         i32 = np.int32
         self._w_xp = xp.asarray(self.w)
         self._lv_group = {}
+        self._lv_classes = self._lv_index = None
         self._graphs = {}
         self.graphs_active = None                # None until a GPU sweep runs
         self._graph_error = None                 # reason capture fell back, if any
@@ -1745,11 +1767,7 @@ class TriSNTransportSolver:
                                            xp.asarray(nbr_f[p].astype(i32)),
                                            xp.asarray(coef[p])))
                 self._levels = lv
-                self._bufs["work"] = [
-                    _CornerWork(xp.zeros((n, 3, 2)), xp.zeros((n, 3)), xp.zeros(n),
-                                xp.zeros((n, 3)), self._reduce_buf((n, 3, 3)),
-                                xp.zeros((n, 3)))
-                    for n in (b - a for a, b in spans)]
+                self._bufs["work"] = self._level_work(spans, 3, 2)
             else:
                 pidx = direction_indices * N + cell_indices
                 off = (np.arange(M) * N)[:, None, None]
@@ -1803,6 +1821,8 @@ class TriSNTransportSolver:
             denom = (self.st[g].reshape(-1)[None, :] * self._measure
                      + self._lv_out).reshape(-1)
             out = [xp.asarray(denom[asnumpy(lev.angular_indices)]) for lev in self._levels]
+        elif self._block_classes() is not None:
+            out = self._shared_level_tables(g)
         elif self.is3d:
             if self.level_cache == "group":
                 if getattr(self, "_lv_resident", None) == g:
@@ -1812,36 +1832,68 @@ class TriSNTransportSolver:
             if self.level_cache == "group":
                 self._lv_resident = g
         else:
-            d = self._scb
-            K = d["K"]
-            dzf = self.dz if self.is3d else 1.0              # lateral face area x dz
-            h2 = (self.h / 2.0) * dzf
-            hi = (self.h / (2.0 * np.sqrt(3.0))) * dzf
-            A3 = (self.area / 3.0) * dzf                     # corner sub-volume
-            ax_out = (np.abs(self.xi) * (self.area / 3.0)    # axial cap outflow
-                      if self.is3d else np.zeros(M))
-            st_c = self.st[g].reshape(-1)[d["ac"]]
-            oi = (self.mu[:, None, None, None] * d["int_n"][None, ..., 0]
-                  + self.eta[:, None, None, None] * d["int_n"][None, ..., 1])
-            wloc = d["int_w"] - np.arange(K)[:, None, None] * 3   # (K, 3, 2)
-            rK = np.arange(K)
-            Binv = np.empty((M, K, 3, 3))
-            for m in range(M):
-                B = np.zeros((K, 3, 3))
-                diag = (st_c[:, None] * A3
-                        + (np.maximum(self._lv_oe[m], 0.0) * h2).sum(2)
-                        + (oi[m] * hi * 0.5).sum(2) + ax_out[m])   # (K, 3)
-                B[:, np.arange(3), np.arange(3)] = diag
-                for lc in range(3):
-                    for f in range(2):
-                        B[rK, lc, wloc[:, lc, f]] += oi[m, :, lc, f] * hi * 0.5
-                if self._corner:
-                    self._mean_faces(B, oi[m] * hi, wloc, np)
-                Binv[m] = np.linalg.inv(B)
-            Binv = Binv.reshape(M * K, 3, 3)
+            Binv = np.linalg.inv(self._planar_blocks(g)).reshape(M * self._scb["K"], 3, 3)
             out = [xp.asarray(Binv[asnumpy(lev.angular_cell_indices)]) for lev in self._levels]
         self._lv_group[g] = out
         return out
+
+    def _planar_blocks(self, g, cells=None):
+        """The 3x3 corner blocks (M, K, 3, 3) of group g on a plane (``cells``: of these only)."""
+        d, pick = self._scb, (slice(None) if cells is None else cells)
+        h2, hi = self.h / 2.0, self.h / (2.0 * np.sqrt(3.0))
+        st_c = self.st[g].reshape(-1)[d["ac"]][pick]
+        K, int_n = st_c.size, d["int_n"][pick]
+        wloc = (d["int_w"] - np.arange(d["K"])[:, None, None] * 3)[pick]      # (K, 3, 2)
+        rK, B = np.arange(K), np.zeros((self.M, K, 3, 3))
+        for m in range(self.M):
+            oi = self.mu[m] * int_n[..., 0] + self.eta[m] * int_n[..., 1]
+            diag = (st_c[:, None] * (self.area / 3.0)
+                    + (np.maximum(self._lv_oe[m][pick], 0.0) * h2).sum(2)
+                    + (oi * hi * 0.5).sum(2))
+            B[m][:, np.arange(3), np.arange(3)] = diag
+            for lc in range(3):
+                for f in range(2):
+                    B[m][rK, lc, wloc[:, lc, f]] += oi[:, lc, f] * hi * 0.5
+            if self._corner:
+                self._mean_faces(B[m], oi * hi, wloc, np)
+        return B
+
+    def _block_classes(self):
+        """(representative cells, class of every cell) on a CPU, or None to store a block per cell.
+
+        A corner block follows from the cell's orientation and total cross section, so cells of
+        one material share theirs: a few distinct blocks per ordinate in place of hundreds of
+        thousands, and they stay in the cache. Kept per cell on a GPU, whose captured graphs
+        and fused sweep are built for that, and where most cells differ."""
+        if self.xp is not np or self._fused_reduce:
+            return None
+        if self._lv_classes is None:
+            d = self._scb
+            K = d["K"]
+            own = d["int_w"] - np.arange(K)[:, None, None] * d.get("nc", 3)
+            keys = np.concatenate([self.st.reshape(self.G, -1)[:, d["ac"]].T, d["int_n"].reshape(K, -1),
+                                   d["ext_n"].reshape(K, -1), own.reshape(K, -1)], axis=1)
+            keys = np.ascontiguousarray(keys + 0.0)          # no negative zeros
+            _, first, which = np.unique(keys.view(np.dtype((np.void, keys.strides[0]))).ravel(),
+                                        return_index=True, return_inverse=True)
+            self._lv_classes = (first, which.reshape(-1)) if 2 * first.size <= K else False
+            self._lv_index = None
+        return self._lv_classes or None
+
+    def _shared_level_tables(self, g):
+        cells, which = self._block_classes()
+        K, nc = self._scb["K"], self._scb.get("nc", 3)
+        if self._lv_index is None:                           # the same for every group
+            self._lv_index = []
+            for level in self._levels:
+                m, k = np.divmod(level.angular_cell_indices, K)
+                self._lv_index.append((m * cells.size + which[k]).astype(np.int32))
+        if self.is3d:
+            blocks = self._scb3d_blocks_vec(g, np.arange(self.M), cells)
+        else:
+            blocks = self._planar_blocks(g, cells)
+        inverses = np.linalg.inv(blocks).reshape(-1, nc, nc)
+        return [_SharedBlocks(inverses, index) for index in self._lv_index]
 
     def _refresh_lv_tables(self):
         """Recompute every cached group's sweep tables after a material update,
@@ -1850,6 +1902,11 @@ class TriSNTransportSolver:
         materials, so the geometric part is cached per level once: the step
         outflow sums, or the SCB corner blocks without collision; the corner
         blocks are then inverted on the backend in closed form."""
+        if self.scheme == "scb":
+            self._lv_classes = None                          # the cross sections may have moved
+            if self.xp is np and not self._fused_reduce:
+                self._lv_group = {}                          # no graph holds these: rebuilt on use
+                self._lv_resident = None
         if not self._lv_group:
             return
         xp, M = self.xp, self.M
@@ -1987,6 +2044,10 @@ class TriSNTransportSolver:
                 kernels.batched_matvec(xp, work.corner_flux, inverse_corner_block,
                                       work.corner_rhs)
             else:
+                if isinstance(inverse_corner_block, _SharedBlocks):
+                    inverse_corner_block = np.take(
+                        inverse_corner_block.blocks, inverse_corner_block.index, axis=0,
+                        out=work.matrix_products, mode="clip")      # "raise" buffers ``out``
                 xp.multiply(inverse_corner_block, work.corner_rhs[:, None, :],
                             out=work.matrix_products)
                 xp.sum(work.matrix_products, axis=2, out=work.corner_flux)
@@ -2176,16 +2237,21 @@ class TriSNTransportSolver:
         else:
             buf.set(np.ascontiguousarray(values))
 
-    def _make_diff_solver(self, A_host, symmetric):
+    def _make_diff_solver(self, A_host, symmetric, three_d=None):
         """Return a callable ``solve(b) -> x`` for the assembled diffusion
-        operator, on the solver's backend. NumPy: an exact sparse LU (scipy
-        ``factorized``, cheap reused back-solves). CuPy: the operator is moved
+        operator, on the solver's backend. NumPy: ``dsa_solver``, a sparse LU or
+        multigrid CG (:func:`garnet.linalg.diffusion_accelerator`; ``three_d``:
+        2D/1D's planes coupled along z count as 3-D). CuPy: the operator is moved
         to the device once and solved iteratively -- Jacobi-preconditioned CG
         when ``symmetric`` (the DSA operator), else BiCGStab (the non-symmetric
         CMFD drift operator). On CuPy ``b`` and the returned ``x`` are device
         arrays, so the caller's iteration never leaves the GPU."""
         if self.xp is np:
-            return factorized(A_host.tocsc())
+            if not symmetric:
+                return factorized(A_host.tocsc())
+            return diffusion_accelerator(
+                A_host, getattr(self, "dsa_solver", "auto"), cells=np.count_nonzero(self._act_flat),
+                three_d=getattr(self, "is3d", False) if three_d is None else three_d)
         xp = self.xp
         import cupyx.scipy.sparse as csp
         from .linalg import pcg, bicgstab
@@ -4043,9 +4109,9 @@ class TriSNTransportSolver:
                 B[:, cc, (cc + 3) % 6] += c_ax[cc]
         return B
 
-    def _scb3d_blocks_vec(self, g, ms):
+    def _scb3d_blocks_vec(self, g, ms, cells=None):
         """``_scb3d_blocks`` for a batch of ordinates ``ms`` at once, on the
-        backend: (len(ms), K, nc, nc)."""
+        backend: (len(ms), K, nc, nc); ``cells``: of these only."""
         xp = self.xp
         d = self._scb
         K, nco = d["K"], d["nc"]
@@ -4056,7 +4122,11 @@ class TriSNTransportSolver:
                 wloc=(d["int_w"] - rK[:, None, None] * nco), ax_sign=xp.asarray(d["ax_sign"]))
         dv = self._scb_dev
         h2, hi, Acap, Vc = self._scb3d_geometry()
-        st_c = xp.asarray(self.st[g].reshape(-1)[d["ac"]])
+        st_c = self.st[g].reshape(-1)[d["ac"]]
+        if cells is not None:
+            K, st_c = len(cells), st_c[cells]
+            dv = {**dv, **{name: dv[name][cells] for name in ("ext_n", "int_n", "wloc")}}
+        st_c = xp.asarray(st_c)
         mu, eta, xi = (xp.asarray(a[ms]) for a in (self.mu, self.eta, self.xi))
         oe = mu[:, None, None, None] * dv["ext_n"][None, ..., 0] \
             + eta[:, None, None, None] * dv["ext_n"][None, ..., 1]      # (mc,K,nc,2)

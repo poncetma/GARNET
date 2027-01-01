@@ -46,7 +46,7 @@ from .grid import Grid
 from . import kernels
 from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnderson,
                             StoppingTest, WielandtShift, coarse_tolerance, inner_floor)
-from .linalg import (FGMRESWorkspace, bicgstab, fgmres, get_linear_solver,
+from .linalg import (CoreVectors, FGMRESWorkspace, bicgstab, core_cells, fgmres, get_linear_solver,
                      gmres, neumann_preconditioner, pcg)
 from .materials import Material
 from .mesh import Mesh, MeshGrid, MeshGroupOperator
@@ -369,22 +369,8 @@ class _ShiftedMultigroupSystem:
         self.inner_iterations = 0
         self.workspace = None
         # FGMRES keeps the cells of the core only: outside, the states are zero
-        self.cells = _core_cells(solver)
-
-    def _pack(self, values, out=None):
-        """One group's state on the cells FGMRES keeps."""
-        if self.cells is None:
-            return values
-        return self.xp.take(values.reshape(*values.shape[:-len(self.solver.grid.shape)], -1),
-                            self.cells, axis=-1)
-
-    def _unpack(self, values):
-        if self.cells is None:
-            return values
-        shape = self.solver.grid.shape
-        out = self.xp.zeros((*values.shape[:-1], int(np.prod(shape))), dtype=values.dtype)
-        out[..., self.cells] = values
-        return out.reshape(*values.shape[:-1], *shape)
+        self.vectors = CoreVectors(self.xp, solver.grid.shape, core_cells(solver.active, self.xp))
+        self._pack, self._unpack = self.vectors.pack, self.vectors.unpack
 
     # -- couplings ------------------------------------------------------------
     def _phis(self, X):
@@ -495,17 +481,8 @@ class _ShiftedMultigroupSystem:
                          rtol=rtol, restart=self.restart, maxiter=self.maxiter,
                          raise_on_fail=False, workspace=self.workspace)
         # X is the workspace's: the next solve needs it
-        return [X[g].copy() if self.cells is None else self._unpack(X[g])
+        return [X[g].copy() if self.vectors.cells is None else self._unpack(X[g])
                 for g in range(self.groups)], n_mg
-
-
-def _core_cells(solver):
-    """Flat indices of the active cells where they are fewer than nine in ten, else None."""
-    active = solver.active
-    if active is None:
-        return None
-    cells = solver.xp.flatnonzero(active)
-    return cells if cells.size < 0.9 * active.size else None
 
 
 def _as_dtype(xp, value, dtype):
@@ -876,7 +853,7 @@ class _PowerIterationSolver:
             return AUTO_WIELANDT_SHIFT, dict(options, restart=restart)
         pool = self.xp.get_default_memory_pool()
         free = self.xp.cuda.Device().mem_info[0] + pool.free_bytes()
-        cells = _core_cells(self)
+        cells = core_cells(self.active, self.xp)
         state = sum(int(s.nbytes) for s in self._initial_state())
         if cells is not None:
             state *= int(cells.size) / self.active.size
@@ -1059,7 +1036,8 @@ class _PowerIterationSolver:
             state = self._initial_state()
         if self.active is not None:
             # nothing outside the core couples to it, but the start would linger there
-            state = [s * self.active for s in state]
+            inside = self.xp.asarray(self.active)          # a host mask on a GPU, too
+            state = [s * inside for s in state]
         engine = _DiffusionEigenEngine(
             self, state, adjoint, cmfd=cm,
             shifted_options=None if wielandt_shift is None else dict(multigroup_kwargs or {}))

@@ -104,6 +104,7 @@ def test_the_shifted_solves_vectors_must_fit_on_a_gpu(states_free, restart):
     xp = SimpleNamespace(get_default_memory_pool=lambda: SimpleNamespace(
         free_bytes=lambda: states_free * size - states_free * size // 2),
         cuda=SimpleNamespace(Device=lambda: device))
+    xp.asarray = np.asarray
     solver = SimpleNamespace(xp=xp, _initial_state=lambda: state, active=None)
     shift, options = _PowerIterationSolver._auto_shift(solver, None)
     if restart is None:
@@ -140,7 +141,7 @@ def test_the_vectors_hold_the_cores_cells_only(method, adjoint, monkeypatch):
     monkeypatch.setattr(FGMRESWorkspace, "like", classmethod(spy))
     tol = dict(device="cpu", adjoint=adjoint, tol_k=1e-11, tol_source=1e-10)
     packed = core.steady(method, **tol)
-    monkeypatch.setattr(module, "_core_cells", lambda solver: None)
+    monkeypatch.setattr(module, "core_cells", lambda *args: None)
     whole = core.steady(method, **tol)
     assert shapes[0][-1] == active.sum() and shapes[-1][-3:] == grid.shape
     assert packed.k_eff == pytest.approx(whole.k_eff, abs=1e-10)

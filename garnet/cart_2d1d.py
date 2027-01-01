@@ -152,7 +152,7 @@ class CartesianPlanes:
     def __init__(self, shape, hx, hy, st, ss_self, nsf, chi, scatter, *, n_polar=3,
                  n_azi=12, device="auto", acceleration="dsa", max_inner=800,
                  cmfd_solver="lu", dsa_rtol=1e-4, dsa_maxiter=100, fused=None,
-                 radial_bc="vacuum"):
+                 radial_bc="vacuum", dsa_solver="auto"):
         nx, ny, nz = shape
         self.nx, self.ny, self.nz = nx, ny, nz
         self.hx, self.hy = float(hx), float(hy)
@@ -165,6 +165,7 @@ class CartesianPlanes:
         self.acceleration, self.max_inner = acceleration, int(max_inner)
         self.cmfd_solver = cmfd_solver
         self.dsa_rtol, self.dsa_maxiter = dsa_rtol, dsa_maxiter
+        self.dsa_solver = dsa_solver
         self._refl = _radial_reflection(radial_bc)
         self.reflective = any(self._refl.values())
         self.radial_bc = ((("reflective" if self._refl["x0"] else "vacuum"),
@@ -678,7 +679,7 @@ class CartSN2D1DSolver(TriSN2D1DSolver):
             n_polar=kw["n_polar"], n_azi=kw["n_azi"], device=kw["device"],
             acceleration=kw["acceleration"], max_inner=kw["max_inner"],
             cmfd_solver=kw["cmfd_solver"], dsa_rtol=kw["dsa_rtol"],
-            dsa_maxiter=kw["dsa_maxiter"],
+            dsa_maxiter=kw["dsa_maxiter"], dsa_solver=kw["dsa_solver"],
             fused=None if kw["device"] != "cpu" and kw["sweep"] != "wavefront" else False,
             radial_bc=getattr(self, "radial_bc", "vacuum"))
 

@@ -107,6 +107,7 @@ from .backend import asnumpy, get_backend, resolve_device
 from .capabilities import Unsupported
 from .linalg import gmres as gmres_dev
 from .grid import Grid
+from .linalg import diffusion_accelerator
 from .materials import Material
 from .ldfe import mirror_maps
 from .stencil import harmonic_mean, normalize_bc
@@ -1259,7 +1260,7 @@ class SNTransportSolver:
         convergence checks (each is a sync). Mirrors
         ``tri_sn._make_diff_solver``, which already did this."""
         if self.xp is np or not self.dsa_on_device:
-            return factorized(A_host.tocsc())
+            return diffusion_accelerator(A_host, "lu")
         xp = self.xp
         import cupyx.scipy.sparse as csp
 

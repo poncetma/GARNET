@@ -493,6 +493,8 @@ class TriSN2D1DSolver:
                       level-sweep implementation (levels engine only;
                       :mod:`garnet._fused_sweep`).
 
+    dsa_solver      : the DSA's 3-D diffusion solves on a CPU, "lu", "amg" or "auto"
+                      (default: amg above 20,000 cells), as for the planar solver.
     scb_form        : "corner" (default) or "cell", the form of SCB on the
                       planes (:class:`~garnet.tri_sn.TriSNTransportSolver`).
                       With "corner" the axial leakage too is that of every
@@ -528,7 +530,7 @@ class TriSN2D1DSolver:
                  cmfd_coarse_backend: str = "auto",
                  mix_material=None, mix_weight=None, lu_cache: str = "all",
                  graphs: bool = True, quadrature_check: str = "raise",
-                 dsa_rtol: float = 1e-4, dsa_maxiter: int = 100):
+                 dsa_rtol: float = 1e-4, dsa_maxiter: int = 100, dsa_solver: str = "auto"):
         self._check_grid(grid)
         device = resolve_device(device, cpu_only=engine == "lu")
         self._axial_bc = axial_bc
@@ -670,7 +672,7 @@ class TriSN2D1DSolver:
                  device=device, lu_cache=lu_cache, cmfd_solver=cmfd_solver,
                  graphs=graphs, scattering_order=scattering_order,
                  quadrature_check=quadrature_check, dsa_rtol=dsa_rtol,
-                 dsa_maxiter=dsa_maxiter, sweep=sweep))
+                 dsa_maxiter=dsa_maxiter, sweep=sweep, dsa_solver=dsa_solver))
         corner = (getattr(self.planar, "scheme", None) == "scb"       # not Cartesian planes
                   and self.planar.scb_form == "corner")
         if corner and self.inner == "si":           # lagged coupling
@@ -1056,14 +1058,15 @@ class TriSN2D1DSolver:
     def _dsa3d_factor(self, g):
         """DSA for the coupled within-group operator I - T (Sigma_s,gg - L_z):
         the planar DSA diffusion operator plus the axial leakage operator --
-        fine-mesh 3D diffusion on the stacked cells. Exact LU on the host,
+        fine-mesh 3D diffusion on the stacked cells. ``dsa_solver`` on the host,
         capped PCG on the device (symmetric for uniform layers)."""
         if self._dsa3d[g] is None:
             p = self.planar
             F = p._dsa_matrix(g)
             if self.axial_coupling == "implicit":
                 F = F + self._axial_matrix(g)
-            self._dsa3d[g] = p._make_diff_solver(F.tocsr(), symmetric=True)
+            self._dsa3d[g] = p._make_diff_solver(
+                F.tocsr(), symmetric=True, three_d=self.axial_coupling == "implicit")
         return self._dsa3d[g]
 
     def _neighbour_coupling(self, g, xp):

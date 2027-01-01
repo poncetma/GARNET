@@ -817,6 +817,10 @@ class _SDPNStepAdapter:
             # tighter, as in the steady solver: 98 sweeps (2027-01-01)
             if st.solver._default_linsolve:
                 linsolve = gmres
+                if rtol <= 1e-12:
+                    # _step_inner_floor's clamp: GMRES stops right at it, and W / Fx = 88
+                    # times that kept the amplitude error at 8e-10 for tol_step 1e-10
+                    rtol = 3e-13
             else:
                 rtol = max(0.1 * rtol, 1e-12)
         phi0 = [phi0_of(state[g]) for g in range(G)]

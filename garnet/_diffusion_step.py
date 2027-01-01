@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import kernels
-from .linalg import FGMRESWorkspace, fgmres
+from .linalg import CoreVectors, FGMRESWorkspace, core_cells
 from .multigroup import (AdjointCoarseCorrectionPreconditioner,
                          EnergyGroupGaussSeidelPreconditioner,
                          MultigroupStepOperator)
@@ -63,7 +63,7 @@ class MonolithicDiffusionStep:
     ROUNDING = 4.0
 
     def __init__(self, operators, fields, emission_weights, k0, *, rhs_weight,
-                 group_batch, options, precond_degree, drift=None, run=None):
+                 group_batch, options, precond_degree, drift=None, run=None, active=None):
         self.run = self if run is None else run     # lives as long as the run: warns once
         self.options = options
         # Moving precursors: drift(S) -> per-group D(S) - D(0), the delayed
@@ -72,6 +72,8 @@ class MonolithicDiffusionStep:
         # blocks remain the preconditioner.
         self.drift = drift
         self.rhs_weight = rhs_weight
+        self.active = active                # the core's cells: the Krylov vectors hold no others
+        self.vectors = None
         self.block = MultigroupStepOperator(
             operators, fields.sigma_s, fields.nu_sigma_f, emission_weights, k0,
             rhs_weight=rhs_weight, group_batch=group_batch)
@@ -95,9 +97,12 @@ class MonolithicDiffusionStep:
                                 _warn_of_step_rounding)
         options = self.options
         maxiter = int(options.get("maxiter", 300))
-        if workspace is None:
-            workspace = FGMRESWorkspace.like(
-                flux, restart=int(options.get("restart", 30)), operator_out=True)
+        restart = int(options.get("restart", 30))
+        if self.vectors is None:
+            self.vectors = CoreVectors(self.block.xp, flux.shape[1:],
+                                       core_cells(self.active, self.block.xp))
+        if not self.vectors.fits(workspace, flux, restart):
+            workspace = self.vectors.workspace(flux, restart, operator_out=True)
         rhs = self.block.fixed_rhs(history_weights, carried_flux, delayed_sources)
         self.preconditioner.reset_stats()
         preconditioner = self.preconditioner
@@ -116,14 +121,12 @@ class MonolithicDiffusionStep:
             _warn_of_step_rounding(self.run, flux.dtype, product, float(xp.linalg.norm(rhs)),
                                    0.0 if t is None else t)
         try:
-            solved, iterations = fgmres(
+            solved, iterations = self.vectors.fgmres(
                 self.block.apply if self.drift is None else self._apply_with_drift,
-                rhs, flux, self.block.inv_diag, self.block.xp,
-                precond=preconditioner,
+                rhs, flux, self.block.inv_diag, precond=preconditioner,
                 rtol=float(options.get("rtol", max(0.1 * tolerance, 1e-12))),
                 atol=max(float(options.get("atol", 0.0)), rounding),
-                restart=int(options.get("restart", 30)),
-                maxiter=maxiter, workspace=workspace)
+                restart=restart, maxiter=maxiter, workspace=workspace)
         except RuntimeError as error:
             at = "" if t is None else f" at t={t:g} s"
             raise StepNotConverged(f"time step{at}: {error}{_single_precision_hint(flux.dtype)}",

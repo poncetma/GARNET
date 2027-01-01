@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import copy
 import time
+import types
 import warnings
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -1471,6 +1472,9 @@ class TransientSolver:
             return float(xp.sum(src if vol_w is None else src * vol_w))
 
         fields = eig.fields
+        # the steady solver's operators are not needed again; the run's own marker
+        # remembers that a step has warned of its rounding
+        eig, run = None, types.SimpleNamespace()
         scalar = self.dtype.type
 
         beta, inverse_velocity_dt = map_kinetic_fields(fields, kin, dt_step, self.dtype)
@@ -2018,7 +2022,7 @@ class TransientSolver:
                             ops, fields, fission_emission_weights, k0,
                             rhs_weight=rhs_weight, group_batch=batch,
                             options=mg_kw, precond_degree=self.precond_degree,
-                            drift=drift_linear if drift_now else None, run=eig)
+                            drift=drift_linear if drift_now else None, run=run, active=self.active)
                     phi_stack = batch["phi"] if batch is not None else xp.stack(phi)
                     endpoint = monolithic_step.solve(
                         phi_stack, carried_flux, time_history_weight, delayed_sources,

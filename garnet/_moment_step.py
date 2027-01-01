@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .linalg import FGMRESWorkspace, fgmres
+from .linalg import CoreVectors, core_cells
 
 OPTIONS = {"scatter_sweeps", "inner_rtol", "inner_maxiter", "rtol", "restart", "maxiter",
            "coarse_correction"}
@@ -153,8 +153,10 @@ def solve_moment_step(t, adapter, source, options, *, tol_step, fixed_total, amp
     system, xp, st = MomentStepSystem(adapter, source, options), adapter.xp, adapter.stepper
     U, b = xp.stack(list(st._U)), system.rhs()
     restart, maxiter = int(options.get("restart", 20)), int(options.get("maxiter", 300))
-    if workspace is None or workspace.restart != restart or workspace.x.shape != U.shape:
-        workspace = FGMRESWorkspace.like(U, restart=restart)
+    active = getattr(st.solver, "active", None)
+    vectors = CoreVectors(xp, st.solver.grid.shape, core_cells(active, xp))
+    if not vectors.fits(workspace, U, restart):
+        workspace = vectors.workspace(U, restart)
     if options.get("coarse_correction", True):
         system.set_mode(U)
     rtol, floor = float(options.get("rtol", max(0.1 * tol_step, 1e-12))), 1e-14
@@ -168,9 +170,9 @@ def solve_moment_step(t, adapter, source, options, *, tol_step, fixed_total, amp
     _warn_of_step_rounding(st, U.dtype, product, size, t)
     while True:
         try:
-            x, n = fgmres(system.apply, b, U, None, xp, rtol=rtol, atol=rounding,
-                          maxiter=max(maxiter - total, 1), precond=system.precondition,
-                          restart=restart, workspace=workspace)
+            x, n = vectors.fgmres(system.apply, b, U, None, rtol=rtol, atol=rounding,
+                                  maxiter=max(maxiter - total, 1), precond=system.precondition,
+                                  restart=restart, workspace=workspace)
         except RuntimeError as error:
             raise StepNotConverged(f"time step at t={t:g} s: {error}"
                                    f"{_single_precision_hint(U.dtype)}", t=t,

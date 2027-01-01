@@ -79,6 +79,7 @@ _PLANAR_DEFAULTS = dict(n_polar=3, n_azi=12, scheme="scb", acceleration="dsa",
                         max_inner=800, engine=None, device="auto", lu_cache="all",
                         cmfd_solver="lu", graphs=True, scattering_order=0,
                         quadrature_check="raise", dsa_rtol=1e-4, dsa_maxiter=100,
+                        dsa_solver="auto",
                         sweep="auto", scb_form=None)
 
 
@@ -279,7 +280,7 @@ class _Engine2D1D:
                 self._dsa[g] = False
             else:
                 F = p._dsa_matrix(g) + self.s2d._axial_matrix(g)
-                self._dsa[g] = p._make_diff_solver(F.tocsr(), symmetric=True)
+                self._dsa[g] = p._make_diff_solver(F.tocsr(), symmetric=True, three_d=True)
         return self._dsa[g] or None
 
     # ---- the step CMFD ------------------------------------------------------------

@@ -1007,6 +1007,62 @@ def _fgmres_workspace_solve(apply_A, b, x0, xp, M, *, rtol, atol,
     return x, iteration_count
 
 
+def core_cells(active, xp, share=0.9):
+    """Flat indices of the active cells where they are fewer than ``share`` of the array,
+    else None: :class:`CoreVectors` then keeps whole arrays."""
+    if active is None:
+        return None
+    cells = xp.flatnonzero(xp.asarray(active))
+    return cells if cells.size < share * active.size else None
+
+
+class CoreVectors:
+    """Krylov vectors on the cells of the core only.
+
+    The stored vectors are most of what a multigroup FGMRES takes, and a hexagonal core fills
+    less than half of its rhombic array. ``space`` is the grid's shape, the last axes of an
+    array; ``cells`` from :func:`core_cells`, None for whole arrays (then nothing is copied).
+    Values outside the core must be zero.
+    """
+
+    def __init__(self, xp, space, cells):
+        self.xp, self.space, self.cells = xp, tuple(space), cells
+        self._size = int(np.prod(self.space))
+
+    def pack(self, values):
+        if self.cells is None:
+            return values
+        lead = values.shape[:-len(self.space)]
+        return self.xp.take(values.reshape(*lead, self._size), self.cells, axis=-1)
+
+    def unpack(self, values):
+        if self.cells is None:
+            return values
+        out = self.xp.zeros((*values.shape[:-1], self._size), dtype=values.dtype)
+        out[..., self.cells] = values
+        return out.reshape(*values.shape[:-1], *self.space)
+
+    def workspace(self, template, restart, operator_out=False):
+        """A workspace for arrays like ``template``."""
+        return FGMRESWorkspace.like(self.pack(template), restart=restart,
+                                    operator_out=operator_out and self.cells is None)
+
+    def fits(self, workspace, template, restart):
+        shape = (template.shape if self.cells is None else
+                 (*template.shape[:-len(self.space)], int(self.cells.size)))
+        return workspace is not None and workspace.restart == restart and workspace.x.shape == shape
+
+    def fgmres(self, apply_A, b, x0, inv_diag, *, precond, **options):
+        """:func:`fgmres` with these vectors; ``apply_A`` and ``precond`` see whole arrays. The
+        solution is a whole array, the workspace's own where nothing is packed."""
+        if self.cells is None:
+            return fgmres(apply_A, b, x0, inv_diag, self.xp, precond=precond, **options)
+        x, iterations = fgmres(lambda v: self.pack(apply_A(self.unpack(v))), self.pack(b),
+                               self.pack(x0), None, self.xp,
+                               precond=lambda v: self.pack(precond(self.unpack(v))), **options)
+        return self.unpack(x), iterations
+
+
 def fgmres(apply_A, b, x0, inv_diag, xp, rtol=1e-6, atol=0.0,
            maxiter=5000, precond=None, restart=30, raise_on_fail=True,
            workspace=None, check_every=1):
@@ -1563,6 +1619,47 @@ def seeded_sa_solver(A, seed=AMG_SEED, **kwargs):
         return pyamg.smoothed_aggregation_solver(A, **kwargs)
     finally:
         np.random.set_state(state)
+
+
+#: 3-D diffusion operators with more cells than this get multigrid by default (``dsa_solver``): mesh
+#: S_N, and triangular S_N and 2D/1D, whose LU was still the faster at 13,200 prisms
+AMG_CELLS = 3000
+DSA_AMG_CELLS = 20_000
+
+
+def checked_dsa_solver(name):
+    if name not in ("auto", "lu", "amg"):
+        raise ValueError(f"dsa_solver must be 'auto', 'lu' or 'amg', got {name!r}")
+    return name
+
+
+def diffusion_accelerator(A, method="auto", *, three_d=False, cells=None, fixed=False):
+    """b -> x for a symmetric diffusion operator on the host that accelerates a transport
+    iteration: it changes the cost of a solve, not its answer.
+
+    ``"lu"``: exact, in the minimum-degree ordering of a symmetric matrix (half the fill of SuperLU's
+    default). In 3-D its fill and its solves grow much faster than the mesh: 2D/1D on the HP-MR held 2.4
+    of its 2.9 GB in them at refine 2 x 20 layers. ``"amg"``: CG with one multigrid cycle as its
+    preconditioner (:func:`amg_cycles`; needs pyamg) to a relative residual of 1e-2, which keeps the
+    sweeps of the exact solve. Two fixed cycles cost as much and took 6 % more sweeps on 13,200 cells
+    and 37 % more on 105,600 (2D/1D, HP-MR; 2027-01-01). ``"auto"``: amg for 3-D operators on more than
+    :data:`DSA_AMG_CELLS` ``cells``, else lu. ``fixed``: two cycles all the same, a linear operator for
+    plain GMRES."""
+    from importlib.util import find_spec
+
+    from scipy.sparse.linalg import splu
+    if checked_dsa_solver(method) == "auto":
+        size = A.shape[0] if cells is None else cells
+        method = "amg" if three_d and size > DSA_AMG_CELLS and find_spec("pyamg") else "lu"
+    if method == "amg":
+        A = A.tocsr()
+        if fixed:
+            return amg_cycles(A)
+        cycle, inverse = amg_cycles(A, cycles=1), 1.0 / A.diagonal()
+        return lambda b: pcg(A.__matmul__, b, np.zeros_like(b), inverse, np, rtol=1e-2, maxiter=60,
+                             precond=cycle, raise_on_fail=False)[0]
+    return splu(A.tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0,
+                options=dict(SymmetricMode=True)).solve
 
 
 def amg_cycles(A, cycles=2, damping=0.7):

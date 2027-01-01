@@ -44,6 +44,9 @@ class InnerTolerance:
     scale: float = 1.0
     with_k: bool = False
 
+    def tighten(self):
+        self.scale *= 0.1
+
     def __call__(self, error, dk, cap=None):
         cap = self.cap if cap is None else cap
         if self.with_k:
@@ -382,11 +385,10 @@ class EigenDriver:
                  max_outer=2000, verbose=False):
         self.engine, self.xp = engine, xp
         self.tolerance, self.stopping, self.mixing = tolerance, stopping, mixing
-        self.mixing.tighten = self._tighten
+        # the tolerance's method, not one of the driver's: that made the driver, its engine and
+        # the whole solver outlive a solve until a garbage collection
+        self.mixing.tighten = tolerance.tighten
         self.shift, self.max_outer, self.verbose = shift, max_outer, verbose
-
-    def _tighten(self):
-        self.tolerance.scale *= 0.1
 
     def _sweep(self, outer, source, total, k, dk, error):
         """One outer without its coarse correction: (raw source, its total, k,

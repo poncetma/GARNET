@@ -82,14 +82,14 @@ Abridged output (CPU):
 
 ```text
   k_eff       : 1.037526
-  status      : converged in 29 outer / 379 inner iterations, 0.04 s
+  status      : converged in 33 outer / 432 inner iterations, 0.13 s
   material           volume   fission
     reflector        42.9%      0.0%
     outer fuel       29.1%     53.9%
     inner fuel       24.9%     43.2%
     rodded fuel       3.1%      2.9%
 power peaking (5 cm cells): 1.376
-diffusion k = 1.037526, SP3 k = 1.038349 (+82.3 pcm), adjoint k = 1.037525
+diffusion k = 1.037526, SP3 k = 1.038349 (+82.3 pcm), adjoint k = 1.037526
 bank worth: 2093 pcm
   time span            : 0 -> 2 s, 100 steps (backward-euler), 4.09 s on cpu (numpy)
     trace     :    ▁▂▂▃▃▄▄▅▆▆▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇█
