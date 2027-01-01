@@ -43,6 +43,7 @@ from ._arguments import renamed_argument
 from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnderson,
                             StoppingTest, inner_floor)
 from .backend import asnumpy, device_name, get_backend, synchronize
+from .cavity import cavity_groups
 from .capabilities import Unsupported
 from .linalg import get_linear_solver, neumann_preconditioner, pcg
 from .stencil import _face_valid, face_alpha
@@ -1031,7 +1032,15 @@ class _MeshGroupOperator:
     factors. Unequal scalar factors produce a conservative nonsymmetric matrix.
     """
 
-    def __init__(self, xp, nbr, w_ell, diag):
+    def __init__(self, xp, nbr, w_ell, diag, cavity=None):
+        # cavity: (cells, own, rest) of garnet.cavity, the coupling of a streaming
+        # channel's walls with each other
+        self.cavity = None
+        if cavity is not None:
+            cells, own, rest = cavity
+            diag = diag.copy()
+            diag[cells] += own.astype(diag.dtype)
+            self.cavity = cells, rest.astype(diag.dtype)
         self.xp = xp
         self.nbr = nbr                # (K, n) int32 neighbour cell per slot
         self.w_ell = w_ell            # (K, n) coupling weight per slot (0 on padding)
@@ -1041,6 +1050,9 @@ class _MeshGroupOperator:
     def apply(self, phi, out=None):
         gathered = phi[self.nbr]                      # (K, n) neighbour flux
         result = self.diag * phi - (self.w_ell * gathered).sum(axis=0)
+        if self.cavity is not None:
+            cells, rest = self.cavity
+            result[cells] += rest.astype(phi.dtype, copy=False) @ phi[cells]
         if out is None:
             return result
         out[...] = result
@@ -1588,7 +1600,7 @@ class MeshGroupOperator:
 
     def __init__(self, xp, grid: MeshGrid, D, removal, bc=None, active=None,
                  mask_bc=None, bcf=None, symmetric=None, face_df=None,
-                 boundary_df=None, nonorthogonal_correction=None, axial_limit=None):
+                 boundary_df=None, nonorthogonal_correction=None, axial_limit=None, cavity=None):
         if active is not None:
             raise ValueError("mesh active masks are unsupported (a mesh has no inactive cells, "
                              "active=None); expose boundary faces explicitly")
@@ -1614,18 +1626,26 @@ class MeshGroupOperator:
             raise ValueError("nonorthogonal correction with unequal face discontinuity factors "
                              "is unsupported; use MeshGrid(..., nonorthogonal_correction=False) "
                              "for the conservative TPFA approximation")
+        walls = None
+        if cavity is not None:                         # one group of a garnet.cavity.StreamingCavity
+            if factors is not None and np.any(factors[:, 0] != factors[:, 1]):
+                raise ValueError("a streaming cavity does not combine with discontinuity factors")
+            walls = cavity.terms(xp, D_host)
+            D_host, r_host = cavity.taken_out(D_host, r_host)
         t = grid.group_terms(D_host, r_host, bcf, dtype, bc=bc, face_df=factors,
                              boundary_df=boundary_df, axial_limit=axial_limit)
         self.boundary_alpha = t.boundary_alpha
         self.boundary_weight = t.boundary_weight
         self._nbr = xp.asarray(grid.nbr.astype(np.int32))
-        self._tpfa = _MeshGroupOperator(xp, self._nbr, xp.asarray(t.w_ell), xp.asarray(t.diag))
+        self._tpfa = _MeshGroupOperator(xp, self._nbr, xp.asarray(t.w_ell), xp.asarray(t.diag), walls)
         self.tpfa_symmetric = t.w_ell_transpose is None
         self._tpfa.symmetric = self.tpfa_symmetric
         self._tpfa_transpose = (self._tpfa if self.tpfa_symmetric else _MeshGroupOperator(
             xp, self._nbr, xp.asarray(t.w_ell_transpose), self._tpfa.diag))
         noc = (grid.correction_terms(D_host, t.boundary_alpha, t.w_ell, axial_limit)
                if correct else None)
+        if cavity is not None:
+            cavity.check_correction(noc, grid.nbr)
         self._noc = (None if noc is None
                      else tuple(xp.asarray(a.astype(dtype)) for a in noc))
         self.symmetric = self.tpfa_symmetric and self._noc is None
@@ -1761,7 +1781,8 @@ class UnstructuredDiffusionSolver:
                  alpha_boundary=_VACUUM_ALPHA, device="auto",
                  precond_degree=0, dtype=np.float64, linear_solver=None,
                  nonorthogonal_correction=True, bcf=None, face_df=None,
-                 boundary_df=None, axial_diffusion_limit=None):
+                 boundary_df=None, axial_diffusion_limit=None, cavity=None):
+        # cavity: a garnet.cavity.StreamingCavity of an extruded mesh.
         # axial_diffusion_limit (3-D meshes): as garnet.tri.TriDiffusionEigenSolver's
         self.xp = xp = get_backend(device)
         self.device = device_name(xp)
@@ -1808,20 +1829,29 @@ class UnstructuredDiffusionSolver:
         nbr_dev = xp.asarray(grid.nbr.astype(np.int32))
         from .tri import checked_axial_limit
         limit = checked_axial_limit(axial_diffusion_limit, G, grid)
+        channels = cavity_groups(cavity, G, grid)
+        if cavity is not None and nonsymmetric:
+            raise ValueError("a streaming cavity does not combine with discontinuity factors")
         self.ops = []
         noc = []
         for g in range(G):
+            channel, walls = channels[g].get("cavity"), None
+            if channel is not None:
+                walls = channel.terms(xp, D[g])
+                D[g], removal[g] = channel.taken_out(D[g], removal[g])
             t = grid.group_terms(D[g], removal[g], None if bcf is None else bcf[g], dtype,
                                  face_df=self.face_df[g] if face_df is not None else None,
                                  boundary_df=self.boundary_df[g] if boundary_df is not None else None,
                                  axial_limit=None if limit is None else limit[g])
             self._b_alpha.append(t.boundary_alpha)
             self._b_weight.append(t.boundary_weight)
-            op = _MeshGroupOperator(xp, nbr_dev, xp.asarray(t.w_ell), xp.asarray(t.diag))
+            op = _MeshGroupOperator(xp, nbr_dev, xp.asarray(t.w_ell), xp.asarray(t.diag), walls)
             op.symmetric = t.w_ell_transpose is None
             self.ops.append(op)
             noc.append(grid.correction_terms(D[g], t.boundary_alpha, t.w_ell,
                                              None if limit is None else limit[g]))
+            if channel is not None:
+                channel.check_correction(noc[g], grid.nbr)
         self.preconds = [neumann_preconditioner(op.apply, op.inv_diag,
                                                  int(precond_degree))
                          for op in self.ops]

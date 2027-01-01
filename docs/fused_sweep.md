@@ -264,7 +264,20 @@ second solver of a script). Bytes on the GPU, six corners, corner form, P0,
 | sets of corner fluxes at the peak of the mixing (history of six) | 28 | 18 |
 
 Refine 16: about 96 GB at the third or fourth mixing before (the log: 96.2 GB
-allocated), about 30 GB now (computed; a GPU run is prepared, not done).
+allocated). Measured since, on a GH200 (memory of the device in use, 2026-12-31):
+
+| Pin-resolved core | Prisms | Memory (GB) | Solve (s) |
+|---|---|---|---|
+| refine 8, 20 layers, before / now, same k | 515,640 | 35.5 / 15.7 | 163 / 130 |
+| refine 8, 20 layers, 3 x 24 angles | 515,640 | 18.3 | 177 |
+| refine 16, 20 layers | 2,059,680 | 40.9 | 359 |
+| refine 16, 20 layers, 3 x 24 angles | 2,059,680 | 51.2 | 518 |
+| refine 16, 40 layers, `cmfd_coarsening=16`, `cmfd_coarsening_z=2` | 4,119,360 | 76.3 | 588 |
+
+With 40 layers or more and no such block size, the per-cell Wielandt CMFD adds its
+Krylov vectors, 2 x 60 fields of G values per active cell after a stall: the
+homogenized core at refine 12 with 60 layers (2,851,200 prisms) takes 89.6 GiB of 95.6, the
+largest that fits. It did not fit while the vectors covered the whole raster.
 
 - The prism level tables, work buffers and the source per corner are deferred,
   as in 2-D: `sweep="fused"` never builds them. The levels sweep refuses more

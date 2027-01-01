@@ -37,6 +37,7 @@ import functools
 import math
 import numbers
 import os
+import types
 import warnings
 from copy import copy, deepcopy
 from collections.abc import Mapping
@@ -903,6 +904,11 @@ class _NoInputsYet:
 
 class _CoupledModel:
     """Common thermal-coupling API for Cartesian and triangular models."""
+
+    def set_cavity(self, where, **options):
+        """An empty channel by free flight between its walls: 3-D :class:`TriReactor` only
+        (:meth:`TriReactor.set_cavity`); refused here."""
+        refuse(self, "diffusion", "cavity")
 
     def _drift_symmetry_faces(self):
         """Domain faces ("x_lo", ...) a precursor flow must not cross: none
@@ -1839,6 +1845,9 @@ class _CoupledModel:
         ``adf``, ``xs_update``, ...) raises, since its operators cannot carry
         it. Returns :class:`garnet.noise.NoiseResult`.
         """
+        if getattr(self, "cavity", None) is not None:
+            raise Unsupported("the noise solver has no streaming cavity: model.set_cavity(None) "
+                              "meshes the channel")
         if getattr(self, "axial_diffusion_limit", None) is not None:
             raise Unsupported("the noise solver has no axial_diffusion_limit, which this core "
                               "carries: set model.axial_diffusion_limit = None for its former "
@@ -2363,6 +2372,43 @@ class MeshModel:
         self._dim = self.mesh.coords.shape[1]
         self.axial_diffusion_limit = None       # as TriReactor's
         self._drum_rims = None                  # garnet.drum_mesh.DrumRims, if any
+        self.cavity, self._cavity_own = None, False     # :meth:`set_cavity`
+
+    def set_cavity(self, where, *, absorption=None) -> "MeshModel":
+        """As :meth:`TriReactor.set_cavity`, on an extruded mesh of equal layers (a refined 3-D
+        core, a core meshed along its drums): an empty channel by free flight between its walls
+        in :meth:`steady` and :meth:`transient` with diffusion. ``where`` is a material of the
+        model or its name, a mask of the cells, or None. Returns self."""
+        from .cavity import StreamingCavity, chosen_cells
+        from .mesh import MeshGrid
+        self._cavity_own = False
+        if where is None or isinstance(where, StreamingCavity):
+            if where is not None and where.shape != (self.mesh.n_cells,):
+                raise ValueError("the cavity belongs to another mesh")
+            self.cavity = where
+            return self
+        require(self, "diffusion", "cavity")
+        if self._dim != 3:
+            raise ValueError("a streaming cavity needs an extruded 3-D mesh (layers): a plane has no open ends")
+        mask = chosen_cells(where, (self.mesh.n_cells,), self._materials, self._cellmat)
+        if absorption is None:
+            self.cavity, self._cavity_own = self._cavity_from(mask), True
+        else:
+            self.cavity = StreamingCavity(MeshGrid(self.mesh), mask, absorption)
+        return self
+
+    def _cavity_from(self, mask):
+        from .cavity import model_cavity
+        from .mesh import MeshGrid
+        known = self.cavity
+        grid = types.SimpleNamespace(shape=(self.mesh.n_cells,)) if (
+            known is not None and np.array_equal(known.mask, mask)) else MeshGrid(self.mesh)
+        return model_cavity(grid, mask, self._materials, self._cellmat, self._mix_material,
+                            self._mix_weight, known=known)
+
+    def _diffusion_kwargs(self):
+        """What a diffusion solver takes from the core: :meth:`_limit_kwargs` and the cavity."""
+        return dict(self._limit_kwargs(), **({} if self.cavity is None else {"cavity": self.cavity}))
 
     def _index(self, material):
         checked_materials([material], groups=self._materials[0].n_groups)
@@ -2467,7 +2513,8 @@ class MeshModel:
         return _albedo(self._bc) if self._face_bc is None else self._face_bc
 
     def _boundary_line(self):
-        return self._bc_text or f"all faces: {self._bc}"
+        channel = "" if self.cavity is None else " | diffusion: free flight in a channel"
+        return (self._bc_text or f"all faces: {self._bc}") + channel
 
     @property
     def materials(self):
@@ -2486,6 +2533,8 @@ class MeshModel:
         out._cellmat = self._cellmat.copy()
         out._mix_material, out._mix_weight = _checked_mix(
             self._mix_material, self._mix_weight, (self.mesh.n_cells,), len(out._materials))
+        if self._cavity_own:                         # the new material's absorption
+            out.cavity = out._cavity_from(self.cavity.mask)
         return out
 
     def _geometry_line(self):
@@ -2570,7 +2619,7 @@ class MeshModel:
                 grid, self._materials, self._cellmat,
                 **solver_options(dict(mix_material=self._mix_material,
                                       mix_weight=self._mix_weight, device=device,
-                                      linear_solver="gmres", **self._limit_kwargs()), options))
+                                      linear_solver="gmres", **self._diffusion_kwargs()), options))
             res = solver.solve(tol_k=tol_k, tol_source=tol_source, adjoint=True, **solve_kw)
             return _keep(self._wrap_result(res, adjoint=True), solver, keep_solver,
                          solver_kwargs)
@@ -2586,7 +2635,7 @@ class MeshModel:
                 self._materials, self._cellmat, self._mix_material, self._mix_weight)
         solver = UnstructuredDiffusionSolver(self.mesh, solve_materials, solve_map,
             **solver_options(dict(alpha_boundary=self._boundary_law(), device=device,
-                                  **self._limit_kwargs()), solver_kwargs))
+                                  **self._diffusion_kwargs()), solver_kwargs))
         res = solver.solve(tol_k=tol_k, tol_source=tol_source, **solve_kw)
         out = ReactorResult(
             k_eff=res.k_eff, converged=res.converged, outer_iterations=res.outer_iterations,
@@ -2728,7 +2777,7 @@ class MeshModel:
                                                       group_operator=MeshGroupOperator,
                                                       eig_solver=MeshDiffusionEigenSolver,
                                                       linear_solver=linear_solver or "gmres",
-                                                      **self._limit_kwargs()),
+                                                      **self._diffusion_kwargs()),
                                                  options))
             initial = solver._unpack(at(0.0))[:4]
         own_step_solver = "step_solver" in solve_kwargs
@@ -2927,6 +2976,9 @@ class TriReactor(_CoupledModel):
         #: 2D/1D (garnet.tri.TriDiffusionEigenSolver, garnet.sn_2d1d.
         #: TriSN2D1DSolver); solver_kwargs takes precedence
         self.axial_diffusion_limit = None
+        #: a garnet.cavity.StreamingCavity: diffusion leaves its cells out, the
+        #: other methods mesh them (:meth:`set_cavity`)
+        self.cavity, self._cavity_own = None, False
         self.lattice_pitch = None                    # of a HexLattice (postprocess)
         self._thermal_config = None
 
@@ -2979,11 +3031,50 @@ class TriReactor(_CoupledModel):
         from .local_refinement import refine_triangular
         return refine_triangular(self, where, levels, axial)
 
+    def set_cavity(self, where, *, absorption=None) -> "TriReactor":
+        """Treat an empty channel of a 3-D core by free flight between its walls in
+        diffusion, instead of meshing it (:mod:`garnet.cavity`). Returns self.
+
+        ``where`` : the channel's cells: a material of the model (or its name), or a
+        mask of the grid's (or the plane's) shape. They run through all layers with one
+        convex cross section. A :class:`~garnet.cavity.StreamingCavity` is taken as
+        it is; None meshes the channel again.
+        ``absorption`` : (G,) in 1/cm on the neutrons' way. By default that of the
+        material in the channel, which :meth:`with_materials` then renews.
+
+        Every diffusion calculation of the model uses it: :meth:`steady` (also
+        adjoint), :meth:`transient`, :meth:`stepper`, quasi-static and coupled
+        runs. The channel's flux is 0 there. The other methods mesh the channel.
+        :meth:`refine` keeps the cavity. The noise solver and SPH-DF refuse it.
+        """
+        from .cavity import StreamingCavity
+        self._cavity_own = False
+        if where is None or isinstance(where, StreamingCavity):
+            if where is not None and where.shape != tuple(self.grid.shape):
+                raise ValueError("the cavity belongs to another grid")
+            self.cavity = where
+            return self
+        require(self, "diffusion", "cavity")            # a plane has no open ends
+        from .cavity import chosen_cells
+        mask = chosen_cells(where, self.grid.shape, self.materials, self.material_map, self.active)
+        if absorption is None:
+            self.cavity, self._cavity_own = self._cavity_from(mask), True
+        else:
+            self.cavity = StreamingCavity(self.grid, mask, absorption)
+        self.cavity.outside(self.active)               # its walls touch active cells only
+        return self
+
+    def _cavity_from(self, mask):
+        from .cavity import model_cavity
+        return model_cavity(self.grid, mask, self.materials, self.material_map, self.mix_material,
+                            self.mix_weight, known=self.cavity)
+
     def _boundary_line(self):
         z_spec = (self.bc[2] if self.is_3d and isinstance(self.bc, (tuple, list))
                   and len(self.bc) == 3 else self.bc)
         z = f" | z faces: {z_spec}" if self.is_3d else ""
-        return f"core edge: {self.mask_bc}{z}"
+        channel = "" if self.cavity is None else " | diffusion: free flight in a channel"
+        return f"core edge: {self.mask_bc}{z}{channel}"
 
     def _geometry_line(self):
         return self._geometry
@@ -3022,6 +3113,8 @@ class TriReactor(_CoupledModel):
                         mix_material=self.mix_material, mix_weight=self.mix_weight)
         if self.axial_diffusion_limit is not None:
             geometry["axial_diffusion_limit"] = self.axial_diffusion_limit
+        if self.cavity is not None:
+            geometry["cavity"] = self.cavity
         if self._sph_bcf is not None:
             # SPH-DF: every eigen solve of a coupling context (coupled steady,
             # quasi-static shapes, a transient's t = 0) with the boundary
@@ -3038,6 +3131,11 @@ class TriReactor(_CoupledModel):
         if (normalize_tri_bc(state.bc) != normalize_tri_bc(self.bc) or
                 state.mask_bc != self.mask_bc or not np.array_equal(state.active, self.active)):
             raise ValueError("state_at must preserve boundary conditions and active cells")
+        if (state.cavity is None) != (self.cavity is None) or (
+                self.cavity is not None and state.cavity is not self.cavity
+                and not (np.array_equal(state.cavity.mask, self.cavity.mask)
+                         and np.array_equal(state.cavity.absorption, self.cavity.absorption))):
+            raise ValueError("state_at must preserve the cavity and its absorption")
         checked_materials(state.materials, count=len(self.materials),
                           groups=self.n_groups, context="state_at materials")
         return state.materials, state.material_map, state.mix_material, state.mix_weight
@@ -3072,7 +3170,10 @@ class TriReactor(_CoupledModel):
         # partial replacement (hot fuel) keeps the corrected regions and
         # their boundary factors
         out._sph_corrected, out._sph_bcf = self._sph_corrected, self._sph_bcf
-        out.axial_diffusion_limit = self.axial_diffusion_limit
+        out.axial_diffusion_limit, out.cavity = self.axial_diffusion_limit, self.cavity
+        out._cavity_own = self._cavity_own
+        if self._cavity_own:                         # the new material's absorption
+            out.cavity = out._cavity_from(self.cavity.mask)
         out.lattice_pitch = self.lattice_pitch
         return out
 
@@ -3129,6 +3230,8 @@ class TriReactor(_CoupledModel):
                     device=device)
         if self.axial_diffusion_limit is not None:
             init["axial_diffusion_limit"] = self.axial_diffusion_limit
+        if self.cavity is not None and method == "diffusion":
+            init["cavity"] = self.cavity
         init = solver_options(init, solver_kwargs)
         return _TRI[method](self.grid, self.materials, self.material_map, **init)
 
@@ -3332,6 +3435,7 @@ class HexLattice:
         self._nz = None
         self._z_bc = "vacuum"
         self._axial_regions = []
+        self._cavity = None
         self._kinetics = None
         self._thermal = None
         # The last raster and drum mix, keyed on exactly the inputs they are
@@ -3345,6 +3449,14 @@ class HexLattice:
         if len(rc) != 2 or any(int(v) != v for v in rc):
             raise ValueError("a hex site must be two integer axial coordinates")
         self._sites[tuple(map(int, rc))] = material
+        return self
+
+    def set_cavity(self, rc) -> "HexLattice":
+        """Treat the hexagon at ``rc``, an empty channel through the whole height of an
+        extruded lattice, by free flight between its walls in diffusion
+        (:meth:`TriReactor.set_cavity`). :meth:`set_site` still gives its material, which the
+        other methods mesh and whose absorption counts. None: no cavity. Returns self."""
+        self._cavity = None if rc is None else tuple(map(int, rc))
         return self
 
     def set_sites(self, sites, material) -> "HexLattice":
@@ -3604,6 +3716,12 @@ class HexLattice:
         if rims is not None:
             reactor.drum_rims, reactor.material_slot = rims, rims.slot
         reactor.lattice_pitch = self.pitch
+        if self._cavity is not None:
+            if self._cavity not in self._sites or self._cavity in self._drums:
+                raise ValueError(f"set_cavity{self._cavity}: place the channel's material there with set_site()")
+            from .hexraster import cell_sites
+            R, C = cell_sites(raster, self.pitch)
+            reactor.set_cavity((R == self._cavity[0]) & (C == self._cavity[1]))
         if self._thermal is not None:
             reactor.configure_thermal(**self._thermal)
         return reactor

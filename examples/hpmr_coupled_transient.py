@@ -106,6 +106,9 @@ ap.add_argument("--unguarded-iqs", action="store_true",
                 help="disable the preferred HP-MR IQS residual, fallback, and "
                      "predictor guards for fixed-cadence benchmark comparisons")
 ap.add_argument("--quiet", action="store_true")
+ap.add_argument("--central", choices=("air", "streaming"), default="air",
+                help="the empty central cell of the 3D core: meshed, or free flight "
+                     "between its walls (garnet.cavity)")
 ap.add_argument("--json", default=None,
                 help="write the run record (arguments, power/temperature "
                      "histories, counters and IQS shape/fallback events) here")
@@ -137,7 +140,8 @@ elif args.unguarded_iqs and any(value is not None for value in (
 
 three_d = args.nz > 0
 mats = hpmr_endfb8_builtin(three_d=three_d) if args.groups == "11" else None
-build = ((lambda a: hpmr_problem(args.refine, args.nz, drums=a, data=mats or "placeholder"))
+build = ((lambda a: hpmr_problem(args.refine, args.nz, drums=a, data=mats or "placeholder",
+                                 central=args.central))
          if three_d else
          (lambda a: hpmr_problem(args.refine, drums=a, data=mats or "placeholder")))
 

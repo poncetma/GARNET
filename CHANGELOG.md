@@ -8,6 +8,12 @@ The work plan and its rationale are in
 
 ### Added
 
+- **An empty channel without a mesh, in 3-D diffusion:** `TriReactor.set_cavity(...)`,
+  `HexLattice.set_cavity(site)` and `hpmr_core(central="streaming")` leave the channel's cells out and
+  let its walls exchange neutrons by free flight (view factors; `garnet.cavity`). Steady, adjoint,
+  transient, stepper, quasi-static and coupled runs, on prisms and extruded meshes. On the HP-MR: as close to S_N as the meshed air, a
+  quarter of the inner iterations, 1.8 to 2.7 times faster on a GPU (1.4 to 2.4 on the arc mesh). Not
+  the default.
 - **Less memory for 3-D S_N on prisms on a GPU:** the tables of the levels sweep
   are no longer built for the fused one (about 12 times fewer bytes per direction
   and prism), cross sections are kept per prism and the outer mixing holds fewer

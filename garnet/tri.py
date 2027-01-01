@@ -34,6 +34,7 @@ from dataclasses import dataclass
 
 
 from .backend import asnumpy
+from .cavity import StreamingCavity, cavity_groups
 from .capabilities import Unsupported
 from .stencil import (BC_PERIODIC, BC_VACUUM, face_alpha, harmonic_mean, normalize_bc,
                       normalize_tri_bc,
@@ -113,7 +114,9 @@ class TriGroupOperator:
     takes_axial_limit = True
 
     def __init__(self, xp, grid: TriGrid, D, removal, bc=BC_VACUUM, active=None,
-                 mask_bc=BC_VACUUM, df=None, bcf=None, axial_limit=None):
+                 mask_bc=BC_VACUUM, df=None, bcf=None, axial_limit=None, cavity=None):
+        # cavity: one group of a garnet.cavity.StreamingCavity, whose cells
+        # ``active`` leaves out: its walls exchange neutrons instead of taking mask_bc
         # axial_limit: (*grid.shape), the largest D of the z faces, for columns
         # of near-void (TriDiffusionEigenSolver, ``axial_diffusion_limit``).
         # z faces read bc's z axis; the lattice's outer in-plane edges (no mask)
@@ -343,14 +346,19 @@ class TriGroupOperator:
             S = slice(None)
             if act is not None:
                 # hypotenuse edge (down<->up, same rhombus)
-                add((S, S, 0), ad & ~au, Dd, alpha_edge)
-                add((S, S, 1), au & ~ad, Du, alpha_edge)
+                # no boundary term towards a streaming cavity (its walls: below)
+                bd, bu = ad, au
+                if cavity is not None:
+                    channel = xp.asarray(cavity.mask)
+                    bd, bu = ad | channel[:, :, 0], au | channel[:, :, 1]
+                add((S, S, 0), ad & ~bu, Dd, alpha_edge)
+                add((S, S, 1), au & ~bd, Du, alpha_edge)
                 # bottom edge  down(i,j)<->up(i-1,j)
-                add((slice(1, None), S, 0), ad[1:, :] & ~au[:-1, :], Dd[1:, :], alpha_edge)
-                add((slice(0, -1), S, 1), au[:-1, :] & ~ad[1:, :], Du[:-1, :], alpha_edge)
+                add((slice(1, None), S, 0), ad[1:, :] & ~bu[:-1, :], Dd[1:, :], alpha_edge)
+                add((slice(0, -1), S, 1), au[:-1, :] & ~bd[1:, :], Du[:-1, :], alpha_edge)
                 # left edge    down(i,j)<->up(i,j-1)
-                add((S, slice(1, None), 0), ad[:, 1:] & ~au[:, :-1], Dd[:, 1:], alpha_edge)
-                add((S, slice(0, -1), 1), au[:, :-1] & ~ad[:, 1:], Du[:, :-1], alpha_edge)
+                add((S, slice(1, None), 0), ad[:, 1:] & ~bu[:, :-1], Dd[:, 1:], alpha_edge)
+                add((S, slice(0, -1), 1), au[:, :-1] & ~bd[:, 1:], Du[:, :-1], alpha_edge)
             # off-array edges: down's bottom (row 0) / left (col 0), up's top
             # (row nr-1) / right (col nc-1)
             add((0, S, 0), ad[0], Dd[0], edge_alpha[0])
@@ -395,6 +403,13 @@ class TriGroupOperator:
         if act is not None:
             diag = xp.where(act, diag, 1.0)
 
+        self.cavity, self._cavity_terms = cavity, None
+        if cavity is not None:
+            cells, own, rest = cavity.terms(xp, D)
+            flat = diag.reshape(-1).copy()
+            flat[cells] += own.astype(flat.dtype)
+            diag = flat.reshape(diag.shape)
+            self._cavity_terms = cells, rest.astype(diag.dtype)
         self.diag = diag
         self.inv_diag = 1.0 / diag
         self._fused = {}            # dtype -> fused-kernel argument buffers
@@ -481,6 +496,9 @@ class TriGroupOperator:
             wzw = asnumpy(self.wzw)
             add(idx[..., 0], idx[..., -1], -wzw)
             add(idx[..., -1], idx[..., 0], -wzw)
+        if self._cavity_terms is not None:
+            cells, rest = (_np.asarray(asnumpy(a)) for a in self._cavity_terms)
+            add(_np.repeat(cells, cells.size), _np.tile(cells, cells.size), rest)
         n = idx.size
         return _sp.csr_matrix((_np.concatenate(vals),
                                (_np.concatenate(rows), _np.concatenate(cols))),
@@ -538,7 +556,8 @@ class TriGroupOperator:
         return self._wrap_apply(phi, out, transpose=False)
 
     def _wrap_apply(self, phi, out, transpose):
-        """The periodic wrap faces' couplings (their diagonal is in ``diag``).
+        """The periodic wrap faces' couplings and those between the walls of a
+        streaming cavity, symmetric (their diagonals are in ``diag``).
         Same convention as the interior faces: the down (L) row takes -b, the
         up (R) row -a; the transpose exchanges a and b."""
         if self.a_vw is not None:
@@ -552,6 +571,10 @@ class TriGroupOperator:
         if self.wzw is not None:
             out[..., 0] -= self.wzw * phi[..., -1]
             out[..., -1] -= self.wzw * phi[..., 0]
+        if self._cavity_terms is not None:
+            cells, rest = self._cavity_terms
+            flat = out.reshape(-1)                     # a view: every caller's out is contiguous
+            flat[cells] += rest.astype(phi.dtype, copy=False) @ phi.reshape(-1)[cells]
         return out
 
     def apply_transpose(self, phi):
@@ -937,10 +960,21 @@ class TriDiffusionEigenSolver(DiffusionEigenSolver):
     more than the directions of the neutrons allow. Free streaming in a long
     channel of width d has about d / 3. The in-plane coefficients stay. The
     same option as in 2D/1D (:class:`garnet.sn_2d1d.TriSN2D1DSolver`).
+
+    ``cavity`` (prisms; default None), a :class:`garnet.cavity.StreamingCavity`:
+    an empty channel whose cells are left out; its walls exchange neutrons by
+    free flight instead of diffusing through it. Its flux is 0 in the result.
     """
 
-    def __init__(self, *args, df=None, bcf=None, axial_diffusion_limit=None, **kwargs):
+    def __init__(self, *args, df=None, bcf=None, axial_diffusion_limit=None, cavity=None, **kwargs):
         self.axial_diffusion_limit = axial_diffusion_limit
+        self.cavity = cavity
+        if cavity is not None:
+            if df is not None:
+                raise ValueError("a streaming cavity does not combine with discontinuity factors")
+            if not isinstance(cavity, StreamingCavity):
+                raise TypeError("cavity must be a garnet.cavity.StreamingCavity")
+            kwargs["active"] = cavity.outside(kwargs.get("active"))
         # Set before super().__init__, which calls _build_operators.
         self.df = df
         self.bcf = bcf
@@ -971,11 +1005,12 @@ class TriDiffusionEigenSolver(DiffusionEigenSolver):
         df = getattr(self, "df", None)
         bcf = getattr(self, "bcf", None)
         limit = checked_axial_limit(self.axial_diffusion_limit, self.n_groups, grid)
+        walls = cavity_groups(self.cavity, self.n_groups, grid)
         self.ops = [TriGroupOperator(self.xp, grid, diffusion[g], removal[g], bc=bc,
                                      active=self.active, mask_bc=self.mask_bc,
                                      df=None if df is None else df[g],
                                      bcf=None if bcf is None else bcf[g],
-                                     axial_limit=None if limit is None else limit[g])
+                                     axial_limit=None if limit is None else limit[g], **walls[g])
                     for g in range(self.n_groups)]
 
 

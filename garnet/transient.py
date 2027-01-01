@@ -43,6 +43,7 @@ import numpy as np
 from .backend import (asnumpy, device_name, get_backend, resolve_device,
                       synchronize)
 from .capabilities import Unsupported, refuse
+from .cavity import cavity_groups
 from .grid import Grid
 from .linalg import (clip_roundoff_negatives, get_linear_solver,
                      mixed_precision_preconditioner, neumann_preconditioner,
@@ -753,7 +754,8 @@ class TransientSolver:
                  adaptive_error_state=None, adaptive_order_error_state=None,
                  adaptive_order_callback=None,
                  phase_context=None, precursor_flow=None, *,
-                 bcf=None, face_df=None, boundary_df=None, axial_diffusion_limit=None):
+                 bcf=None, face_df=None, boundary_df=None, axial_diffusion_limit=None,
+                 cavity=None):
         # Steady-solver options are refused here, before any solve, with the
         # route that works (review of 2026-12-15, Wave 3 E, 2026-12-16):
         # MeshModel.transient(solver_kwargs={"bcf"|"face_df"|"boundary_df": ...})
@@ -787,7 +789,10 @@ class TransientSolver:
         # A mesh grid classifies its own boundary faces; its operators and
         # eigenvalue solver take bc=None as "the grid's boundary".
         self.bc = None if getattr(grid, "geometry", None) == "mesh" else bc
-        self.active = active
+        #: a garnet.cavity.StreamingCavity (TriDiffusionEigenSolver), of the
+        #: steady state and of every step
+        self.cavity = cavity
+        self.active = active if cavity is None else cavity.outside(active)
         self.mask_bc = mask_bc
         self.mix_material = mix_material
         self.mix_weight = mix_weight
@@ -830,7 +835,9 @@ class TransientSolver:
         xp = self.xp
         if bcf is _CURRENT:
             bcf = self._bcf_now
-        limits = _axial_limits(self.axial_diffusion_limit, groups, self.grid)
+        limits = [{**limit, **wall} for limit, wall in zip(
+            _axial_limits(self.axial_diffusion_limit, groups, self.grid),
+            cavity_groups(self.cavity, groups, self.grid))]
         ops = [self.group_operator(
             xp, self.grid, fields.diffusion[g],
             fields.removal[g] + inv_vdt[g], bc=self.bc,
@@ -1371,6 +1378,8 @@ class TransientSolver:
             mix_kwargs["bcf"] = bcf0
         if self.axial_diffusion_limit is not None:
             mix_kwargs["axial_diffusion_limit"] = self.axial_diffusion_limit
+        if self.cavity is not None:
+            mix_kwargs["cavity"] = self.cavity
         # The t=0 steady state must be built with the SAME state-dependent
         # cross sections the first step will see, or the transient starts from
         # an equilibrium of a different problem and shows a spurious jump.

@@ -341,8 +341,13 @@ def refine_triangular(reactor, where, levels, axial, finer=None):
         for end, law_z in ((0.0, z_faces[0]), (height, z_faces[1])):
             for f in np.flatnonzero((np.abs(nz) > 0.5) & (np.abs(z - end) < 1e-9 * height)):
                 law[f] = law_z
+    channel, reactor = reactor.cavity, copy(reactor)
+    reactor.cavity = None                              # not in the text: the mesh adds its own
     out._face_bc, out._bc_text = law, reactor._boundary_line()
     out.parent, out.level = parent, level
+    if channel is not None:
+        out.set_cavity(channel.mask.reshape(-1)[parent],
+                       absorption=None if reactor._cavity_own else channel.absorption)
     return out
 
 

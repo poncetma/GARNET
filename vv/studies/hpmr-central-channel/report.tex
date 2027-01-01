@@ -1,0 +1,155 @@
+\documentclass[a4paper,10pt]{article}
+\usepackage{../../common/garnetvv}
+\vvheader{GARNET benchmark record}{The empty central channel of the HP-MR}
+\input{tables/numbers}
+
+\title{\textbf{The Empty Central Channel of the HP-MR in Diffusion}\\
+\large Meshed air against free flight between the channel's walls}
+\author{\garnet{} benchmark record}
+\date{1 January 2027}
+
+\begin{document}
+\sloppy
+\maketitle
+\thispagestyle{garnetvv}
+
+\section*{Summary}
+
+\begin{itemize}
+\item The central hexagon of the published HP-MR is empty over its whole height. Diffusion needs
+  either air with a limited diffusion coefficient there, the default, or a condition at its walls.
+\item \textbf{Free flight between the walls} (\code{central="streaming"}, \code{set\_cavity}) is
+  \gainLow{} to \gainHigh{} times faster in steady solves on a GH200 and \transientLow{} to
+  \transientHigh{} times in transients, and about as close to \SN{} as the meshed air. On the core meshed
+  along its drums the factor is \arcLow{} to \arcHigh.
+\item It needs no \SN{} run and no fit: view factors give the neutrons that come back to the wall as \SN{}
+  does, \albedoView{} against \albedoSn{} of those that leave it.
+\item \textbf{A local albedo from \SN{} does not work.} It holds for every drum angle, but it reaches
+  \albedoLargest{} near the ends, where diffusion with it breaks down.
+\end{itemize}
+
+\section{Accuracy}
+
+3-D core with homogenized assemblies, 11 groups, refine 8 with 40 layers, volume-mixed drums. $k$ of the
+diffusion rows is the difference from \SN{} in pcm. Assembly: largest error of an assembly power against
+\SN{}. Loss: neutrons lost into the channel per 1000 fission neutrons.
+
+\tablefile{accuracy.tex}
+
+\begin{itemize}
+\item Air and free flight are equally good. The air is slightly closer in $k$ and drum worth, free
+  flight in the assembly powers.
+\item The errors with the drums in, up to 18~\%, come mainly from the drums on this mesh: 12~\% are
+  left with a closed channel. The mesh along the drums removes most of them.
+\item The published values resolve the pins. The models here do not, so \SN{} on the same mesh is the
+  measure.
+\end{itemize}
+
+The loss into the channel follows the drum angle (refine 4, 20 layers):
+
+\tablefile{angles.tex}
+
+\section{Speed}
+
+One GH200, drums in, mean of three solves, $k$ to $10^{-7}$:
+
+\tablefile{speed.tex}
+
+The view factors and one dense matrix per group come on top once per mesh: below 1~s at refine 4, about
+3~s at refine 8 and 23~s at refine 12 with four CPU cores.
+
+Drum transients, all drums from 90 to $90.26^\circ$ between 1 and 5~s, steps of 0.05~s. The coupled case is the
+guarded quasi-static one of \code{vv/studies/hpmr-iqs-gh200}, with thermal feedback. Power: largest
+difference between the two treatments.
+
+\tablefile{transients.tex}
+
+\noindent The powers differ because the drums insert less: the power of the first case after 5~s
+corresponds to 1.1~\% less reactivity with free flight, as its total drum worth is 1.1~\% lower at
+refine 4. The coupled transient amplifies that to 2.3~\% at 26~s; its peak is 6.54 instead of 6.67 times
+the initial power.
+
+\textbf{These transients compare the two treatments and their speed, not the power itself.} The standard
+mesh does not resolve so small a rotation. In 2-D diffusion the drums insert, in pcm from $90^\circ$:
+
+\begin{center}\small
+\begin{tabular}{|r|r|r|r|}\hline
+rotation & refine 4 & refine 8 & meshed along the drums \\ \hline
+$0.0325^\circ$ & +7.6 & $-4.1$ & +4.4 \\
+$0.26^\circ$ & +177.5 & +40.3 & +32.8 \\ \hline
+\end{tabular}
+\end{center}
+
+\noindent At refine 8 the power therefore falls by 0.9~\% until 1.5~s, with air and with free flight.
+
+The core meshed along its drums (96 sectors, refine 4, 20 layers), where drum worths and small rotations
+belong:
+
+\tablefile{arc.tex}
+
+\noindent The small cells of the drums need iterations of their own there, and the correction for
+their skewed faces costs time in every step, so the transient gains less than its iterations. One run per
+transient; the nodes were shared.
+
+\clearpage
+\appendix
+
+\section{Method}
+
+Every patch $i$ of the wall (one cell edge, one layer) receives what the others send,
+\begin{equation}
+  J^-_i = \sum_j K_{ij}\, J^+_j, \qquad K_{ij} = F_{ij}\, e^{-\Sigma_a s_{ij}},
+\end{equation}
+with the view factors $F_{ij}$ for cosine emission, the straight way $s_{ij}$ and the absorption
+$\Sigma_a$ of the air with 1~\% steel. What flies out of the two ends is lost. With the P$_1$ relations at the
+wall, surface flux $2(J^++J^-)$ and net current $J=J^+-J^-=D(\phi-\phi_s)/\delta$, the net currents follow from
+the fluxes of the cells beside the wall:
+\begin{equation}
+  J = B\,\phi, \qquad B^{-1} = 2\,(1+K)(1-K)^{-1} + \delta/D .
+\end{equation}
+$B$ is symmetric for any $D$, so conjugate gradients still apply. The channel's cells are left out. In the
+plane the view factors are exact (crossed strings), along the height the flight kernel is integrated in
+closed form. Scattering in the channel is neglected. A closed channel ($K=1$) and a black one ($K=0$)
+reproduce the existing boundary conditions.
+
+The idea is old: Hassitt~\cite{hassitt} iterated on the streaming between all points of a hole's surface,
+Carter~\cite{carter} set boundary conditions at holes. Gerwin and Scherer~\cite{gerwin} took the other way,
+a cavity as a diffusion region with fitted coefficients. No HP-MR model with either was found; the published
+Griffin model meshes the channel in \SN{}.
+
+\section{The albedo from S$_N$}
+
+3-D \SN{} gives the currents $J^+$ out of the core into the channel and $J^-$ back. Their balance with the
+losses through the ends and the absorption closes to $10^{-8}$.
+
+\fig{albedo.pdf}{0.98}{$J^-/J^+$ at the wall by height: \SN{} (refine 4, 20 layers, drums in) and what the view
+factors make of the same $J^+$.}{fig:albedo}
+
+\tablefile{albedo.tex}
+
+\begin{itemize}
+\item The total ratio changes by less than 0.001 with the drum angle, the mesh and the directions. The
+  largest value, in the outermost layer, grows as the layers get thinner.
+\item From 30 to 170~cm the view factors give $J^-$ within \albedoMiddle~\% in every group; in the
+  outermost layers they are off by up to \albedoEnds~\%.
+\item Above 1 the wall receives more than it sends: neutrons stream there from the middle. As a local
+  boundary condition such a value makes $J=B\,\phi$ nearly singular or negative. On a small core (refine 1, 20
+  layers) diffusion with the albedos of its own \SN{} solution lost 2.6 neutrons into the channel, \SN{}
+  11.5, air 10.0 and free flight 9.4.
+\end{itemize}
+
+\section{Reproducibility}
+
+\code{hpmr\_core(refine, layers, drums, central="streaming")} builds the core, \code{core.steady("diffusion")}
+solves it. \code{make} rebuilds this report from the stored results; they are runs of 31 December 2026 and
+1 January 2027 on GH200 nodes. Tests: \code{tests/verification/test\_cavity.py}.
+
+\begin{thebibliography}{9}\small
+\bibitem{hassitt} A.~Hassitt, \emph{Neutron Diffusion in Reactors with Large Holes}, AERE-T/R-1692, Harwell (1955)
+(abstract only).
+\bibitem{carter} C.~Carter, \emph{Streaming due to Holes in a Reactor}, J. Nucl. Energy A/B 5 (1961) (abstract only).
+\bibitem{gerwin} H.~Gerwin, W.~Scherer, \emph{Treatment of the Upper Cavity in a Pebble-Bed High-Temperature
+Gas-Cooled Reactor by Diffusion Theory}, Nucl. Sci. Eng. 97 (1987) 9--19 (abstract only).
+\end{thebibliography}
+
+\end{document}

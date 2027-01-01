@@ -855,6 +855,34 @@ absorber. This reproduces `garnet.benchmarks.hpmr_core`'s drum model
 exactly; see `examples/hpmr_hexlattice.py`, which builds the full HP-MR
 microreactor — 55 assemblies and 12 drums — and sweeps the worth curve.
 
+### An empty channel (`set_cavity`)
+
+Diffusion has no meaning in a void. A channel meshed as air needs a limited diffusion coefficient
+(`axial_diffusion_limit`), whose large values cost many inner iterations. In a 3-D core the channel can
+be left out instead: its walls then send neutrons to each other by free flight.
+
+```python
+core = lattice.set_site((0, 0), air).extrude(200.0, 20).set_cavity((0, 0)).build()   # a hexagon of a lattice
+core.set_cavity(air)          # any TriReactor: the material that fills the channel, or a mask of its cells
+core.set_cavity(None)         # meshed again
+core = hpmr_core(4, layers=20, central="streaming")                                  # also with mesh="conforming"
+```
+
+- **What it covers:** every diffusion calculation of the model, that is `steady` (also adjoint), `transient`,
+  `stepper`, quasi-static and coupled runs. The flux in the channel is 0 there. SP_N, SDP_N, S_N and 2D/1D mesh it.
+- **Meshes:** a `MeshModel` in equal layers (a refined core, drums meshed along the arc) takes it in `steady` and
+  `transient`; `refine` and `refine_mesh` keep it. The mesh must be orthogonal at the channel's wall.
+- **What it needs:** an extruded core; a channel through all layers with one convex cross section and open (vacuum)
+  ends; one weakly absorbing material, whose absorption counts on the way and whose scattering is neglected.
+- **Accuracy, HP-MR, refine 8, 40 layers, against S_N:** k +1639 pcm with the drums in and +619 with them out (meshed
+  air: +1375 and +449), drum worth 8838 pcm (8964; S_N 10017), largest error of an assembly power 17 % (18 %).
+- **Speed on a GH200:** steady solves 1.8, 2.3 and 2.5 times faster at refine 4, 8 and 12 with a quarter of the inner
+  iterations, transients 2.1 to 2.7 times; on the core meshed along its drums 1.4 to 2.4 times. The
+  view factors and one dense matrix per group (patches of the wall squared: 480, 1920 and 4320 patches) come on top.
+- **Refused:** the noise solver, SPH-DF, plane and Cartesian models.
+
+Method: `garnet/cavity.py`. Study: [`vv/studies/hpmr-central-channel`](../vv/studies/hpmr-central-channel/README.md).
+
 ### Refining part of a Cartesian model (`Model.refine`)
 
 ```python

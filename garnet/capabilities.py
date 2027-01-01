@@ -122,6 +122,8 @@ FEATURES = {
         "steady", "a different law per face",
         "Cartesian: x, y (z) reflective/vacuum; r-z and prisms: z faces; TriReactor 2-D, "
         "MeshModel: an in-plane (bottom, top)-style pair"),
+    "cavity": Feature("steady", "an empty channel by free flight between its walls (`set_cavity`)",
+                      "set_cavity on the central hexagon, steady(method)"),
     "volume_mix": Feature("steady", "volume mix (drum arcs, blended cells)",
                           "steady on Model.from_grid(mix_material=...), a HexLattice drum, "
                           "a drum-band mesh"),
@@ -288,6 +290,8 @@ STEADY_FIRST = ("steady", "adjoint", "volume_mix", "anisotropic_scattering", "in
 #: comes first); STEADY_FIRST features excepted
 TRANSIENT_GATED = tuple(f for f in MARCH if f not in STEADY_FIRST)
 
+_CAVITY = ("set_cavity needs an extruded core, a 3-D (prism) TriReactor or a MeshModel of equal "
+           "layers: free flight between the walls of an empty channel is a diffusion option there")
 _MESH_NO_HYBRID = "hybrid S_N is not available on unstructured meshes (method='sn' is)"
 _MESH_2D1D = ("2D/1D on unstructured meshes needs a 3-D mesh of whole layers, has isotropic "
               "scattering, and its transient takes finite-difference axial diffusion only")
@@ -318,6 +322,16 @@ _TRI_EDGE = ("a TriReactor's in-plane boundary is one core-edge law (mask_bc, or
              "lattice); per-face laws exist only on the z faces of prisms")
 
 RULES = [
+    # ---- set_cavity: before any solve --------------------------------------------
+    _no(tuple(k for k in MODEL_KINDS if k not in ("TriReactor-3d", "MeshModel")), "*", "cavity",
+        _CAVITY,
+        "docs/model_api.md#an-empty-channel-set_cavity"),
+    _partial("MeshModel", "diffusion", "cavity",
+             "an extruded 3-D mesh of equal layers, orthogonal at the channel's wall; steady (also "
+             "adjoint) and transient", "docs/model_api.md#an-empty-channel-set_cavity"),
+    _partial(("TriReactor-3d", "MeshModel"), SPN_ALL + ("sn", "sn-2d1d"), "cavity",
+             "set_cavity acts in diffusion; the other methods mesh the channel",
+             "docs/model_api.md#an-empty-channel-set_cavity"),
     # ---- MeshModel: what the class lacks, for every method -------------------
     # (its steady() refuses another method first; stepper, thermal coupling,
     # worth, SPH and noise refuse whatever the method; set_boundary and

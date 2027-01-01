@@ -36,16 +36,25 @@ def _kinetics(materials):
 
 
 def hpmr_problem(refine=4, layers=None, drums=0.0, *, data="endfb8", pins=False,
-                 mesh="uniform", absorber=None, geometry=DEFAULT_GEOMETRY, **options):
+                 mesh="uniform", absorber=None, geometry=DEFAULT_GEOMETRY, central="air", **options):
     """The parts of the HP-MR core of :func:`hpmr_core`, whose arguments these are.
 
     Returns a :class:`~garnet.benchmarks.hpmr.HpmrProblem`, or with ``mesh="local"`` or
     ``"conforming"`` a :class:`~garnet.benchmarks.hpmr.HpmrMeshProblem`. Its ``to_model()``
     is the model. A solver built from the parts of a 3-D core needs
-    ``axial_diffusion_limit=problem.axial_diffusion_limit`` besides the maps.
+    ``axial_diffusion_limit=problem.axial_diffusion_limit`` besides the maps, a diffusion
+    solver with ``central="streaming"`` also ``cavity=problem.cavity``.
     """
-    return _problem(refine, layers, drums, data=data, pins=pins, mesh=mesh, absorber=absorber,
-                    geometry=geometry, **options)
+    if central not in ("air", "streaming"):
+        raise ValueError(f'central must be "air" or "streaming", got {central!r}')
+    if central == "streaming" and layers is None:
+        raise ValueError('central="streaming" needs layers')
+    problem = _problem(refine, layers, drums, data=data, pins=pins, mesh=mesh, absorber=absorber,
+                       geometry=geometry, **options)
+    if central == "streaming":
+        from .hpmr import hpmr_cavity
+        problem.cavity = hpmr_cavity(problem)
+    return problem
 
 
 def _problem(refine, layers, drums, *, data, pins, mesh, absorber, geometry, same_mesh=None, **options):
@@ -121,7 +130,7 @@ def _problem(refine, layers, drums, *, data, pins, mesh, absorber, geometry, sam
 
 
 def hpmr_core(refine=4, layers=None, drums=0.0, *, data="endfb8", pins=False, mesh="uniform",
-              absorber=None, geometry=DEFAULT_GEOMETRY, **options):
+              absorber=None, geometry=DEFAULT_GEOMETRY, central="air", **options):
     """The HP-MR core as a model: ``core.steady("sn")``, ``core.transient(...)``.
 
     refine : 6 ``refine``**2 triangles per hexagon, whose side is 15.4 cm / ``refine``. At least 12
@@ -147,13 +156,17 @@ def hpmr_core(refine=4, layers=None, drums=0.0, *, data="endfb8", pins=False, me
         (uniform) and "centroid" (local) paint whole cells, which loses worth and moves in
         steps; "smeared" (uniform) mixes the arc into the whole hexagon.
     geometry : "published" (default) or "former", the core until 30 December 2026.
+    central : the empty central cell of a 3-D published core, on any ``mesh``, in diffusion: "air" (default) meshes
+        it, with the axial limit below; "streaming" leaves it out and lets its walls exchange
+        neutrons by free flight (:mod:`garnet.cavity`), about as accurate against S_N and with about
+        a quarter of the inner iterations. The other methods mesh the cell either way.
 
     A 3-D published core has the axial diffusion limits of its air
     (:func:`~garnet.benchmarks.hpmr.hpmr_axial_diffusion_limit`), which diffusion, SP_N, SDP_N and 2D/1D
     take by themselves. ``core.problem`` holds the parts, ``core.pins`` the pin layout or None.
     """
     problem = hpmr_problem(refine, layers, drums, data=data, pins=pins, mesh=mesh,
-                           absorber=absorber, geometry=geometry, **options)
+                           absorber=absorber, geometry=geometry, central=central, **options)
     core = problem.to_model()
     core.problem, core.pins = problem, problem.pins
     return core

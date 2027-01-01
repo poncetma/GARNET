@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .backend import asnumpy, device_name, get_backend, synchronize
+from .cavity import cavity_groups
 from .capabilities import Unsupported
 from .blend import MaterialBlend
 from .grid import Grid
@@ -1628,8 +1629,9 @@ class MeshDiffusionEigenSolver(_MeshSolverMixin, DiffusionEigenSolver):
 
     def __init__(self, mesh, materials, cell_material=None, *, face_df=None,
                  boundary_df=None, linear_solver=None, bcf=None, axial_diffusion_limit=None,
-                 **kwargs):
+                 cavity=None, **kwargs):
         from .mesh import _mesh_df
+        self.cavity = cavity                                    # a garnet.cavity.StreamingCavity
         self.axial_diffusion_limit = axial_diffusion_limit      # as TriDiffusionEigenSolver's
         raw_mesh = mesh.mesh if isinstance(mesh, MeshGrid) else mesh
         if not isinstance(raw_mesh, Mesh):
@@ -1674,11 +1676,12 @@ class MeshDiffusionEigenSolver(_MeshSolverMixin, DiffusionEigenSolver):
         bcf = self.bcf
         limit = checked_axial_limit(self.axial_diffusion_limit, self.n_groups, grid)
         self._transpose_preconds = None
+        walls = cavity_groups(self.cavity, self.n_groups, grid)
         self.ops = [MeshGroupOperator(self.xp, grid, diffusion[g], removal[g], bc=bc,
                                       symmetric=self.symmetric_operator,
                                       face_df=self.face_df[g], boundary_df=self.boundary_df[g],
                                       bcf=None if bcf is None else bcf[g],
-                                      axial_limit=None if limit is None else limit[g])
+                                      axial_limit=None if limit is None else limit[g], **walls[g])
                     for g in range(self.n_groups)]
 
     def _linear_components(self, g, adjoint):

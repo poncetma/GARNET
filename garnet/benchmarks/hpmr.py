@@ -527,6 +527,7 @@ class HpmrMeshProblem(TriMeshProblem):
     layers: int = None
     #: drum angles -> the problem with them, set by :func:`~garnet.benchmarks.hpmr_problem`
     rebuild: object = None
+    cavity: object = None                # :func:`hpmr_cavity`, with ``central="streaming"``
 
     def turned(self, drums) -> "HpmrMeshProblem":
         """This core with the drums at other angles (degrees), on the same mesh object.
@@ -534,13 +535,16 @@ class HpmrMeshProblem(TriMeshProblem):
         angle, and a transient takes both (:func:`~garnet.benchmarks.hpmr_thermal.hpmr_drum_ramp`)."""
         if self.rebuild is None:
             raise ValueError("only a problem of hpmr_problem or hpmr_core can turn its drums")
-        return self.rebuild(drums, self.mesh)
+        out = self.rebuild(drums, self.mesh)
+        out.cavity = self.cavity
+        return out
 
     def to_model(self):
-        """As :meth:`garnet.drum_mesh.TriMeshProblem.to_model`, with the kinetics and the
-        axial diffusion limits."""
+        """As :meth:`garnet.drum_mesh.TriMeshProblem.to_model`, with the kinetics, the
+        axial diffusion limits and the cavity."""
         out = super().to_model()
-        out.axial_diffusion_limit = self.axial_diffusion_limit
+        out.axial_diffusion_limit, out.cavity = self.axial_diffusion_limit, self.cavity
+        out._cavity_own = self.cavity is not None    # its absorption is the air's
         return out if self.kinetics is None else out.set_kinetics(self.kinetics)
 
 
@@ -734,6 +738,7 @@ class HpmrProblem:
     material_slot: object = None
     drum_rims: object = None             # the garnet.drum_mesh.DrumRims, if any
     pins: object = None                  # the PinLayout of a pin-resolved core
+    cavity: object = None                # :func:`hpmr_cavity`, with ``central="streaming"``
 
     @property
     def axial_diffusion_limit(self):
@@ -758,7 +763,8 @@ class HpmrProblem:
                          raster=self.raster, name="HP-MR")
         out.drum_rims, out.material_slot = self.drum_rims, self.material_slot
         out.lattice_pitch = PITCH
-        out.axial_diffusion_limit = self.axial_diffusion_limit
+        out.axial_diffusion_limit, out.cavity = self.axial_diffusion_limit, self.cavity
+        out._cavity_own = self.cavity is not None    # its absorption is the air's
         return out
 
 
@@ -1214,6 +1220,29 @@ def hpmr_axial_diffusion_limit(problem, central: float = CENTRAL_AXIAL_LIMIT,
     out[:, centre] = central
     out[:, around] = np.maximum(gap, body)[:, None]
     return out
+
+
+def hpmr_cavity(problem):
+    """The empty central cell of a 3-D published core as a :class:`garnet.cavity.StreamingCavity`,
+    with the absorption of its material (air and 1 % steel)."""
+    from ..cavity import model_cavity
+
+    if isinstance(problem, HpmrMeshProblem):
+        from ..mesh import MeshGrid
+        if problem.axial_diffusion_limit is None:      # a plane, or the former geometry
+            raise ValueError("a streaming central cell is for the 3-D core of the published geometry")
+        xy = problem.mesh.centroid[:, :2]
+        slot = (np.arange(len(problem.materials)) if problem.material_slot is None
+                else np.asarray(problem.material_slot))
+        centre = (slot[problem.cell_material] == CENTRAL) & (np.hypot(*xy.T) < PITCH / math.sqrt(3.0))
+        return model_cavity(MeshGrid(problem.mesh), centre, problem.materials, problem.cell_material,
+                            problem.mix_material, problem.mix_weight)
+    mmap = np.asarray(problem.material_map)
+    if not _is_published(problem.geometry) or mmap.ndim != 4:
+        raise ValueError("a streaming central cell is for the 3-D core of the published geometry")
+    R, C = cell_sites(problem.raster, PITCH)
+    return model_cavity(problem.grid, ((R == 0) & (C == 0))[..., None] & (mmap == CENTRAL),
+                        problem.materials, mmap, problem.mix_material, problem.mix_weight)
 
 
 def hpmr_sn_homogenization(refine: int = 6, n_polar: int = 2, n_azi: int = 12,

@@ -1,0 +1,38 @@
+[
+ {
+  "case": "drums, 5 s, refine 4",
+  "air": {
+   "seconds": 555.6169929504395,
+   "inners": 2562921
+  },
+  "streaming": {
+   "seconds": 202.5202760696411,
+   "inners": 514469
+  },
+  "difference": 0.6605227526706781
+ },
+ {
+  "case": "drums, 1.5 s, refine 8",
+  "air": {
+   "seconds": 374.6718602180481,
+   "inners": 903294
+  },
+  "streaming": {
+   "seconds": 146.3946897983551,
+   "inners": 161971
+  },
+  "difference": 0.005260590956912559
+ },
+ {
+  "case": "coupled, quasi-static, 200 s, refine 4",
+  "air": {
+   "seconds": 1789.649269895628,
+   "inners": 5855119
+  },
+  "streaming": {
+   "seconds": 837.2765746032819,
+   "inners": 1252942
+  },
+  "difference": 2.321053324960387
+ }
+]

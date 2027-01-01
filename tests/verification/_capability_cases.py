@@ -318,6 +318,46 @@ def p_per_face_boundaries(ctx, partial=False):
     return f"k={r.k_eff:.8f} (all vacuum {base.k_eff:.8f})"
 
 
+def _beside(where):
+    """Triangles of the plane with an edge on the triangles ``where``."""
+    from garnet.tri_sn import _EDGES
+    out = np.zeros_like(where)
+    for t, di, dj, tn, _n in _EDGES:
+        for i, j in np.argwhere(where[:, :, tn]):
+            if 0 <= i - di < where.shape[0] and 0 <= j - dj < where.shape[1]:
+                out[i - di, j - dj, t] = True
+    return out
+
+
+def p_cavity(ctx, partial=False):
+    """The central hexagon as an empty channel by free flight: k moves in
+    diffusion; the other methods keep k, they mesh it. MeshModel: the prisms
+    with one fuel hexagon refined."""
+    from garnet.hexraster import cell_sites
+    on_mesh = ctx.geometry.startswith("mesh")
+    model = _rebuilt(ctx, "tri3d" if on_mesh else ctx.geometry).model
+    where = np.zeros(1, bool)
+    if getattr(model, "raster", None) is not None:
+        R, C = cell_sites(model.raster, 10.0)
+        where = (R == 0) & (C == 0)
+    plain = model
+    if on_mesh:
+        far = np.broadcast_to(((R == 1) & (C == 0))[..., None], model.grid.shape).copy()
+        near = where
+        for _ in range(3):                             # not beside the wall's cells: orthogonal there
+            near = near | _beside(near)
+        far &= ~np.broadcast_to(near[..., None], far.shape)
+        plain = model.refine(far)
+        where = np.broadcast_to(where[..., None], model.grid.shape).reshape(-1)[plain.parent]
+        model = plain.with_materials({})
+    model.set_cavity(where)
+    r, base = ctx.steady(model=model), (ctx.steady(model=plain) if on_mesh else ctx.steady())
+    _check(r.converged, "not converged")
+    moved = abs(r.k_eff - base.k_eff) > 1e-6
+    _check(moved == (ctx.method == "diffusion"), f"k {r.k_eff:.8f} with the cavity, {base.k_eff:.8f} without")
+    return f"k={r.k_eff:.8f} (meshed {base.k_eff:.8f})"
+
+
 def p_volume_mix(ctx):
     """Steady solve of a volume-mixed model of this kind."""
     mixed = _rebuilt(ctx, _mix_geometry(ctx.geometry))
@@ -863,7 +903,7 @@ def p_gpu(ctx, partial=False):
 PROBES = {name[2:]: fn for name, fn in dict(globals()).items()
           if name.startswith("p_") and callable(fn)}
 #: probes that take ``partial=True`` (their restricted variant for "partial" cells)
-PARTIAL_PROBES = ("per_face_boundaries", "gpu")
+PARTIAL_PROBES = ("per_face_boundaries", "cavity", "gpu")
 
 
 def _mix_geometry(geometry):

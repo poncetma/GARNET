@@ -150,6 +150,8 @@ class CouplingContext:
     group_operator: object = None
     #: Largest axial D of the neutronics (garnet.tri.TriDiffusionEigenSolver).
     axial_diffusion_limit: object = None
+    #: garnet.cavity.StreamingCavity of the diffusion solvers.
+    cavity: object = None
     #: Delayed-neutron data. Only the transient reads it.
     kinetics: object = None
     device: str = "cpu"
@@ -169,9 +171,9 @@ class CouplingContext:
 
     @property
     def limit_kwargs(self):
-        """The ``axial_diffusion_limit`` of a solver of this context, if any."""
-        return ({} if self.axial_diffusion_limit is None else
-                dict(axial_diffusion_limit=self.axial_diffusion_limit))
+        """The ``axial_diffusion_limit`` and ``cavity`` of a diffusion solver of this context, if any."""
+        return {name: value for name, value in (("axial_diffusion_limit", self.axial_diffusion_limit),
+                                                ("cavity", self.cavity)) if value is not None}
 
     def __post_init__(self):
         if self.group_operator is None:
