@@ -242,15 +242,16 @@ result.leakage_fraction          # fraction of produced neutrons that leak out
 
 `method` accepts `"diffusion"`, `"sp1"`, `"sp3"`, `"sp5"`, `"sp7"`,
 `"sdp1"`, `"sdp2"`, or `"sdp3"`; `device` is `"auto"` / `"cpu"` / `"gpu"`.
-Tolerances default to `tol_k=1e-6`, `tol_source=1e-5`.
+Tolerances default to `tol_k=1e-7`, `tol_source=1e-6`, those of the solvers
+(1e-6 and 1e-5 until 2027-01-01).
 
 `keep_solver=True` keeps the eigen-solver on the result as `result.solver`,
 for analyses that need the operator after the solve. It is off by default
 because on a GPU the solver holds the device arrays; `result.solver` is then
 `None`.
 
-Constructor options belong in `solver_kwargs`; iteration controls are ordinary
-solve keywords. The same split is available on every model class (`Model`,
+Constructor options belong in `solver_kwargs`, the eigenvalue iteration in `eigen=`
+(below); tolerances and `max_outer` are ordinary solve keywords. The same split is available on every model class (`Model`,
 `CylindricalModel`, `MeshModel`, `TriReactor`, and `HexLattice.steady`):
 
 ```python
@@ -269,7 +270,7 @@ on the target workload. For non-symmetric SDPN blocks, such as SDP3 with
 vacuum faces or any order with Marshak, the default `linear_solver` is GMRES.
 An explicit `"bicgstab"` still works and runs its inner solves a decade
 tighter. If Anderson acceleration keeps restarting without progress, the outer
-loop falls back to plain power iteration. `solver_kwargs={"dtype": "float32"}`
+loop falls back to plain power iteration. `eigen=EigenControl(dtype="float32")`
 solves in single precision; the GMRES/FGMRES inner solves then ask for no
 less than their rounding level, `eps · ‖diag(A) x0‖ / ‖b‖`, and k agrees
 with float64 to about 0.1–0.3 pcm on the 2-D cores measured.
@@ -284,15 +285,34 @@ its cap, 0.999, so a warm-started solve does not stop on its first small
 steps. The scaling costs about 25–80% more outer iterations for an error
 about 100 times smaller.
 
-`wielandt_shift=δk` replaces the single group sweep of each outer with a
-Wielandt-shifted multigroup solve, `k_s = k + δk`, for example
-`model.steady(wielandt_shift=0.3)`. It pays where one sweep is a poor inner
-solve: strong upscatter, such as the 11-group HP-MR library, and the adjoint,
-which runs without Anderson. On few-group cores without upscatter the default
-is cheaper. `wielandt_mode="fixed"` (the default) keeps the classic constant
-`k_s`; `"adaptive"` steers the shift by the cost of each shifted solve.
-`multigroup_kwargs` tunes the shifted solve; its FGMRES restart sets the
-memory, `2·restart + 4` copies of the multigroup state. See
+`eigen=garnet.EigenControl(...)` sets the iteration of diffusion, SP_N and SDP_N:
+
+```python
+from garnet import EigenControl
+
+model.steady("sp3")                                   # the defaults
+model.steady("sp3", eigen=EigenControl(shift=None))   # plain power iteration
+model.steady("sp3", eigen=EigenControl(shift=0.1, dtype="float32"))
+```
+
+| `EigenControl` field | Meaning |
+|---|---|
+| `shift` | Wielandt shift δk: `"auto"` (default), `None` for the plain power iteration, or a positive number |
+| `shift_mode` | `"fixed"` (default) keeps `k_s = k + δk` constant, `"adaptive"` steers it by the cost of each shifted solve |
+| `anderson_depth` | Anderson mixing of the fission source (8; 1 turns it off) |
+| `cmfd` | options of the coarse-mesh CMFD, Cartesian diffusion, forward, e.g. `dict(blocks=(4, 4, 4))` |
+| `dtype` | `"float64"` (default) or `"float32"` |
+
+The shift replaces the single group sweep of each outer with a multigroup solve, upscatter
+and fission included. `"auto"` takes δk = 0.3 where the cross sections have upscatter, and no
+shift otherwise: there it costs more than it saves. On the 11-group HP-MR it takes about 10 outers
+for 100 to 300 and 2 to 4 times fewer inner iterations. Moving fuel and the CMFD run
+without it. The shifted solve keeps `2·restart + 4` copies of the multigroup flux
+(restart 20, set by `multigroup_kwargs`); on a GPU `"auto"` shortens the restart to fit the
+free memory, or leaves the shift off. `solver.wielandt_shift_used` tells which shift ran.
+The former keywords `wielandt_shift`, `wielandt_mode`, `anderson_depth` and `cmfd` of
+`steady()` still work and warn; S_N and 2D/1D refuse `eigen=`, their settings are in
+`transport=`. See
 [the implementation notes](numerical_implementation_notes.md#wielandt-shifted-eigenvalue-iteration).
 Geometry, boundary conditions and device settings stay with the model and
 cannot be overridden inside `solver_kwargs`.
@@ -1342,10 +1362,13 @@ fwd.sweeps                     # transport sweeps of the solve (None for hybrid/
 | `scattering_order` | Legendre order of the scattering source (true-total data with moments) | triangular, steady 2-D and prisms |
 | `acceleration` | within-group: `"dsa"`, `"dsa-gmres"`, `"gmres"`, `"si"` | all |
 | `outer` | fission source: `"cmfd"` or `"power"` | pure S_N |
-| `engine` | `"lu"` (CPU) or `"levels"` | triangular |
+| `engine` | `"lu"` (CPU) or `"levels"` | triangular, mesh |
+| `scb_form` | `"corner"` (default, second order) or `"cell"` | triangular |
+| `sweep` | `"fused"` (default on a GPU) or `"levels"`; Cartesian: `"wavefront"` (default) or `"rows"`; cost only | triangular, Cartesian |
+| `cmfd_coarsening` | CMFD blocks of b x b cells: b, or `"auto"` (the default on triangles) | triangular, Cartesian |
 
-The CMFD settings of the pure S_N engines go in `solver_kwargs`, e.g.
-`solver_kwargs=dict(cmfd_coarsening=2)`: the CMFD on blocks of b x b cells
+Further CMFD settings go in `solver_kwargs`; on a mesh that includes the block size,
+`solver_kwargs=dict(cmfd_cells=...)`. `cmfd_coarsening=2` runs the CMFD on blocks of b x b cells
 (Cartesian) or rhombi (triangles), for the steady outers and the transient
 step alike, with its own Wielandt eigensolve whatever `cmfd_eigen` says; the
 same converged answer, a different convergence rate

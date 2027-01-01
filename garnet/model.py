@@ -161,6 +161,32 @@ def _keep(out, solver, keep_solver, solver_kwargs=None):
     return out
 
 
+def _eigen_options(eigen, method, solver_kwargs, solve_kwargs):
+    """(solver_kwargs, solve_kwargs) of a ``steady()`` call with ``eigen=EigenControl(...)``
+    expanded. Its former loose keywords still work, with a DeprecationWarning."""
+    from .options import LOOSE_EIGEN_KEYWORDS, EigenControl
+    loose = [k for k in LOOSE_EIGEN_KEYWORDS if k in solve_kwargs]
+    if eigen is None:
+        if loose:
+            import warnings
+            fields = ", ".join(f"{LOOSE_EIGEN_KEYWORDS[k]}=" for k in loose)
+            warnings.warn(f"steady({', '.join(k + '=' for k in loose)}) is deprecated: pass "
+                          f"eigen=garnet.EigenControl({fields})", DeprecationWarning, stacklevel=3)
+        return solver_kwargs, solve_kwargs
+    if not isinstance(eigen, EigenControl):
+        raise TypeError(f"eigen must be a garnet.EigenControl, got {type(eigen).__name__}")
+    if method in (*_transport.SN_METHODS, _transport.SN2D1D_METHOD):
+        raise Unsupported(f"eigen=EigenControl(...) is for diffusion, SP_N and SDP_N; method="
+                          f"{method!r} takes its iteration settings in transport=")
+    if loose:
+        raise TypeError(f"set {loose} through eigen=EigenControl(...) only")
+    if eigen.dtype is not None:
+        if "dtype" in (solver_kwargs or {}):
+            raise TypeError("dtype was given both in eigen= and in solver_kwargs")
+        solver_kwargs = dict(solver_kwargs or {}, dtype=np.dtype(eigen.dtype).type)
+    return solver_kwargs, dict(solve_kwargs, **eigen.solve_options())
+
+
 def _time_options(owner, time, solve_kwargs, *, quasistatic_ok=False):
     """Solve keywords with ``time=TimeControl(...)`` expanded. The loose time
     keywords (time_scheme=, adaptive_bdf=, ...) were removed (2026-12-08):
@@ -2165,9 +2191,9 @@ class Model(_CoupledModel):
         return " | ".join(parts)
 
     def steady(self, method: str = "diffusion", device: str = "auto", adjoint: bool = False,
-               tol_k: float = 1e-6, tol_source: float = 1e-5, *, solver_kwargs=None,
+               tol_k: float = 1e-7, tol_source: float = 1e-6, *, solver_kwargs=None,
                keep_solver: bool = False, transport=None, transport_region=None,
-               **solve_kw) -> ModelResult:
+               eigen=None, **solve_kw) -> ModelResult:
         """Solve the k-eigenvalue problem and return a :class:`ModelResult`.
 
         method : ``"diffusion"``, ``"sp1"``/``"sp3"``/``"sp5"``/``"sp7"``, the
@@ -2186,7 +2212,9 @@ class Model(_CoupledModel):
                            elsewhere.
         device : ``"auto"``/``"cpu"``/``"gpu"``.
         adjoint : solve the adjoint (importance) problem instead of the forward one.
-        solver_kwargs : constructor settings such as precond_degree or dtype;
+        eigen : :class:`garnet.EigenControl`, the eigenvalue iteration of diffusion,
+                SP_N and SDP_N (Wielandt shift, Anderson depth, CMFD, precision).
+        solver_kwargs : constructor settings such as precond_degree;
                         the remaining keywords are passed to solve().
         keep_solver : keep the eigen-solver on the result as ``result.solver``
                       (off by default: on a GPU it holds the device arrays).
@@ -2194,6 +2222,7 @@ class Model(_CoupledModel):
         if not self._materials:
             raise ValueError("empty model: call fill() with a material first")
         method = _checked_method(self, method, _STRUCTURED, transport, transport_region)
+        solver_kwargs, solve_kw = _eigen_options(eigen, method, solver_kwargs, solve_kw)
         solver_kwargs = self._sph_options(method, solver_kwargs)
         if method == _transport.SN2D1D_METHOD:
             solver = _transport.sn2d1d_solver(self, device, adjoint, transport, solver_kwargs)
@@ -2542,8 +2571,9 @@ class MeshModel:
                 f"volume {self.mesh.area.sum():.3g} cm^{self._dim}  [{self._dim}D unstructured]")
 
     def steady(self, method: str = "diffusion", device: str = "auto", adjoint: bool = False,
-               tol_k: float = 1e-6, tol_source: float = 1e-5, *, solver_kwargs=None,
-               keep_solver: bool = False, transport=None, **solve_kw) -> ReactorResult:
+               tol_k: float = 1e-7, tol_source: float = 1e-6, *, solver_kwargs=None,
+               keep_solver: bool = False, transport=None, eigen=None,
+               **solve_kw) -> ReactorResult:
         """Solve on the unstructured mesh and return a :class:`ReactorResult`.
 
         Same signature as the other model classes. ``method``: ``"diffusion"``
@@ -2571,6 +2601,7 @@ class MeshModel:
             raise TypeError("MeshModel.steady takes the method first: "
                             "steady(method, device=...)")
         method = _mesh_method(self, method, "steady")
+        solver_kwargs, solve_kw = _eigen_options(eigen, method, solver_kwargs, solve_kw)
         if method in ("sn", _transport.SN2D1D_METHOD):
             if not self._materials:
                 raise ValueError("empty model: call fill() first")
@@ -3178,9 +3209,9 @@ class TriReactor(_CoupledModel):
         return out
 
     def steady(self, method="diffusion", device="auto", adjoint=False,
-               tol_k=1e-6, tol_source=1e-5, *, solver_kwargs=None,
+               tol_k=1e-7, tol_source=1e-6, *, solver_kwargs=None,
                keep_solver=False, transport=None, transport_region=None,
-               **solve_kwargs) -> ReactorResult:
+               eigen=None, **solve_kwargs) -> ReactorResult:
         """Solve a steady k-eigenvalue problem on this reusable geometry.
 
         method : as :meth:`Model.steady`; ``"sn"`` runs the triangular S_N
@@ -3197,6 +3228,7 @@ class TriReactor(_CoupledModel):
         device arrays).
         """
         method = _checked_method(self, method, _TRI, transport, transport_region)
+        solver_kwargs, solve_kwargs = _eigen_options(eigen, method, solver_kwargs, solve_kwargs)
         solver_kwargs = self._sph_options(method, solver_kwargs)
         if method == _transport.SN2D1D_METHOD:
             solver = _transport.sn2d1d_solver(self, device, adjoint, transport, solver_kwargs)
@@ -3839,7 +3871,7 @@ class HexLattice:
                                 refine=self.refine)
 
     def steady(self, method: str = "diffusion", device: str = "auto", adjoint: bool = False,
-               tol_k: float = 1e-6, tol_source: float = 1e-5, *, solver_kwargs=None,
+               tol_k: float = 1e-7, tol_source: float = 1e-6, *, solver_kwargs=None,
                **solve_kw) -> ReactorResult:
         """Shorthand for ``build().steady(...)``: one steady solve of the lattice."""
         return self.build().steady(method, device, adjoint, tol_k, tol_source,

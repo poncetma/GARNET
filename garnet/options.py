@@ -14,6 +14,70 @@ _SCHEMES = ("step", "scb", "diamond")
 _INNER = ("dsa", "dsa-gmres", "gmres", "si")
 _OUTER = ("cmfd", "power")
 _ENGINES = ("lu", "levels")
+_SWEEPS = ("auto", "levels", "fused", "wavefront", "rows")
+_SCB_FORMS = ("corner", "cell")
+_PLANE_INNER = ("auto", "krylov", "si", "sweep")
+
+
+def _checked_blocks(owner, value):
+    if value is None or value == "auto":
+        return
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f'{owner}.cmfd_coarsening must be "auto", a positive integer or None, '
+                         f"got {value!r}")
+
+
+@dataclass(frozen=True)
+class EigenControl:
+    """The eigenvalue iteration of ``steady(eigen=EigenControl(...))``, for
+    diffusion, SP_N and SDP_N (S_N and 2D/1D iterate with their own CMFD and refuse it).
+
+    shift          : the Wielandt shift delta_k. "auto" (default): 0.3 where the cross
+                     sections have upscatter, else none; None: the plain power
+                     iteration; or a positive number.
+    shift_mode     : ``"fixed"`` or ``"adaptive"`` (None: the solver's default, fixed).
+    anderson_depth : Anderson mixing of the fission source (None: 8; 1 turns it off).
+    cmfd           : options of the coarse-mesh CMFD, Cartesian diffusion, forward,
+                     e.g. ``dict(blocks=(4, 4, 4))``; "auto" then leaves the shift off.
+    dtype          : ``"float64"`` or ``"float32"`` (None: float64).
+    """
+
+    shift: float | str | None = "auto"
+    shift_mode: str | None = None
+    anderson_depth: int | None = None
+    cmfd: dict | None = None
+    dtype: str | None = None
+
+    def __post_init__(self):
+        if isinstance(self.shift, str):
+            if self.shift != "auto":
+                raise ValueError(f'EigenControl.shift must be "auto", None or a positive number, '
+                                 f"got {self.shift!r}")
+        elif self.shift is not None and not 0.0 < float(self.shift) < float("inf"):
+            raise ValueError("EigenControl.shift must be positive and finite")
+        if self.shift_mode not in (None, "fixed", "adaptive"):
+            raise ValueError("EigenControl.shift_mode must be 'fixed', 'adaptive' or None, got "
+                             f"{self.shift_mode!r}")
+        if self.anderson_depth is not None and (isinstance(self.anderson_depth, bool)
+                                                or int(self.anderson_depth) < 1):
+            raise ValueError("EigenControl.anderson_depth must be a positive integer")
+        if self.dtype not in (None, "float64", "float32"):
+            raise ValueError("EigenControl.dtype must be 'float64', 'float32' or None, got "
+                             f"{self.dtype!r}")
+
+    def solve_options(self) -> dict:
+        """The eigen-solver's ``solve()`` keywords (settings that are not the default)."""
+        out = {} if self.shift == "auto" else dict(wielandt_shift=self.shift)
+        for field, key in (("shift_mode", "wielandt_mode"), ("anderson_depth", "anderson_depth"),
+                           ("cmfd", "cmfd")):
+            if getattr(self, field) is not None:
+                out[key] = getattr(self, field)
+        return out
+
+
+#: steady() keywords of before EigenControl, deprecated 2027-01-01 -> its field
+LOOSE_EIGEN_KEYWORDS = {"wielandt_shift": "shift", "wielandt_mode": "shift_mode",
+                        "anderson_depth": "anderson_depth", "cmfd": "cmfd"}
 
 
 @dataclass(frozen=True)
@@ -40,6 +104,15 @@ class SN:
                        (``None``: engine default).
     engine           : triangular and mesh sweep engine, ``"lu"`` (CPU) or
                        ``"levels"`` (``None``: lu on CPU, levels on GPU).
+    scb_form         : triangular S_N: the ``"corner"`` (second order) or
+                       ``"cell"`` form of scb (``None``: corner).
+    sweep            : the sweep's implementation: ``"fused"`` or ``"levels"`` on
+                       triangles (levels engine; ``None``: fused on the GPU),
+                       ``"wavefront"`` or ``"rows"`` on Cartesian grids. Cost only.
+    cmfd_coarsening  : CMFD cells of b x b transport cells, ``"auto"`` or b
+                       (``None``: the engine's default, auto on triangles, 1 on
+                       Cartesian grids, which have no "auto"). Mesh S_N sizes its
+                       blocks by ``solver_kwargs=dict(cmfd_cells=)``. Cost only.
     """
 
     n_polar: int | None = None
@@ -49,8 +122,12 @@ class SN:
     acceleration: str | None = None
     outer: str | None = None
     engine: str | None = None
+    scb_form: str | None = None
+    sweep: str | None = None
+    cmfd_coarsening: int | str | None = None
 
     def __post_init__(self):
+        _checked_blocks("SN", self.cmfd_coarsening)
         for name in ("n_polar", "n_azi"):
             value = getattr(self, name)
             if name == "n_polar" and value is None:
@@ -61,10 +138,19 @@ class SN:
                 or self.scattering_order < 0):
             raise ValueError("SN.scattering_order must be a non-negative integer")
         for name, allowed in (("scheme", _SCHEMES), ("acceleration", _INNER),
-                              ("outer", _OUTER), ("engine", _ENGINES)):
+                              ("outer", _OUTER), ("engine", _ENGINES),
+                              ("scb_form", _SCB_FORMS), ("sweep", _SWEEPS)):
             value = getattr(self, name)
             if value is not None and value not in allowed:
                 raise ValueError(f"SN.{name} must be one of {allowed} or None, got {value!r}")
+
+    def engine_options(self) -> dict:
+        """The engine's constructor keywords of the fields that are set, the quadrature
+        and ``scattering_order`` left out."""
+        return {key: getattr(self, field) for field, key in (
+            ("scheme", "scheme"), ("acceleration", "acceleration"), ("outer", "outer_acceleration"),
+            ("engine", "engine"), ("scb_form", "scb_form"), ("sweep", "sweep"),
+            ("cmfd_coarsening", "cmfd_coarsening")) if getattr(self, field) is not None}
 
 
 _AXIAL = ("diffusion", "sp3", "sp5", "sdp1", "sdp2")
@@ -90,8 +176,12 @@ class SN2D1D:
     axial_diffusion : the axial diffusion coefficient, ``"auto"``,
         ``"total"``, ``"outscatter"`` or ``"material"``.
 
-    ``None`` keeps the solver's default. Further constructor settings (the
-    CMFD and inner-iteration options) go in ``solver_kwargs``.
+    scb_form, sweep, cmfd_coarsening : as in :class:`SN` ("auto" is the default block size).
+    inner : the within-group solve, ``"auto"``, ``"krylov"``, ``"si"`` or ``"sweep"``.
+
+    ``None`` keeps the solver's default. The limit of the axial diffusion coefficient in
+    air is the model's (``axial_diffusion_limit``). Further constructor settings go in
+    ``solver_kwargs``.
     """
 
     n_polar: int = 3
@@ -103,16 +193,21 @@ class SN2D1D:
     axial: str | None = None
     axial_discretization: str | None = None
     axial_diffusion: str | None = None
+    scb_form: str | None = None
+    sweep: str | None = None
+    cmfd_coarsening: int | str | None = None
+    inner: str | None = None
 
     def __post_init__(self):
         if self.n_polar is None:
             raise ValueError("SN2D1D.n_polar must be a positive integer, got None")
         SN(n_polar=self.n_polar, n_azi=self.n_azi, scheme=self.scheme,
            scattering_order=self.scattering_order, acceleration=self.acceleration,
-           engine=self.engine)                            # the planar checks
+           engine=self.engine, scb_form=self.scb_form, sweep=self.sweep,
+           cmfd_coarsening=self.cmfd_coarsening)          # the planar checks
         for name, allowed in (("axial", _AXIAL),
                               ("axial_discretization", _AXIAL_DISCRETIZATIONS),
-                              ("axial_diffusion", _AXIAL_DIFFUSION)):
+                              ("axial_diffusion", _AXIAL_DIFFUSION), ("inner", _PLANE_INNER)):
             value = getattr(self, name)
             if value is not None and value not in allowed:
                 raise ValueError(f"SN2D1D.{name} must be one of {allowed} or None, "
@@ -124,7 +219,9 @@ class SN2D1D:
         for field, key in (("scheme", "scheme"), ("acceleration", "acceleration"),
                            ("engine", "engine"), ("axial", "axial_solver"),
                            ("axial_discretization", "axial_discretization"),
-                           ("axial_diffusion", "axial_diffusion")):
+                           ("axial_diffusion", "axial_diffusion"), ("scb_form", "scb_form"),
+                           ("sweep", "sweep"), ("cmfd_coarsening", "cmfd_coarsening"),
+                           ("inner", "inner")):
             if getattr(self, field) is not None:
                 out[key] = getattr(self, field)
         if self.scattering_order:

@@ -56,7 +56,7 @@ from .hybrid_tri_sn import HybridTriSNDiffusionSolver
 from .ldfe import ldfe_quadrature_2d, ldfe_sphere, mirror_maps
 from .mesh_sn import MeshSNTransportSolver
 from .sn import SNResult, SNTransportSolver, quadrature_2d
-from .options import (FTM, SN, SN2D1D, AdaptiveBDF, AdaptiveFTM, Detector, QuasiStatic,
+from .options import (FTM, SN, SN2D1D, AdaptiveBDF, AdaptiveFTM, Detector, EigenControl, QuasiStatic,
                       TimeControl)
 from .tri_sn import TriSNTransportSolver, sn_effective_kinetics
 from .sn_2d1d import TriSN2D1DResult, TriSN2D1DSolver
@@ -247,6 +247,7 @@ __all__ = [
     "Detector",
     "QuasiStatic",
     "TimeControl",
+    "EigenControl",
     "AdaptiveBDF",
     "AdaptiveFTM",
     "FTM",

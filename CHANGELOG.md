@@ -8,6 +8,10 @@ The work plan and its rationale are in
 
 ### Added
 
+- **`garnet.EigenControl`,** the eigenvalue iteration's settings as `steady(eigen=EigenControl(shift=,
+  shift_mode=, anderson_depth=, cmfd=, dtype=))` on every model class.
+- **`SN` and `SN2D1D` have `scb_form`, `sweep` and `cmfd_coarsening`,** `SN2D1D` also `inner`; before, they
+  went through `solver_kwargs`, which still takes them.
 - **An empty channel without a mesh, in 3-D diffusion, SP_N and SDP_N:** `TriReactor.set_cavity(...)`,
   `HexLattice.set_cavity(site)`, `MeshModel.set_cavity(...)` and `hpmr_core(central="streaming")` leave the
   channel's cells out and let its walls exchange neutrons by free flight (view factors; `garnet.cavity`).
@@ -413,6 +417,13 @@ The work plan and its rationale are in
 
 ### Changed
 
+- **The Wielandt shift is automatic in diffusion, SP_N and SDP_N:** `solve(wielandt_shift="auto")`, the
+  default, takes 0.3 where the cross sections have upscatter and the plain power iteration elsewhere, with
+  moving fuel, with `cmfd=` and where its vectors do not fit on the GPU. Same eigenpair: on the 11-group HP-MR
+  k moves by at most 0.1 pcm at the default tolerances, with about 10 outers for 100 to 300 and 2 to 4 times
+  fewer inner iterations. `wielandt_shift=None` is the former iteration. SPH-DF fits keep it.
+- **`steady()` of every model solves to the solvers' tolerances,** `tol_k=1e-7` and `tol_source=1e-6`; 1e-6 and 1e-5
+  before, which left k up to 1.1 pcm off (SDP1 on the 3-D HP-MR).
 - **The 3-D HP-MR of the published geometry leaves its central cell out** in diffusion, SP_N and SDP_N
   (`hpmr_core`, `hpmr_problem`, `hpmr_drum_worth`, `examples/hpmr_coupled_transient.py`): `central="streaming"` is
   the default, and k rises by 150 to 260 pcm at refine 8. `central="air"` gives the former results;
@@ -970,6 +981,8 @@ The work plan and its rationale are in
 
 ### Deprecated (warn now, removed in a later release)
 
+- **`steady(wielandt_shift=, wielandt_mode=, anderson_depth=, cmfd=)`:** pass `eigen=garnet.EigenControl(...)`.
+  The solvers' own `solve()` keeps these keywords.
 - `build_hpmr2d`, `build_hpmr3d`, `build_hpmr2d_pins`, `build_hpmr3d_pins`,
   `hpmr_locally_refined_problem`, `hpmr_locally_refined_mesh` and
   `hpmr_conforming_problem`: use `garnet.benchmarks.hpmr_core` or `hpmr_problem`, whose

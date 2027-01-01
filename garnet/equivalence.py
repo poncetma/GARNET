@@ -570,8 +570,8 @@ class SphDfNode:
         if self.kind == "raster":
             from .tri import TriDiffusionEigenSolver, tri_boundary_leakage
             geo = self.geo
-            shift = ({} if not geo["wielandt_shift"]
-                     else dict(wielandt_shift=geo["wielandt_shift"]))
+            # None: the plain iteration, which a warm start of the fit suits
+            shift = dict(wielandt_shift=geo["wielandt_shift"] or None)
             linked = self.interfaces is not None
             extra = self._mix()
             if linked:

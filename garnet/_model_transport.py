@@ -120,6 +120,13 @@ def _cartesian_sn_kw(sn, device):
         kw["acceleration"] = sn.acceleration
     if sn.outer is not None:
         kw["outer_acceleration"] = sn.outer
+    if sn.sweep is not None:
+        kw["sweep"] = sn.sweep
+    if sn.cmfd_coarsening is not None:
+        if sn.cmfd_coarsening == "auto":
+            raise ValueError('Cartesian S_N has no cmfd_coarsening="auto"; give the block size '
+                             "or leave SN.cmfd_coarsening unset")
+        kw["cmfd_coarsening"] = sn.cmfd_coarsening
     return kw
 
 
@@ -140,6 +147,8 @@ def _cartesian_sn_checks(model, method, sn, adjoint):
         refuse(model, method, "anisotropic_scattering")
     if sn.engine is not None:
         raise ValueError("SN.engine applies to triangular S_N only")
+    if sn.scb_form is not None:
+        raise ValueError("SN.scb_form applies to scb on triangles only")
     faces = normalize_bc(model._full_bc())
     for axis, pair in zip("xy", faces[:2]):
         for face in pair:
@@ -198,10 +207,7 @@ def _tri_sn_kw(sn, device, prisms):
     if sn.scheme == "diamond":
         raise ValueError("triangular S_N schemes are 'step' and 'scb', not 'diamond'")
     kw = dict(n_polar=_n_polar(sn, prisms), n_azi=sn.n_azi, device=device)
-    for field, key in (("scheme", "scheme"), ("acceleration", "acceleration"),
-                       ("outer", "outer_acceleration"), ("engine", "engine")):
-        if getattr(sn, field) is not None:
-            kw[key] = getattr(sn, field)
+    kw.update(sn.engine_options())
     if sn.scattering_order:
         kw["scattering_order"] = sn.scattering_order
     return kw
@@ -217,10 +223,7 @@ def tri_solver(reactor, method, device, adjoint, transport, region, solver_kwarg
     three_d = len(reactor.grid.shape) == 4
     mix = dict(mix_material=reactor.mix_material, mix_weight=reactor.mix_weight)
     kw = dict(n_polar=_n_polar(sn, three_d), n_azi=sn.n_azi, device=device)
-    for field, key in (("scheme", "scheme"), ("acceleration", "acceleration"),
-                       ("outer", "outer_acceleration"), ("engine", "engine")):
-        if getattr(sn, field) is not None:
-            kw[key] = getattr(sn, field)
+    kw.update(sn.engine_options())
     if sn.scheme == "diamond":
         raise ValueError("triangular S_N schemes are 'step' and 'scb', not 'diamond'")
     if method == "sn":
@@ -308,6 +311,11 @@ def _mesh_sn_kw(model, device, transport, method="sn"):
         refuse(model, method, "anisotropic_scattering")
     if sn.scheme == "diamond":
         raise ValueError("mesh S_N schemes are 'step' and 'scb', not 'diamond'")
+    absent = [f for f in ("scb_form", "sweep", "cmfd_coarsening", "inner")
+              if getattr(sn, f, None) is not None]
+    if absent:
+        raise ValueError(f"S_N on a mesh has no setting {absent}; its CMFD block size is "
+                         "solver_kwargs=dict(cmfd_cells=...)")
     law = model._bc if model._face_bc is None else model._face_bc
     unknown = sorted({str(f) for f in ([law] if np.ndim(law) == 0 else law)}
                      - {"vacuum", "reflective"})
@@ -317,10 +325,7 @@ def _mesh_sn_kw(model, device, transport, method="sn"):
     if planes:
         return law, dict(sn.solver_options(), device=device)
     kw = dict(n_polar=_n_polar(sn, model._dim == 3), n_azi=sn.n_azi, device=device)
-    for field, key in (("scheme", "scheme"), ("acceleration", "acceleration"),
-                       ("outer", "outer_acceleration"), ("engine", "engine")):
-        if getattr(sn, field) is not None:
-            kw[key] = getattr(sn, field)
+    kw.update(sn.engine_options())
     return law, kw
 
 
@@ -380,6 +385,8 @@ def sn2d1d_options(model, device, transport, solver_kwargs):
         refuse(model, SN2D1D_METHOD, "anisotropic_scattering")
     if sn.engine is not None:
         raise ValueError("SN2D1D.engine applies to triangular planes only")
+    if sn.scb_form is not None:
+        raise ValueError("SN2D1D.scb_form applies to triangular planes only")
     kw.pop("scheme", None)
     faces = normalize_bc(model._full_bc())
     radial = _cartesian_2d1d_radial(faces)

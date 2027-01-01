@@ -264,6 +264,17 @@ WIELANDT_MODES = ("fixed", "adaptive")
 _MULTIGROUP_DEFAULTS = dict(scatter_sweeps=None, inner_rtol=0.1, inner_maxiter=200,
                             restart=20, maxiter=200, rtol_cap=0.1)
 
+#: ``wielandt_shift="auto"`` with upscatter. On the 11-group HP-MR 0.3 took 10 outers and the
+#: fewest inner iterations of None, 0.05 and 0.3 (2027-01-01, docs/model_api_overhaul_plan.md)
+AUTO_WIELANDT_SHIFT = 0.3
+_AUTO_SHIFT_MEMORY = 0.6      # share of the free GPU memory its FGMRES vectors may take
+_AUTO_SHIFT_RESTART = 8       # a shifted solve takes about six FGMRES iterations
+
+
+def _has_upscatter(sigma_s, groups):
+    return any(sigma_s[h][g] is not None for g in range(groups) for h in range(g + 1, groups))
+
+
 # Below double precision, GMRES/FGMRES within-group solves ask for no less
 # than this many eps of ||diag(A) x0|| / ||b||, the rounding level of the
 # true residual they test (see _PowerIterationSolver.solve). That level was
@@ -323,8 +334,7 @@ class _ShiftedMultigroupSystem:
         # downscatter). One sweep then inverts the in-scatter exactly unless
         # there is upscatter, which gets a second sweep by default.
         self.order = tuple(range(G - 1, -1, -1) if adjoint else range(G))
-        upscatter = any(solver.sigma_s[h][g] is not None
-                        for g in range(G) for h in range(g + 1, G))
+        upscatter = _has_upscatter(solver.sigma_s, G)
         if opts["scatter_sweeps"] is None:
             opts["scatter_sweeps"] = 2 if upscatter else 1
         self.scatter_sweeps = int(opts["scatter_sweeps"])
@@ -809,11 +819,33 @@ class _PowerIterationSolver:
             src += weight[g] * self._phi(state[g], adjoint)
         return src
 
+    @property
+    def has_upscatter(self) -> bool:
+        """Whether any group scatters into a faster one."""
+        return _has_upscatter(self.sigma_s, self.n_groups)
+
+    def _auto_shift(self, multigroup_kwargs):
+        """(shift, multigroup_kwargs) of ``wielandt_shift="auto"`` with upscatter. On a
+        GPU the FGMRES workspace, 2 restart + 4 copies of the group states, may take
+        :data:`_AUTO_SHIFT_MEMORY` of the free memory: a longer restart than fits is
+        cut, and below :data:`_AUTO_SHIFT_RESTART` the plain iteration stays."""
+        options = dict(multigroup_kwargs or {})
+        if self.xp is np or "restart" in options:
+            return AUTO_WIELANDT_SHIFT, options
+        pool = self.xp.get_default_memory_pool()
+        free = self.xp.cuda.Device().mem_info[0] + pool.free_bytes()
+        state = sum(int(s.nbytes) for s in self._initial_state())
+        restart = min(_MULTIGROUP_DEFAULTS["restart"],
+                      (int(_AUTO_SHIFT_MEMORY * free / state) - 4) // 2)
+        if restart < _AUTO_SHIFT_RESTART:
+            return None, None
+        return AUTO_WIELANDT_SHIFT, dict(options, restart=restart)
+
     def solve(self, tol_k: float = 1e-7, tol_source: float = 1e-6,
               max_outer: int = 2000, inner_rtol_floor: float | None = None,
               k_guess: float = 1.0, verbose: bool = False,
               adjoint: bool = False, anderson_depth: int = 8,
-              initial_flux=None, state0=None, wielandt_shift: float | None = None,
+              initial_flux=None, state0=None, wielandt_shift: float | str | None = "auto",
               wielandt_mode: str = "fixed",
               multigroup_kwargs: dict | None = None,
               cmfd: dict | None = None) -> Result:
@@ -866,8 +898,13 @@ class _PowerIterationSolver:
         moment weights; for them the returned flux is the scalar importance
         src_weights . U*.
 
-        wielandt_shift : None (default) for the plain power iteration above, or
-        a positive ``delta_k`` for the Wielandt-shifted iteration. Each outer
+        wielandt_shift : "auto" (default), None for the plain power iteration
+        above, or a positive ``delta_k`` for the Wielandt-shifted iteration.
+        "auto" is :data:`AUTO_WIELANDT_SHIFT` where the cross sections have
+        upscatter, and None without it, with moving fuel, with ``cmfd`` and where
+        the shifted solve's vectors do not fit on the GPU
+        (:attr:`wielandt_shift_used`; None was the default until 2027-01-01).
+        Each outer
         after the first then solves, with ``lambda = 1/k`` and a shift
         ``k_s > k``,
 
@@ -928,6 +965,17 @@ class _PowerIterationSolver:
         # extra emission sum_i chi_d,i (lambda_i C_i(F) - beta_i F), with F
         # the fission source over k, set by the transient that owns the flow.
         drift = getattr(self, "delayed_drift", None)
+        if isinstance(wielandt_shift, str):
+            if wielandt_shift != "auto":
+                raise ValueError('wielandt_shift must be "auto", None or a positive delta_k, '
+                                 f"not {wielandt_shift!r}")
+            wielandt_shift = None
+            if drift is None and cmfd is None and self.has_upscatter:
+                wielandt_shift, multigroup_kwargs = self._auto_shift(multigroup_kwargs)
+            elif multigroup_kwargs:
+                raise ValueError("multigroup_kwargs applies only with wielandt_shift, which "
+                                 "'auto' leaves off here")
+        self.wielandt_shift_used = wielandt_shift
         if drift is not None and (adjoint or wielandt_shift is not None or cmfd is not None):
             raise Unsupported("precursor drift in the eigenproblem: forward power "
                               "iteration only (no adjoint, Wielandt shift or CMFD yet)")

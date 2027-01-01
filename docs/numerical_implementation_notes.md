@@ -212,6 +212,7 @@ through `transient_kwargs`.
 
 ## Wielandt-shifted eigenvalue iteration
 
+(By default on with δk = 0.3 where the cross sections have upscatter, `wielandt_shift="auto"`.)
 `solve(wielandt_shift=δk)` in `_PowerIterationSolver` (`garnet/solver.py`)
 replaces each outer after the first with
 
