@@ -354,7 +354,7 @@ def p_cavity(ctx, partial=False):
     r, base = ctx.steady(model=model), (ctx.steady(model=plain) if on_mesh else ctx.steady())
     _check(r.converged, "not converged")
     moved = abs(r.k_eff - base.k_eff) > 1e-6
-    _check(moved == (ctx.method == "diffusion"), f"k {r.k_eff:.8f} with the cavity, {base.k_eff:.8f} without")
+    _check(moved == (ctx.method not in ("sn", "sn-2d1d")), f"k {r.k_eff:.8f} with the cavity, {base.k_eff:.8f} without")
     return f"k={r.k_eff:.8f} (meshed {base.k_eff:.8f})"
 
 

@@ -36,15 +36,18 @@ def _kinetics(materials):
 
 
 def hpmr_problem(refine=4, layers=None, drums=0.0, *, data="endfb8", pins=False,
-                 mesh="uniform", absorber=None, geometry=DEFAULT_GEOMETRY, central="air", **options):
+                 mesh="uniform", absorber=None, geometry=DEFAULT_GEOMETRY, central=None, **options):
     """The parts of the HP-MR core of :func:`hpmr_core`, whose arguments these are.
 
     Returns a :class:`~garnet.benchmarks.hpmr.HpmrProblem`, or with ``mesh="local"`` or
     ``"conforming"`` a :class:`~garnet.benchmarks.hpmr.HpmrMeshProblem`. Its ``to_model()``
     is the model. A solver built from the parts of a 3-D core needs
-    ``axial_diffusion_limit=problem.axial_diffusion_limit`` besides the maps, a diffusion
-    solver with ``central="streaming"`` also ``cavity=problem.cavity``.
+    ``axial_diffusion_limit=problem.axial_diffusion_limit`` besides the maps, and a diffusion,
+    SP_N or SDP_N solver ``cavity=problem.cavity``: without it, the solver meshes the central cell
+    as ``central="air"`` does.
     """
+    if central is None:
+        central = "streaming" if layers is not None and _is_published(geometry) else "air"
     if central not in ("air", "streaming"):
         raise ValueError(f'central must be "air" or "streaming", got {central!r}')
     if central == "streaming" and layers is None:
@@ -130,7 +133,7 @@ def _problem(refine, layers, drums, *, data, pins, mesh, absorber, geometry, sam
 
 
 def hpmr_core(refine=4, layers=None, drums=0.0, *, data="endfb8", pins=False, mesh="uniform",
-              absorber=None, geometry=DEFAULT_GEOMETRY, central="air", **options):
+              absorber=None, geometry=DEFAULT_GEOMETRY, central=None, **options):
     """The HP-MR core as a model: ``core.steady("sn")``, ``core.transient(...)``.
 
     refine : 6 ``refine``**2 triangles per hexagon, whose side is 15.4 cm / ``refine``. At least 12
@@ -156,10 +159,12 @@ def hpmr_core(refine=4, layers=None, drums=0.0, *, data="endfb8", pins=False, me
         (uniform) and "centroid" (local) paint whole cells, which loses worth and moves in
         steps; "smeared" (uniform) mixes the arc into the whole hexagon.
     geometry : "published" (default) or "former", the core until 30 December 2026.
-    central : the empty central cell of a 3-D published core, on any ``mesh``, in diffusion: "air" (default) meshes
-        it, with the axial limit below; "streaming" leaves it out and lets its walls exchange
-        neutrons by free flight (:mod:`garnet.cavity`), about as accurate against S_N and with about
-        a quarter of the inner iterations. The other methods mesh the cell either way.
+    central : the empty central cell of a 3-D published core, on any ``mesh``, in diffusion, SP_N and
+        SDP_N. "streaming" (the default there since 1 January 2027) leaves it out and lets its walls
+        exchange neutrons by free flight (:mod:`garnet.cavity`), about as accurate in diffusion against
+        S_N as meshed air and with about a quarter of the inner iterations. "air", the former default,
+        meshes it with the axial limit below; k of diffusion is then 170 to 260 pcm lower at refine 8.
+        S_N and 2D/1D mesh the cell either way.
 
     A 3-D published core has the axial diffusion limits of its air
     (:func:`~garnet.benchmarks.hpmr.hpmr_axial_diffusion_limit`), which diffusion, SP_N, SDP_N and 2D/1D

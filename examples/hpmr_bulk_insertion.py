@@ -78,7 +78,7 @@ def k_of(materials):
         p.grid, materials, p.material_map, bc=p.bc, active=p.active,
         mask_bc=p.mask_bc, mix_material=p.mix_material,
         mix_weight=p.mix_weight, device=args.device,
-        axial_diffusion_limit=p.axial_diffusion_limit, dtype=DTYPE).solve(tol_k=1e-10, tol_source=1e-9).k_eff
+        axial_diffusion_limit=p.axial_diffusion_limit, cavity=p.cavity, dtype=DTYPE).solve(tol_k=1e-10, tol_source=1e-9).k_eff
 
 
 t_setup = time.perf_counter()

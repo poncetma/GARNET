@@ -14,10 +14,18 @@ from garnet.benchmarks.hpmr import PITCH, cell_sites
 from garnet.benchmarks.hpmr_thermal import hpmr_drum_ramp
 from garnet.capabilities import Unsupported
 from garnet.cavity import StreamingCavity, view_factors
-from garnet.tri import TriGrid, TriGroupOperator
+from garnet.spn import _SDPN_G, _SPN_C, _SPN_G, SDPNGroupOperator
+from garnet.transient import TransientSDPNSolver
+from garnet.tri import (TriGrid, TriGroupOperator, TriSDP2EigenSolver, TriSP1EigenSolver,
+                        TriSP3UEigenSolver)
 
 DEVICE = os.environ.get("GARNET_TEST_DEVICE", "cpu")
 TIGHT = dict(tol_k=1e-10, tol_source=1e-9)
+
+
+@pytest.fixture(scope="module")
+def pair():
+    return [hpmr_core(1, 10, 90.0, data="placeholder", central=c) for c in ("air", "streaming")]
 
 
 def _hexagon(per_side=1, side=15.0):
@@ -27,8 +35,8 @@ def _hexagon(per_side=1, side=15.0):
                      for s in range(6) for i in range(per_side)])
 
 
-def _core(**kw):
-    return hpmr_problem(1, 10, 0.0, data="placeholder", **kw)
+def _core(central="air"):
+    return hpmr_problem(1, 10, 0.0, data="placeholder", central=central)
 
 
 def _solver(p, **kw):
@@ -128,9 +136,9 @@ def test_operator_matrix_adjoint_and_precision():
     np.testing.assert_allclose(asnumpy(z), y, atol=2e-6 * np.abs(y).max())
 
 
-def test_the_model_uses_it_in_diffusion_only():
-    """k moves by less than 300 pcm from the meshed air (closed: thousands), forward and adjoint agree, the inner
-    iterations drop at least by half; S_N and SP3 of the same model still mesh the cell."""
+def test_the_model_uses_it():
+    """Diffusion: k moves by less than 300 pcm from the meshed air (closed: thousands), forward and adjoint agree, the inner
+    iterations drop at least by half."""
     air, core = (hpmr_core(1, 10, 0.0, data="placeholder", central=c) for c in ("air", "streaming"))
     tol = dict(device=DEVICE, tol_k=1e-8, tol_source=1e-7)
     a, s = air.steady("diffusion", **tol), core.steady("diffusion", **tol)
@@ -140,14 +148,138 @@ def test_the_model_uses_it_in_diffusion_only():
     hole = core.cavity.mask
     flux = np.asarray(asnumpy(s.flux[0]))
     assert flux[hole].max() < 1e-20 * flux.max() and np.all(core.active[hole])
-    loose = dict(device=DEVICE, tol_k=1e-6, tol_source=1e-5)
-    assert core.steady("sp3", **loose).k_eff == air.steady("sp3", **loose).k_eff
+
+
+def _moment_solver(cls, p, **kw):
+    options = dict(active=p.active, bc=p.bc, mask_bc=p.mask_bc, mix_material=p.mix_material,
+                   mix_weight=p.mix_weight, axial_diffusion_limit=p.axial_diffusion_limit, device=DEVICE)
+    return cls(p.grid, p.materials, p.material_map, **{**options, **kw})
+
+
+def test_sp1_is_diffusion():
+    """One moment: the same wall law as diffusion's, by other code. k to 1e-9."""
+    p = _core(central="streaming")
+    k = _solver(p, cavity=p.cavity).solve(**TIGHT).k_eff
+    assert _moment_solver(TriSP1EigenSolver, p, cavity=p.cavity).solve(**TIGHT).k_eff == pytest.approx(k, abs=1e-9)
+
+
+@pytest.mark.parametrize("method", ["sp3", "sp7", "sdp1", "sdp2", "sdp3"])
+def test_moments_follow_the_meshed_air(method):
+    """k within 5 pcm of the meshed air (black channel: see below), forward = adjoint, fewer inner iterations."""
+    air, core = (hpmr_core(1, 10, 0.0, data="placeholder", central=c) for c in ("air", "streaming"))
+    tol = dict(device=DEVICE, tol_k=1e-8, tol_source=1e-7)
+    a, s = air.steady(method, **tol), core.steady(method, **tol)
+    assert 1e-7 < abs(a.k_eff - s.k_eff) < 5e-5 and s.inner_iterations < 0.9 * a.inner_iterations
+    assert core.steady(method, adjoint=True, **tol).k_eff == pytest.approx(s.k_eff, abs=1e-7)
+    flux = np.asarray(asnumpy(s.flux[0]))
+    assert flux[core.cavity.mask].max() < 1e-20 * flux.max()
+
+
+@pytest.mark.parametrize("cls", [TriSP3UEigenSolver, TriSDP2EigenSolver])
+def test_a_black_channel_is_the_marshak_vacuum_of_an_excised_one(cls, monkeypatch):
+    """K = 0 against the existing coupled Marshak boundary around a region that is not active. Control: free flight
+    is more than 500 pcm away."""
+    p = _core(central="streaming")
+    size = p.cavity.index.size
+    free = _moment_solver(cls, p, cavity=p.cavity).solve(tol_k=1e-7, tol_source=1e-6).k_eff
+    known = _moment_solver(cls, p, active=p.active & ~p.cavity.mask).solve(**TIGHT).k_eff
+    monkeypatch.setattr(StreamingCavity, "exchange", lambda self, g=0, xp=np: xp.zeros((size, size)))
+    q = _core(central="streaming")
+    assert _moment_solver(cls, q, cavity=q.cavity).solve(**TIGHT).k_eff == pytest.approx(known, abs=1e-9)
+    assert abs(free - known) > 5e-3
+
+
+@pytest.mark.parametrize("coeffs, boundary, order", [(_SPN_C, _SPN_G, 1), (_SPN_C, _SPN_G, 3),
+                                                     (None, _SDPN_G, 1), (None, _SDPN_G, 2), (None, _SDPN_G, 3)])
+def test_isotropic_flux_in_a_closed_channel_carries_no_current(coeffs, boundary, order, monkeypatch):
+    """Every row of K adds up to 1 (nothing lost): the flux U = (1, 0, ...) then has no leakage at the walls in any
+    moment. Control: open ends leave more than 1e-3 of a vacuum face's. And apply_transpose is the transpose."""
+    p = _core(central="streaming")
+    xp = get_backend(DEVICE)
+    closed = StreamingCavity.exchange
+
+    def scaled(self, g=0, xp=np):
+        K = closed(self, g, xp)
+        return K + xp.diag(1.0 - K.sum(1))
+    D = xp.asarray(np.array([m.diffusion[0] for m in p.materials])[p.material_map])
+    total, none = xp.full(p.grid.shape, 0.4), xp.zeros(p.grid.shape)
+
+    def block():
+        cavity = _core(central="streaming").cavity
+        return cavity, SDPNGroupOperator(
+            xp, p.grid, D, total, none, order, bc="reflective", active=xp.asarray(cavity.outside(p.active)),
+            mask_bc=p.mask_bc, op_cls=TriGroupOperator, coeffs=coeffs, boundary_g=boundary[order],
+            cavity=cavity.group(0))
+    U = xp.zeros((order + 1, *p.grid.shape))
+    U[0] = xp.asarray(p.cavity.outside(p.active) * 1.0)
+    _, op = block()
+    at = lambda op: np.abs(asnumpy(op.apply(U)).reshape(order + 1, -1)[:, p.cavity.index]).max()  # noqa: E731
+    leak = at(op)
+    rng = np.random.default_rng(5)
+    x, y = (rng.random(U.shape) * p.cavity.outside(p.active) for _ in range(2))
+    forward = (y * asnumpy(op.apply(xp.asarray(x)))).sum()
+    assert (x * asnumpy(op.apply_transpose(xp.asarray(y)))).sum() == pytest.approx(forward, rel=1e-12)
+    swapped = (x * asnumpy(op.apply(xp.asarray(y)))).sum()
+    assert (abs(swapped / forward - 1.0) < 1e-12) == (coeffs is _SPN_C)         # SP_N is symmetric, SDP_N is not
+    monkeypatch.setattr(StreamingCavity, "exchange", scaled)
+    assert at(block()[1]) < 1e-12 and leak > 1e-4
+
+
+@pytest.mark.parametrize("method", ["sp3", "sdp2"])
+def test_moments_on_a_mesh(method):
+    """The prisms as MeshModel: the same k (1e-7), and a transient that stays in equilibrium."""
+    core, mesh = (hpmr_core(1, 10, 0.0, data="placeholder", central="streaming", **o)
+                  for o in ({}, dict(mesh="local", levels=0)))
+    tol = dict(device=DEVICE, tol_k=1e-8, tol_source=1e-7)
+    assert mesh.steady(method, **tol).k_eff == pytest.approx(core.steady(method, **tol).k_eff, abs=1e-7)
+    power = np.asarray(mesh.transient(0.1, 0.05, method=method, device=DEVICE).power)
+    assert np.abs(power / power[0] - 1.0).max() < 2e-5
+
+
+@pytest.mark.parametrize("method", ["sp3", "sdp2"])
+@pytest.mark.parametrize("kind", ["transient", "stepper", "quasi-static"])
+def test_moment_kinetics_keep_equilibrium_and_follow_the_meshed_air(kind, method, pair):
+    """As the diffusion test above; control (transient): steps without the exchange leave equilibrium by 1e-3."""
+    def run(model, change):
+        kw = dict(materials_at=_step(model, change), device=DEVICE, method=method)
+        if kind == "stepper":
+            stepper = model.stepper(0.1, 0.05, **kw)
+            stepper.advance(0.05), stepper.advance(0.05)
+            r = stepper.result()
+        elif kind == "quasi-static":
+            r = model.transient(0.1, 0.05, time=TimeControl(quasistatic=QuasiStatic(shape_dt=0.1)), **kw)
+        else:
+            r = model.transient(0.1, 0.05, **kw)
+        power = np.asarray(r.power)
+        return power / power[0]
+    air, core = pair
+    assert np.abs(run(core, 0.0) - 1.0).max() < 2e-5
+    change, same = run(core, 1e-3)[-1] - 1.0, run(air, 1e-3)[-1] - 1.0
+    assert change < -0.01 and change == pytest.approx(same, rel=0.02)
+    if kind == "transient":
+        plain = TransientSDPNSolver._build_ops
+
+        def without(self, *a, **kw):
+            ops, preconds = plain(self, *a, **kw)
+            for op in ops:
+                op._streaming = None
+            return ops, preconds
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(TransientSDPNSolver, "_build_ops", without)
+            assert np.abs(run(core, 0.0) - 1.0).max() > 1e-3
+
+
+def test_moment_solvers_refuse_what_the_cavity_cannot_carry():
+    p = _core(central="streaming")
+    for kw in (dict(marshak_vacuum=False), dict(symmetrize=True), dict(hybrid_mask=p.active)):
+        with pytest.raises(ValueError, match="cavity"):
+            _moment_solver(TriSDP2EigenSolver, p, cavity=p.cavity, **kw)
 
 
 def test_set_cavity_takes_a_material_a_mask_or_a_lattice_site():
     """The same cavity from the material, the mask and the benchmark's option; its absorption follows with_materials,
     not when it was given. Control: ten times the absorption moves k by more than 1 pcm."""
-    core = hpmr_core(1, 10, 0.0, data="placeholder")
+    core = hpmr_core(1, 10, 0.0, data="placeholder", central="air")
     mask = hpmr_core(1, 10, 0.0, data="placeholder", central="streaming").cavity.mask
     tol = dict(device=DEVICE, tol_k=1e-9, tol_source=1e-8)
     k = core.set_cavity(mask).steady("diffusion", **tol).k_eff
@@ -173,11 +305,6 @@ def test_set_cavity_takes_a_material_a_mask_or_a_lattice_site():
     np.testing.assert_array_equal(by_site.cavity.mask, by_name.cavity.mask)
     assert by_site.cavity.mask.sum() == 6 * 2**2 * 5
     assert by_site.steady("diffusion", **tol).k_eff == by_name.steady("diffusion", **tol).k_eff
-
-
-@pytest.fixture(scope="module")
-def pair():
-    return [hpmr_core(1, 10, 90.0, data="placeholder", central=c) for c in ("air", "streaming")]
 
 
 def _step(model, change):
@@ -305,11 +432,34 @@ def test_refinement_keeps_the_cavity_away_from_its_wall():
     air = near.with_materials({}).set_cavity(None)
     tol = dict(device=DEVICE, tol_k=1e-8, tol_source=1e-7)
     assert near.steady("diffusion", **tol).k_eff == pytest.approx(air.steady("diffusion", **tol).k_eff, abs=1e-3)
+    # the channel itself split: its half edges join to those of the core's cells, and nothing changes
+    inner = core.refine(core.cavity.mask, levels=1)
+    assert inner.mesh.n_cells > core.active.sum() and inner.cavity.index.size == core.cavity.index.size
+    for method in ("diffusion", "sp3"):
+        assert inner.steady(method, **tol).k_eff == pytest.approx(core.steady(method, **tol).k_eff, abs=1e-7)
     # split up to the wall's cells: their other faces have hanging nodes, whose correction would read the channel
     around = around.copy()
     around.reshape(-1)[core.cavity.index] = False
     with pytest.raises(ValueError, match="not orthogonal at the cavity"):
         core.refine(around).steady("diffusion", device=DEVICE)
+
+
+def test_streaming_is_the_default_of_the_published_3d_core():
+    """Published geometry with layers: the cavity, in the model, the drum worth and the coupling. Elsewhere air."""
+    from garnet.benchmarks.hpmr_thermal import build_hpmr_coupling, hpmr_drum_worth
+    plain, air, free = (hpmr_problem(1, 10, 0.0, data="placeholder", **kw)
+                        for kw in ({}, dict(central="air"), dict(central="streaming")))
+    assert air.cavity is None and np.array_equal(plain.cavity.mask, free.cavity.mask)
+    assert plain.to_model().cavity is plain.cavity and build_hpmr_coupling(plain).cavity is plain.cavity
+    assert hpmr_problem(1, 10, 0.0, data="placeholder", mesh="local").cavity is not None
+    for kw in (dict(layers=None), dict(layers=10, geometry="former"), dict(layers=None, mesh="local")):
+        assert hpmr_problem(1, drums=0.0, data="placeholder", **kw).cavity is None
+    worth = {c: hpmr_drum_worth(0.0, [180.0], refine=1, nz=10, central=c, device=DEVICE)[180.0]
+             for c in (None, "air", "streaming")}
+    assert worth[None] == worth["streaming"] and abs(worth["air"] - worth[None]) > 0.1
+    own = hpmr_drum_worth(0.0, [180.0], device=DEVICE, core=hpmr_problem(
+        1, 10, 0.0, data="placeholder", mesh="local", levels=0))[180.0]
+    assert own == pytest.approx(worth["streaming"], abs=0.05)
 
 
 def test_wrong_channels_are_refused():

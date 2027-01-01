@@ -245,7 +245,7 @@ def sdpn_eigen_solver(transient, materials, material_map, mix_material=None,
                    active=transient.active, mask_bc=transient.mask_bc,
                    symmetrize=transient._symmetrize, marshak_vacuum=transient.marshak_vacuum,
                    mix_material=mix_material, mix_weight=mix_weight,
-                   axial_diffusion_limit=transient.axial_diffusion_limit)
+                   axial_diffusion_limit=transient.axial_diffusion_limit, cavity=transient.cavity)
 
 
 def started_sdpn_stepper(transient, U, precursors, k0, steady, dt=None, **stepper_kwargs):

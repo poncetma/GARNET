@@ -31,7 +31,12 @@ time step:
   iteration. The geometry is the reason, not the code: with the same code the first
   5 s took 568 s on the published core and 135 s on the former one, which had no air.
 - The drums are volume-mixed on the standard mesh. Its error at small angles is the
-  same in all runs: this record compares time integration, not the drum worth.
+  same in all runs: this record compares time integration, not the drum worth. That
+  error is large: in 2-D static diffusion 90° → 90.26° inserts 178 pcm on this mesh and
+  33 pcm on the mesh along the arc, so the power history is not the reactor's.
+- The central channel is meshed as air (`--central air`). With free flight, the default
+  since 2027-01-01, the guarded run took 837 s, with a power up to 2.3 % lower
+  ([hpmr-central-channel](../hpmr-central-channel/README.md)).
 
 Data: [rerun-20261231/](rerun-20261231/), code c37b725 with the pending changes of
 that day. The two IQS runs were given the reference's end angle (`--drum-to`).
@@ -372,7 +377,7 @@ The submitted command was equivalent to:
 
 ```bash
 python -u examples/hpmr_coupled_transient.py \
-  --refine 4 --nz 20 --groups 11 \
+  --refine 4 --nz 20 --groups 11 --central air \
   --t-end 200 --dt 0.05 --dt-thermal 0.5 \
   --drum-from 90 --dollars 0.3076923076923077 \
   --t-start 1 --t-ramp 4 --n-angles 13 \

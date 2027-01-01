@@ -2666,7 +2666,14 @@ class TransientSDPNSolver:
                  dtype=np.float64, active=None, mask_bc=BC_VACUUM,
                  precond_degree: int = 0, symmetrize: bool | None = None,
                  linear_solver=None, marshak_vacuum: bool | None = None, on_step=None,
-                 precursor_flow=None, axial_diffusion_limit=None):
+                 precursor_flow=None, axial_diffusion_limit=None, cavity=None):
+        # as the steady solvers' (garnet.solver.SDPNEigenSolver)
+        self.cavity = cavity
+        if cavity is not None:
+            if marshak_vacuum is False or symmetrize:
+                raise ValueError("a streaming cavity needs the coupled Marshak boundary: leave "
+                                 "marshak_vacuum and symmetrize unset")
+            marshak_vacuum, active = True, cavity.outside(active)
         # as the steady solvers' (garnet.tri.TriSDPNEigenSolver)
         self.axial_diffusion_limit = axial_diffusion_limit
         _require_global_kinetics(kinetics, "TransientSDPNSolver",
@@ -2757,7 +2764,9 @@ class TransientSDPNSolver:
         self.dtype = np.dtype(dtype)
 
     def _build_ops(self, xp, fields, inv_vdt, G):
-        limits = _axial_limits(self.axial_diffusion_limit, G, self.grid)
+        limits = [dict(limit, **walls) for limit, walls in zip(
+            _axial_limits(self.axial_diffusion_limit, G, self.grid),
+            cavity_groups(self.cavity, G, self.grid))]
         if self._symmetrize and not self._diag_sym:
             if self.axial_diffusion_limit is not None:
                 raise ValueError("axial_diffusion_limit cannot use the symmetrizing-"

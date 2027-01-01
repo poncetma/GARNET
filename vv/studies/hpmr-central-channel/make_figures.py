@@ -4,7 +4,8 @@
 
 steady.json    one row per steady solve (method, mesh, drum angle): k, times, iterations, power by assembly and layer
 currents.json  S_N partial currents on the channel's surface by group and layer, per 1000 fission neutrons
-transients.json, arc.json (when the runs are done)  transients and the core meshed along its drums
+moments.json   SP_N and SDP_N, air and free flight: k, times, iterations
+transients.json, arc.json   transients and the core meshed along its drums
 """
 import json
 import sys
@@ -138,5 +139,26 @@ for name, table in (("transient", "transients.json"), ("arc", "arc.json")):
         factor = [x / y for x, y in pairs]
         R.number(name + "Low", f"{min(factor):.1f}")
         R.number(name + "High", f"{max(factor):.1f}")
+# ------------------------------------------------------------------ SP_N and SDP_N
+moments = {(r["method"], r["refine"], r["central"], r["angle"]): r
+           for r in json.loads((HERE / "data/moments.json").read_text())}
+assert all(r["converged"] for r in moments.values())
+rows, gains = [], []
+for m, label in (("sp3", "SP3"), ("sp5", "SP5"), ("sdp1", "SDP1"), ("sdp2", "SDP2")):
+    for refine in (4, 8):
+        a, s = (moments[m, refine, c, 0.0] for c in ("air", "streaming"))
+        gains.append(np.mean(a["seconds"]) / np.mean(s["seconds"]))
+        row = [label, refine, f"{np.mean(a['seconds']):.1f}", f"{np.mean(s['seconds']):.1f}", f"{gains[-1]:.1f}"]
+        for angle in (0.0, 180.0):
+            row.append(" / ".join(vv.sf(1e5 * (moments[m, refine, c, angle]["k"] - steady["sn", refine, angle]["k"]), 0)
+                                  for c in ("air", "streaming")))
+        row.append(" / ".join(comma(1e5 * (1 / moments[m, refine, c, 0.0]["k"] - 1 / moments[m, refine, c, 180.0]["k"]))
+                              for c in ("air", "streaming")))
+        rows.append(row)
+R.table("moments.tex", "|l|r|r|r|r|r|r|r|",
+        ["method", "refine", "air (s)", "free flight (s)", "faster by", "$k$, drums in (pcm)", "$k$, drums out (pcm)",
+         "worth (pcm)"], rows)
+R.number("momentsLow", f"{min(gains):.1f}")
+R.number("momentsHigh", f"{max(gains):.1f}")
 R.write_numbers()
 print("tables, numbers and figure written")

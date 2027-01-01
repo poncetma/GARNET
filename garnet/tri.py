@@ -404,8 +404,9 @@ class TriGroupOperator:
             diag = xp.where(act, diag, 1.0)
 
         self.cavity, self._cavity_terms = cavity, None
-        if cavity is not None:
-            cells, own, rest = cavity.terms(xp, D)
+        terms = None if cavity is None else cavity.terms(xp, D)
+        if terms is not None:                       # (None: a moment of SDPNGroupOperator, which adds them)
+            cells, own, rest = terms
             flat = diag.reshape(-1).copy()
             flat[cells] += own.astype(flat.dtype)
             diag = flat.reshape(diag.shape)

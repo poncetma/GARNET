@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .backend import asnumpy, device_name, get_backend, synchronize
-from .cavity import cavity_groups
+from .cavity import StreamingCavity, cavity_groups
 from .capabilities import Unsupported
 from .blend import MaterialBlend
 from .grid import Grid
@@ -1125,7 +1125,21 @@ class SDPNEigenSolver(_PowerIterationSolver):
     def __init__(self, *args, linear_solver: str | None = None,
                  marshak_vacuum: bool | None = None, symmetrize: bool | None = None,
                  spn_precondition: int | bool = 0,
-                 anisotropic_scattering: bool = False, axial_diffusion_limit=None, **kwargs):
+                 anisotropic_scattering: bool = False, axial_diffusion_limit=None,
+                 cavity=None, **kwargs):
+        # cavity: a garnet.cavity.StreamingCavity (triangular prisms and extruded
+        # meshes), which takes the coupled Marshak boundary
+        self.cavity = cavity
+        if cavity is not None:
+            if not isinstance(cavity, StreamingCavity):
+                raise TypeError("cavity must be a garnet.cavity.StreamingCavity")
+            if marshak_vacuum is False or symmetrize:
+                raise ValueError("a streaming cavity needs the coupled Marshak boundary: leave "
+                                 "marshak_vacuum and symmetrize unset")
+            if kwargs.get("hybrid_mask") is not None:
+                raise ValueError("a streaming cavity does not combine with a hybrid mask")
+            marshak_vacuum = True
+            kwargs["active"] = cavity.outside(kwargs.get("active"))
         # axial_diffusion_limit: triangular prisms and 3-D meshes, see
         # garnet.tri.TriSDPNEigenSolver
         self.axial_diffusion_limit = axial_diffusion_limit
@@ -1291,6 +1305,7 @@ class SDPNEigenSolver(_PowerIterationSolver):
         if self.axial_diffusion_limit is not None:
             from .tri import checked_axial_limit
             limit = checked_axial_limit(self.axial_diffusion_limit, self.n_groups, grid)
+        walls = cavity_groups(self.cavity, self.n_groups, grid)
         self.ops = [SDPNGroupOperator(self.xp, grid, diffusion[g], sigma_t[g],
                                       removal[g], order=self._order, bc=bc,
                                       active=self.active, mask_bc=self.mask_bc,
@@ -1299,7 +1314,7 @@ class SDPNEigenSolver(_PowerIterationSolver):
                                       symmetrize=self._symmetrize,
                                       hybrid_mask=self.hybrid_mask,
                                       hybrid_confine=self.hybrid_confine,
-                                      sigma_moments=sig_m[g], axial_limit=limit[g])
+                                      sigma_moments=sig_m[g], axial_limit=limit[g], **walls[g])
                     for g in range(self.n_groups)]
         if self._spn_precond:
             # Matched-order standard-SPN companion blocks (symmetric tables,
@@ -1312,7 +1327,7 @@ class SDPNEigenSolver(_PowerIterationSolver):
                 coeffs=_SPN_C, boundary_g=bg_spn,
                 hybrid_mask=self.hybrid_mask,
                 hybrid_confine=self.hybrid_confine, sigma_moments=sig_m[g],
-                axial_limit=limit[g])
+                axial_limit=limit[g], **walls[g])
                 for g in range(self.n_groups)]
 
     def _spn_moment_data(self, diffusion):

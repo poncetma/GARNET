@@ -17,11 +17,14 @@
 
 \begin{itemize}
 \item The central hexagon of the published HP-MR is empty over its whole height. Diffusion needs
-  either air with a limited diffusion coefficient there, the default, or a condition at its walls.
+  either air with a limited diffusion coefficient there or a condition at its walls.
 \item \textbf{Free flight between the walls} (\code{central="streaming"}, \code{set\_cavity}) is
   \gainLow{} to \gainHigh{} times faster in steady solves on a GH200 and \transientLow{} to
   \transientHigh{} times in transients, and about as close to \SN{} as the meshed air. On the core meshed
   along its drums the factor is \arcLow{} to \arcHigh.
+\item \textbf{In SP$_N$ and SDP$_N$} it is \momentsLow{} to \momentsHigh{} times faster, most in SDP$_N$.
+\item \textbf{Free flight is the default} of the 3-D core in these methods since January 2027.
+  \code{central="air"} gives the former results.
 \item It needs no \SN{} run and no fit: view factors give the neutrons that come back to the wall as \SN{}
   does, \albedoView{} against \albedoSn{} of those that leave it.
 \item \textbf{A local albedo from \SN{} does not work.} It holds for every drum angle, but it reaches
@@ -91,6 +94,19 @@ belong:
 their skewed faces costs time in every step, so the transient gains less than its iterations. One run per
 transient; the nodes were shared.
 
+\section{SP$_N$ and SDP$_N$}
+
+One GH200, mean of three solves with the drums in, $k$ to $10^{-7}$, with a Wielandt shift of 0.05. $k$ is the
+difference from \SN{} on the same mesh. Pairs: air / free flight.
+
+\tablefile{moments.tex}
+
+\begin{itemize}
+\item The gain is largest in SDP$_N$, which takes longest on the meshed air.
+\item With free flight $k$ is 118 to 239~pcm higher and the drum worth about 1~\% lower than with air, as in
+  diffusion, and further from \SN{} by that much. \SN{} itself has a worth of 10,017~pcm at refine 8.
+\end{itemize}
+
 \clearpage
 \appendix
 
@@ -116,6 +132,11 @@ The idea is old: Hassitt~\cite{hassitt} iterated on the streaming between all po
 Carter~\cite{carter} set boundary conditions at holes. Gerwin and Scherer~\cite{gerwin} took the other way,
 a cavity as a diffusion region with fitted coefficients. No HP-MR model with either was found; the published
 Griffin model meshes the channel in \SN{}.
+
+\paragraph{SP$_N$ and SDP$_N$.} What comes back is isotropic in the half space, as the cosine emission assumes. The
+coupled Marshak vacuum $\mathbf J=G\,\mathbf U_s$ of the pseudo-moments gets this distribution as a source,
+$\mathbf J=G\,\mathbf U_s-4\,G\,\mathbf e_1J^-$, so that an isotropic flux carries no current. One dense matrix per
+group is enough again. SP1 reproduces the $k$ of diffusion to $10^{-9}$.
 
 \section{The albedo from S$_N$}
 

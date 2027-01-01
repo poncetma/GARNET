@@ -400,7 +400,7 @@ class SDPNTransientStepper(KineticsStepper):
                       active=s.active, mask_bc=s.mask_bc,
                       symmetrize=s._symmetrize, marshak_vacuum=s.marshak_vacuum,
                       mix_material=mix, mix_weight=weight,
-                      axial_diffusion_limit=s.axial_diffusion_limit)
+                      axial_diffusion_limit=s.axial_diffusion_limit, cavity=s.cavity)
         G = self.G = eig.n_groups
         self.M = s.order + 1
         if len(kin.velocities) != G:

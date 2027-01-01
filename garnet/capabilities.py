@@ -291,7 +291,8 @@ STEADY_FIRST = ("steady", "adjoint", "volume_mix", "anisotropic_scattering", "in
 TRANSIENT_GATED = tuple(f for f in MARCH if f not in STEADY_FIRST)
 
 _CAVITY = ("set_cavity needs an extruded core, a 3-D (prism) TriReactor or a MeshModel of equal "
-           "layers: free flight between the walls of an empty channel is a diffusion option there")
+           "layers: free flight between the walls of an empty channel is an option of "
+           "diffusion, SP_N and SDP_N there")
 _MESH_NO_HYBRID = "hybrid S_N is not available on unstructured meshes (method='sn' is)"
 _MESH_2D1D = ("2D/1D on unstructured meshes needs a 3-D mesh of whole layers, has isotropic "
               "scattering, and its transient takes finite-difference axial diffusion only")
@@ -326,11 +327,11 @@ RULES = [
     _no(tuple(k for k in MODEL_KINDS if k not in ("TriReactor-3d", "MeshModel")), "*", "cavity",
         _CAVITY,
         "docs/model_api.md#an-empty-channel-set_cavity"),
-    _partial("MeshModel", "diffusion", "cavity",
+    _partial("MeshModel", ("diffusion",) + SPN_ALL, "cavity",
              "an extruded 3-D mesh of equal layers, orthogonal at the channel's wall; steady (also "
              "adjoint) and transient", "docs/model_api.md#an-empty-channel-set_cavity"),
-    _partial(("TriReactor-3d", "MeshModel"), SPN_ALL + ("sn", "sn-2d1d"), "cavity",
-             "set_cavity acts in diffusion; the other methods mesh the channel",
+    _partial(("TriReactor-3d", "MeshModel"), ("sn", "sn-2d1d"), "cavity",
+             "set_cavity acts in diffusion, SP_N and SDP_N; S_N and 2D/1D mesh the channel",
              "docs/model_api.md#an-empty-channel-set_cavity"),
     # ---- MeshModel: what the class lacks, for every method -------------------
     # (its steady() refuses another method first; stepper, thermal coupling,

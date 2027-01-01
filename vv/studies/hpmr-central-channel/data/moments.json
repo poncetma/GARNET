@@ -1,0 +1,514 @@
+[
+{
+"method": "sp3",
+"refine": 4,
+"layers": 20,
+"central": "air",
+"angle": 0.0,
+"k": 0.993367634038465,
+"converged": true,
+"seconds": [
+9.156720148399472,
+8.789414709433913,
+8.806537847034633
+],
+"inners": 35260,
+"outers": 9,
+"peak": 207.09800921240725
+},
+{
+"method": "sp3",
+"refine": 4,
+"layers": 20,
+"central": "air",
+"angle": 180.0,
+"k": 1.0803627466217802,
+"converged": true,
+"seconds": [
+9.828007898293436
+],
+"inners": 38811,
+"outers": 7,
+"peak": 144.66931775836235
+},
+{
+"method": "sp3",
+"refine": 4,
+"layers": 20,
+"central": "streaming",
+"angle": 0.0,
+"k": 0.9952149370118865,
+"converged": true,
+"seconds": [
+4.9135886849835515,
+4.8811372658237815,
+4.9175485437735915
+],
+"inners": 8370,
+"outers": 10,
+"peak": 208.98851319350982
+},
+{
+"method": "sp3",
+"refine": 4,
+"layers": 20,
+"central": "streaming",
+"angle": 180.0,
+"k": 1.0816101178959345,
+"converged": true,
+"seconds": [
+5.4397918451577425
+],
+"inners": 9439,
+"outers": 8,
+"peak": 145.72625169099692
+},
+{
+"method": "sp3",
+"refine": 8,
+"layers": 40,
+"central": "air",
+"angle": 0.0,
+"k": 0.9883450892571557,
+"converged": true,
+"seconds": [
+28.73963692318648,
+28.64727369323373,
+28.650145676918328
+],
+"inners": 74685,
+"outers": 9,
+"peak": 201.18776040661527
+},
+{
+"method": "sp3",
+"refine": 8,
+"layers": 40,
+"central": "air",
+"angle": 180.0,
+"k": 1.0800140771825193,
+"converged": true,
+"seconds": [
+35.68238207139075
+],
+"inners": 92866,
+"outers": 8,
+"peak": 137.6235484784069
+},
+{
+"method": "sp3",
+"refine": 8,
+"layers": 40,
+"central": "streaming",
+"angle": 0.0,
+"k": 0.9907365090297668,
+"converged": true,
+"seconds": [
+11.119739905931056,
+11.123652981594205,
+11.114542641676962
+],
+"inners": 20497,
+"outers": 9,
+"peak": 203.27897886761335
+},
+{
+"method": "sp3",
+"refine": 8,
+"layers": 40,
+"central": "streaming",
+"angle": 180.0,
+"k": 1.081590227554819,
+"converged": true,
+"seconds": [
+13.334745164960623
+],
+"inners": 24735,
+"outers": 8,
+"peak": 138.8239453182863
+},
+{
+"method": "sp5",
+"refine": 4,
+"layers": 20,
+"central": "air",
+"angle": 0.0,
+"k": 0.9935545098532297,
+"converged": true,
+"seconds": [
+9.591764462180436,
+9.469323907978833,
+9.372967000119388
+],
+"inners": 33861,
+"outers": 9,
+"peak": 206.97079891423817
+},
+{
+"method": "sp5",
+"refine": 4,
+"layers": 20,
+"central": "air",
+"angle": 180.0,
+"k": 1.0803116154553642,
+"converged": true,
+"seconds": [
+10.131703128106892
+],
+"inners": 36317,
+"outers": 7,
+"peak": 144.7162171729457
+},
+{
+"method": "sp5",
+"refine": 4,
+"layers": 20,
+"central": "streaming",
+"angle": 0.0,
+"k": 0.9953664446414153,
+"converged": true,
+"seconds": [
+5.401748805306852,
+5.4405748303979635,
+5.418316345661879
+],
+"inners": 9046,
+"outers": 9,
+"peak": 208.86586464424266
+},
+{
+"method": "sp5",
+"refine": 4,
+"layers": 20,
+"central": "streaming",
+"angle": 180.0,
+"k": 1.0815368466206063,
+"converged": true,
+"seconds": [
+6.556179971434176
+],
+"inners": 10850,
+"outers": 8,
+"peak": 145.7728645583458
+},
+{
+"method": "sp5",
+"refine": 8,
+"layers": 40,
+"central": "air",
+"angle": 0.0,
+"k": 0.988613610992002,
+"converged": true,
+"seconds": [
+42.50979861430824,
+42.3889452945441,
+42.45864636823535
+],
+"inners": 75026,
+"outers": 9,
+"peak": 200.98146940896916
+},
+{
+"method": "sp5",
+"refine": 8,
+"layers": 40,
+"central": "air",
+"angle": 180.0,
+"k": 1.0799602997844604,
+"converged": true,
+"seconds": [
+50.757439237087965
+],
+"inners": 89715,
+"outers": 8,
+"peak": 137.6722268334427
+},
+{
+"method": "sp5",
+"refine": 8,
+"layers": 40,
+"central": "streaming",
+"angle": 0.0,
+"k": 0.9909733288726956,
+"converged": true,
+"seconds": [
+13.74539088923484,
+13.767209351994097,
+13.737302574329078
+],
+"inners": 20353,
+"outers": 9,
+"peak": 203.0779122144282
+},
+{
+"method": "sp5",
+"refine": 8,
+"layers": 40,
+"central": "streaming",
+"angle": 180.0,
+"k": 1.081517958294741,
+"converged": true,
+"seconds": [
+17.10616499464959
+],
+"inners": 25468,
+"outers": 8,
+"peak": 138.8718874038911
+},
+{
+"method": "sdp1",
+"refine": 4,
+"layers": 20,
+"central": "air",
+"angle": 0.0,
+"k": 0.9936388903180152,
+"converged": true,
+"seconds": [
+15.401731551624835,
+15.12174469139427,
+15.161087065003812
+],
+"inners": 36079,
+"outers": 9,
+"peak": 206.9236541975629
+},
+{
+"method": "sdp1",
+"refine": 4,
+"layers": 20,
+"central": "air",
+"angle": 180.0,
+"k": 1.0804540439134522,
+"converged": true,
+"seconds": [
+15.030522271990776
+],
+"inners": 35616,
+"outers": 7,
+"peak": 144.6458737055972
+},
+{
+"method": "sdp1",
+"refine": 4,
+"layers": 20,
+"central": "streaming",
+"angle": 0.0,
+"k": 0.995385012767667,
+"converged": true,
+"seconds": [
+6.286193992942572,
+6.239017092622817,
+6.204921206459403
+],
+"inners": 7611,
+"outers": 10,
+"peak": 208.83929178101153
+},
+{
+"method": "sdp1",
+"refine": 4,
+"layers": 20,
+"central": "streaming",
+"angle": 180.0,
+"k": 1.0816388037767766,
+"converged": true,
+"seconds": [
+7.034588170237839
+],
+"inners": 8655,
+"outers": 8,
+"peak": 145.7146641238547
+},
+{
+"method": "sdp1",
+"refine": 8,
+"layers": 40,
+"central": "air",
+"angle": 0.0,
+"k": 0.9886573348366298,
+"converged": true,
+"seconds": [
+99.84787000715733,
+99.79985826462507,
+101.90337283909321
+],
+"inners": 105151,
+"outers": 9,
+"peak": 200.9747349845422
+},
+{
+"method": "sdp1",
+"refine": 8,
+"layers": 40,
+"central": "air",
+"angle": 180.0,
+"k": 1.0801200899187104,
+"converged": true,
+"seconds": [
+113.03048041742295
+],
+"inners": 113927,
+"outers": 8,
+"peak": 137.59474126478977
+},
+{
+"method": "sdp1",
+"refine": 8,
+"layers": 40,
+"central": "streaming",
+"angle": 0.0,
+"k": 0.9909508538200438,
+"converged": true,
+"seconds": [
+17.886754327453673,
+17.66890096385032,
+17.695861010812223
+],
+"inners": 15347,
+"outers": 9,
+"peak": 203.0865788219367
+},
+{
+"method": "sdp1",
+"refine": 8,
+"layers": 40,
+"central": "streaming",
+"angle": 180.0,
+"k": 1.081637789074032,
+"converged": true,
+"seconds": [
+26.176661271601915
+],
+"inners": 22619,
+"outers": 8,
+"peak": 138.80244427260996
+},
+{
+"method": "sdp2",
+"refine": 4,
+"layers": 20,
+"central": "air",
+"angle": 0.0,
+"k": 0.9936192409404054,
+"converged": true,
+"seconds": [
+17.136674411594868,
+17.153790263459086,
+17.21701603475958
+],
+"inners": 36201,
+"outers": 9,
+"peak": 206.9382543464869
+},
+{
+"method": "sdp2",
+"refine": 4,
+"layers": 20,
+"central": "air",
+"angle": 180.0,
+"k": 1.080305120824346,
+"converged": true,
+"seconds": [
+18.389291188679636
+],
+"inners": 38854,
+"outers": 8,
+"peak": 144.72982876497053
+},
+{
+"method": "sdp2",
+"refine": 4,
+"layers": 20,
+"central": "streaming",
+"angle": 0.0,
+"k": 0.9954089300025883,
+"converged": true,
+"seconds": [
+5.956195468083024,
+5.975045632570982,
+5.9563853507861495
+],
+"inners": 6775,
+"outers": 8,
+"peak": 208.8419466715655
+},
+{
+"method": "sdp2",
+"refine": 4,
+"layers": 20,
+"central": "streaming",
+"angle": 180.0,
+"k": 1.0815156140541569,
+"converged": true,
+"seconds": [
+7.894861067645252
+],
+"inners": 8872,
+"outers": 8,
+"peak": 145.78812206745081
+},
+{
+"method": "sdp2",
+"refine": 8,
+"layers": 40,
+"central": "air",
+"angle": 0.0,
+"k": 0.9887104865005191,
+"converged": true,
+"seconds": [
+138.92911210563034,
+140.11139444168657,
+144.89659818448126
+],
+"inners": 101014,
+"outers": 9,
+"peak": 200.9187729264249
+},
+{
+"method": "sdp2",
+"refine": 8,
+"layers": 40,
+"central": "air",
+"angle": 180.0,
+"k": 1.0799533746371077,
+"converged": true,
+"seconds": [
+150.96191276516765
+],
+"inners": 107210,
+"outers": 8,
+"peak": 137.68634528050762
+},
+{
+"method": "sdp2",
+"refine": 8,
+"layers": 40,
+"central": "streaming",
+"angle": 0.0,
+"k": 0.9910490772742317,
+"converged": true,
+"seconds": [
+23.2359378663823,
+23.523595713078976,
+23.736632227897644
+],
+"inners": 17360,
+"outers": 10,
+"peak": 203.02325750237708
+},
+{
+"method": "sdp2",
+"refine": 8,
+"layers": 40,
+"central": "streaming",
+"angle": 180.0,
+"k": 1.081497521345685,
+"converged": true,
+"seconds": [
+28.239854126237333
+],
+"inners": 20971,
+"outers": 8,
+"peak": 138.88683911258272
+}
+]

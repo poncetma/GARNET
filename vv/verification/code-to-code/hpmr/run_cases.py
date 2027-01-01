@@ -145,7 +145,8 @@ def threed():
                                  ("polar", 6, 10), ("polar", 6, 20), ("polar", 8, 20)):
         res = {}
         for ang in (180.0, 0.0):
-            p = hpmr_problem(refine, nz, drums=ang, data="placeholder", absorber=absorber)
+            p = hpmr_problem(refine, nz, drums=ang, data="placeholder", absorber=absorber,
+                             central="air")
             r, s = solve(p, TOL3)
             res[ang] = (p, r, s)
         p, r, _ = res[180.0]
@@ -183,7 +184,7 @@ def unstructured3d():
     mesh2d, cmat2d = part.mesh, part.cell_material
     c3, cells3, cm3 = _extrude_wedges(mesh2d.coords, mesh2d.cells, cmat2d, nz, TOTAL_HEIGHT)
     mesh3d = assemble_mesh_3d(c3, cells3, cm3)
-    p = hpmr_problem(refine, nz, drums=angle, data="placeholder", absorber="raster")
+    p = hpmr_problem(refine, nz, drums=angle, data="placeholder", absorber="raster", central="air")
     # the core's axial limits, from the raster cell with the same centre; the
     # wedges of a triangle follow each other from the bottom up
     centres = tri_cell_centroids(p.raster).reshape(-1, 2)

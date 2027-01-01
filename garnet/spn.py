@@ -630,7 +630,9 @@ class SDPNGroupOperator:
                  active=None, mask_bc=BC_VACUUM, op_cls=None, coeffs=None,
                  boundary_g=None, theta=None, symmetrize=False,
                  hybrid_mask=None, hybrid_mask_bc=BC_REFLECTIVE,
-                 hybrid_confine=False, sigma_moments=None, axial_limit=None):
+                 hybrid_confine=False, sigma_moments=None, axial_limit=None, cavity=None):
+        # cavity: one group of a garnet.cavity.StreamingCavity (needs boundary_g);
+        # ``active`` is then without its cells
         # axial_limit: the largest axial D_1 (garnet.tri.TriGroupOperator). It
         # stands for a smallest Sigma of the odd moments, 1 / (3 axial_limit),
         # so D_i = 1 / ((4i - 1) Sigma) takes 3 / (4i - 1) of it
@@ -639,6 +641,8 @@ class SDPNGroupOperator:
         coeffs = coeffs if coeffs is not None else _SDPN_C
         if order not in coeffs:
             raise ValueError(f"order must be one of {sorted(coeffs)}, got {order!r}")
+        if cavity is not None and (boundary_g is None or hybrid_mask is not None):
+            raise ValueError("a streaming cavity needs the coupled Marshak boundary and no hybrid mask")
         self.xp = xp
         op_cls = op_cls or GroupOperator
         c = coeffs[order]
@@ -765,7 +769,8 @@ class SDPNGroupOperator:
             op_cls(xp, grid, D_list[i], A(i, i), bc=bc_mom,
                    active=(active if i == 0 or not confined else hi_active),
                    mask_bc=(mask_bc_mom if i == 0 or not confined else hybrid_mask_bc),
-                   **({} if limits is None else dict(axial_limit=limits[i])))
+                   **({} if limits is None else dict(axial_limit=limits[i])),
+                   **({} if cavity is None else dict(cavity=cavity.closed())))
             for i in range(M)]
         self.symmetric = self.symmetric and all(getattr(m, "symmetric", True)
                                                 for m in self.moments)
@@ -773,6 +778,8 @@ class SDPNGroupOperator:
         # moment operator); zeroing their inter-moment coupling too keeps that
         # block the identity, so a zero source leaves them exactly zero.
         active_f = None if active is None else xp.asarray(active).astype(bool)
+        if cavity is not None and active_f is None:      # a mesh has no inactive cells
+            active_f = ~xp.asarray(cavity.mask)
         # Off-diagonal reaction coupling A_ij (i != j) is a cell term, so it
         # carries the same metric weight as the moment operators' removal.
         w = getattr(self.moments[0], "rhs_weight", None)
@@ -791,10 +798,20 @@ class SDPNGroupOperator:
                     self.coupling[(i, j)] = a
         self.rhs_weight = w
         diag = xp.stack([m.diag for m in self.moments])   # (M, *grid)
+        self._streaming = None
         if boundary_g is not None:
+            # the channel counts as active here: its walls are no vacuum faces
+            around = (active if cavity is None or active is None else
+                      xp.asarray(active).astype(bool) | xp.asarray(cavity.mask))
             self.marshak = _vacuum_blocks(xp, grid, bc, D_list, boundary_g,
-                                          active=active, mask_bc=mask_bc, op_cls=op_cls,
+                                          active=around, mask_bc=mask_bc, op_cls=op_cls,
                                           axial_limits=limits)
+            if cavity is not None:
+                channel = xp.asarray(cavity.mask)
+                outside = [(index, K, ~channel[index]) for index, K in self.marshak]
+                walls, self._streaming = cavity.moment_terms(xp, D_list, boundary_g)
+                self.marshak = [(tuple(i[keep] for i in index), K[keep])
+                                for index, K, keep in outside if bool(keep.any())] + [walls]
             # Fold the coupled boundary's diagonal (i,i) into the Jacobi diagonal.
             for index, K in self.marshak:
                 for i in range(M):
@@ -896,6 +913,14 @@ class SDPNGroupOperator:
         if self.marshak is not None and stack is None:
             # (the fused stack carries the term itself: _with_marshak)
             _apply_marshak(xp, out, u, self.marshak, transpose)
+        if self._streaming is not None:
+            # the walls of a streaming cavity with each other (garnet.cavity)
+            cells, column, row, rest = (a if a.dtype.kind == "i" else a.astype(u.dtype, copy=False)
+                                        for a in self._streaming)
+            if transpose:
+                column, row, rest = row, column, rest.T
+            at = u.reshape(self.M, -1)[:, cells]
+            out.reshape(self.M, -1)[:, cells] -= column * (rest @ (row * at).sum(axis=0))
         if self._vacuum_gradient is not None:
             matrix = self._vacuum_gradient
             if transpose:

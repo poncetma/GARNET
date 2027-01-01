@@ -72,7 +72,7 @@ def cases(size, device):
                lambda c=core: c.steady(device=device, **TOL),
                lambda p=p: _tri_raw(p, device))
     for r, nz in sz["hpmr3d"]:
-        p = hpmr_problem(r, nz, drums=30.0, data="placeholder")
+        p = hpmr_problem(r, nz, drums=30.0, data="placeholder", central="air")
         core = p.to_model()
         yield ("HP-MR 3-D, TriReactor", f"refine {r}, nz {nz}", int(p.active.sum()),
                lambda c=core: c.steady(device=device, **TOL),

@@ -4,7 +4,7 @@
 
 Generated from the capability registry (`garnet/capabilities.py`), which follows the code: a `yes` cell runs in `tests/verification/test_capability_matrix.py`, a `no` cell is a refusal the code raises (`garnet.Unsupported`, a NotImplementedError, with the note's reason as its message). `partial`: a restricted form runs (see the note). `*`: GPU cell, to confirm on the GPU run after 2026-12-26. Numbers in brackets refer to the notes under each table.
 
-Registry: 3300 cells (1691 yes, 1562 no, 47 partial) over 6 model kinds, 11 methods and 50 features.
+Registry: 3300 cells (1698 yes, 1562 no, 40 partial) over 6 model kinds, 11 methods and 50 features.
 
 ## Model-2d
 
@@ -65,7 +65,7 @@ Registry: 3300 cells (1691 yes, 1562 no, 47 partial) over 6 model kinds, 11 meth
 2. Cartesian S_N has no adjoint; use a TriReactor
 3. the hybrid S_N/diffusion solver has no adjoint
 4. the Cartesian hybrid takes one boundary law for every face
-5. set_cavity needs an extruded core, a 3-D (prism) TriReactor or a MeshModel of equal layers: free flight between the walls of an empty channel is a diffusion option there
+5. set_cavity needs an extruded core, a 3-D (prism) TriReactor or a MeshModel of equal layers: free flight between the walls of an empty channel is an option of diffusion, SP_N and SDP_N there
 6. Cartesian S_N has no volume mixing (mix_material)
 7. transport= applies to the S_N methods (its SN settings, scattering_order among them); diffusion and SP_N/SDP_N take transport-corrected isotropic data
 8. Cartesian S_N has isotropic scattering only
@@ -143,7 +143,7 @@ Registry: 3300 cells (1691 yes, 1562 no, 47 partial) over 6 model kinds, 11 meth
 1. Cartesian S_N is 2-D; a 3-D Model takes method='sn-2d1d' (2D/1D transport)
 2. the 2D/1D solvers have no adjoint
 3. 2D/1D radial faces are vacuum or reflective, at most one reflective face per axis (a symmetry half or quarter; no zero-flux or albedo radial law); the axial faces take a law each
-4. set_cavity needs an extruded core, a 3-D (prism) TriReactor or a MeshModel of equal layers: free flight between the walls of an empty channel is a diffusion option there
+4. set_cavity needs an extruded core, a 3-D (prism) TriReactor or a MeshModel of equal layers: free flight between the walls of an empty channel is an option of diffusion, SP_N and SDP_N there
 5. transport= applies to the S_N methods (its SN settings, scattering_order among them); diffusion and SP_N/SDP_N take transport-corrected isotropic data
 6. Cartesian 2D/1D planes have isotropic scattering only
 7. hybrid-sn is steady only: no transient, stepper or quasi-static march (transient methods: diffusion, sp1-sp7, sdp1-sdp3, sn, sn-2d1d)
@@ -219,7 +219,7 @@ Registry: 3300 cells (1691 yes, 1562 no, 47 partial) over 6 model kinds, 11 meth
 
 1. S_N is not available on r-z (CylindricalModel) grids
 2. method='sn-2d1d' needs a 3-D Cartesian Model or an extruded TriReactor
-3. set_cavity needs an extruded core, a 3-D (prism) TriReactor or a MeshModel of equal layers: free flight between the walls of an empty channel is a diffusion option there
+3. set_cavity needs an extruded core, a 3-D (prism) TriReactor or a MeshModel of equal layers: free flight between the walls of an empty channel is an option of diffusion, SP_N and SDP_N there
 4. transport= applies to the S_N methods (its SN settings, scattering_order among them); diffusion and SP_N/SDP_N take transport-corrected isotropic data
 5. hybrid-sn is steady only: no transient, stepper or quasi-static march (transient methods: diffusion, sp1-sp7, sdp1-sdp3, sn, sn-2d1d)
 6. per-material kinetics (velocities, beta per material) are diffusion only
@@ -295,7 +295,7 @@ Registry: 3300 cells (1691 yes, 1562 no, 47 partial) over 6 model kinds, 11 meth
 1. method='sn-2d1d' needs an extruded (3-D) TriReactor
 2. the hybrid S_N/diffusion solver has no adjoint
 3. a TriReactor's in-plane boundary is one core-edge law (mask_bc, or a periodic lattice); per-face laws exist only on the z faces of prisms
-4. set_cavity needs an extruded core, a 3-D (prism) TriReactor or a MeshModel of equal layers: free flight between the walls of an empty channel is a diffusion option there
+4. set_cavity needs an extruded core, a 3-D (prism) TriReactor or a MeshModel of equal layers: free flight between the walls of an empty channel is an option of diffusion, SP_N and SDP_N there
 5. transport= applies to the S_N methods (its SN settings, scattering_order among them); diffusion and SP_N/SDP_N take transport-corrected isotropic data
 6. the hybrid solver's S_N region is isotropic
 7. hybrid-sn is steady only: no transient, stepper or quasi-static march (transient methods: diffusion, sp1-sp7, sdp1-sdp3, sn, sn-2d1d)
@@ -321,7 +321,7 @@ Registry: 3300 cells (1691 yes, 1562 no, 47 partial) over 6 model kinds, 11 meth
 | k-eigenvalue solve (`steady`) | yes | yes | yes | yes | yes | yes | no [1] |
 | adjoint (importance) solve (`adjoint`) | yes | yes | yes | yes | yes | no [2] | no [1] |
 | a different law per face (`per_face_boundaries`) | partial [3] | partial [3] | partial [3] | partial [3] | no [4] | partial [3] | no [1] |
-| an empty channel by free flight between its walls (`set_cavity`) (`cavity`) | yes | partial [5] | partial [5] | partial [5] | partial [5] | partial [5] | no [1] |
+| an empty channel by free flight between its walls (`set_cavity`) (`cavity`) | yes | yes | yes | yes | partial [5] | partial [5] | no [1] |
 | volume mix (drum arcs, blended cells) (`volume_mix`) | yes | yes | yes | yes | yes | yes | no [1] |
 | anisotropic scattering (SN.scattering_order) (`anisotropic_scattering`) | no [6] | no [6] | no [6] | no [6] | yes | yes | no [1] |
 | transient on a volume-mixed model (`volume_mix_transient`) | yes | yes | yes | yes | yes | yes | no [7] |
@@ -373,7 +373,7 @@ Registry: 3300 cells (1691 yes, 1562 no, 47 partial) over 6 model kinds, 11 meth
 2. the 2D/1D solvers have no adjoint
 3. in-plane: one core-edge law (mask_bc); the z faces take a law each
 4. triangular S_N has vacuum or periodic axial faces only (and a vacuum core edge)
-5. set_cavity acts in diffusion; the other methods mesh the channel
+5. set_cavity acts in diffusion, SP_N and SDP_N; S_N and 2D/1D mesh the channel
 6. transport= applies to the S_N methods (its SN settings, scattering_order among them); diffusion and SP_N/SDP_N take transport-corrected isotropic data
 7. hybrid-sn is steady only: no transient, stepper or quasi-static march (transient methods: diffusion, sp1-sp7, sdp1-sdp3, sn, sn-2d1d)
 8. anisotropic S_N transients need engine='levels' (the GPU default; SN(engine='levels') on the CPU): the CPU default 'lu' engine's transient path is isotropic
@@ -400,7 +400,7 @@ Registry: 3300 cells (1691 yes, 1562 no, 47 partial) over 6 model kinds, 11 meth
 | k-eigenvalue solve (`steady`) | yes | yes | yes | yes | yes | partial [1] | no [2] |
 | adjoint (importance) solve (`adjoint`) | yes | yes | yes | yes | yes | no [3] | no [2] |
 | a different law per face (`per_face_boundaries`) | no [4] | no [4] | no [4] | no [4] | no [4] | no [4] | no [4] |
-| an empty channel by free flight between its walls (`set_cavity`) (`cavity`) | partial [5] | partial [6] | partial [6] | partial [6] | partial [6] | partial [6] | no [2] |
+| an empty channel by free flight between its walls (`set_cavity`) (`cavity`) | partial [5] | partial [5] | partial [5] | partial [5] | partial [6] | partial [6] | no [2] |
 | volume mix (drum arcs, blended cells) (`volume_mix`) | yes | yes | yes | yes | yes | partial [1] | no [2] |
 | anisotropic scattering (SN.scattering_order) (`anisotropic_scattering`) | no [7] | no [7] | no [7] | no [7] | no [8] | no [1] | no [2] |
 | transient on a volume-mixed model (`volume_mix_transient`) | yes | yes | yes | yes | yes | partial [1] | no [2] |
@@ -453,7 +453,7 @@ Registry: 3300 cells (1691 yes, 1562 no, 47 partial) over 6 model kinds, 11 meth
 3. the 2D/1D solvers have no adjoint
 4. MeshModel.set_boundary takes one boundary law, for every face (a mesh made by Model.refine keeps its model's laws, side by side)
 5. an extruded 3-D mesh of equal layers, orthogonal at the channel's wall; steady (also adjoint) and transient
-6. set_cavity acts in diffusion; the other methods mesh the channel
+6. set_cavity acts in diffusion, SP_N and SDP_N; S_N and 2D/1D mesh the channel
 7. transport= applies to the S_N methods (its SN settings, scattering_order among them); diffusion and SP_N/SDP_N take transport-corrected isotropic data
 8. S_N on unstructured meshes (2-D, or 3-D in whole layers) has isotropic scattering: steady (forward and adjoint) and transient, no effective kinetics
 9. MeshModel.transient solves its own initial state (initial_steady is not reused on meshes)

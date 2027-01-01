@@ -55,7 +55,8 @@ def build_context(args):
     materials = hpmr_endfb8_builtin(three_d=args.nz > 0) if args.groups == "11" else None
     if args.nz > 0:
         problem = hpmr_problem(args.refine, args.nz, drums=args.drum_deg,
-                               data=materials or "placeholder")
+                               data=materials or "placeholder",
+                               central="air")          # as the record vv/verification/coupling/precice-coupling
     else:
         problem = hpmr_problem(args.refine, drums=args.drum_deg, data=materials or "placeholder")
     kw = {} if args.power is None else {"power_w": args.power}

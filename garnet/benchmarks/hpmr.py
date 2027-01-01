@@ -1147,7 +1147,8 @@ def _extruded_problem(refine: int = 4, nz: int = 20, drum_angle_deg=0.0,
                                       mix_weight=p.mix_weight,
                                       axial_diffusion_limit=p.axial_diffusion_limit).solve()
 
-    or, with all of these filled in, ``p.to_model().steady()``.
+    or, with all of these filled in, ``p.to_model().steady()``. The central cell is meshed as air
+    here; :func:`~garnet.benchmarks.hpmr_core` leaves it out by default (``central``).
     """
     if nz % 10 != 0:
         raise ValueError("nz must be a multiple of 10 so layer boundaries "

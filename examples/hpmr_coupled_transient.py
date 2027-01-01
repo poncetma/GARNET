@@ -106,9 +106,10 @@ ap.add_argument("--unguarded-iqs", action="store_true",
                 help="disable the preferred HP-MR IQS residual, fallback, and "
                      "predictor guards for fixed-cadence benchmark comparisons")
 ap.add_argument("--quiet", action="store_true")
-ap.add_argument("--central", choices=("air", "streaming"), default="air",
-                help="the empty central cell of the 3D core: meshed, or free flight "
-                     "between its walls (garnet.cavity)")
+ap.add_argument("--central", choices=("air", "streaming"), default="streaming",
+                help="the empty central cell of the 3D core: free flight between its "
+                     "walls (garnet.cavity), or meshed as air, as the records until "
+                     "31 December 2026 (vv/studies/hpmr-iqs-gh200)")
 ap.add_argument("--json", default=None,
                 help="write the run record (arguments, power/temperature "
                      "histories, counters and IQS shape/fallback events) here")
@@ -149,7 +150,8 @@ t_build = time.perf_counter()
 if args.drum_to is None:
     args.drum_to, achieved_pcm = hpmr_angle_for_dollars(
         args.drum_from, args.dollars, refine=args.refine, nz=args.nz,
-        materials=mats, device=args.device, with_worth=True)
+        materials=mats, device=args.device, with_worth=True,
+        central=args.central if three_d else None)
     args.dollars = achieved_pcm / 1e5 / float(HPMR_KINETICS.beta.sum())
     insertion = f"{args.dollars:+.3f} $ actually inserted"
 else:

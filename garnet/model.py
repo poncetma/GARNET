@@ -2377,7 +2377,7 @@ class MeshModel:
     def set_cavity(self, where, *, absorption=None) -> "MeshModel":
         """As :meth:`TriReactor.set_cavity`, on an extruded mesh of equal layers (a refined 3-D
         core, a core meshed along its drums): an empty channel by free flight between its walls
-        in :meth:`steady` and :meth:`transient` with diffusion. ``where`` is a material of the
+        in :meth:`steady` and :meth:`transient` with diffusion, SP_N and SDP_N. ``where`` is a material of the
         model or its name, a mask of the cells, or None. Returns self."""
         from .cavity import StreamingCavity, chosen_cells
         from .mesh import MeshGrid
@@ -2407,7 +2407,7 @@ class MeshModel:
                             self._mix_weight, known=known)
 
     def _diffusion_kwargs(self):
-        """What a diffusion solver takes from the core: :meth:`_limit_kwargs` and the cavity."""
+        """What a diffusion, SP_N or SDP_N solver takes from the core: :meth:`_limit_kwargs` and the cavity."""
         return dict(self._limit_kwargs(), **({} if self.cavity is None else {"cavity": self.cavity}))
 
     def _index(self, material):
@@ -2513,7 +2513,7 @@ class MeshModel:
         return _albedo(self._bc) if self._face_bc is None else self._face_bc
 
     def _boundary_line(self):
-        channel = "" if self.cavity is None else " | diffusion: free flight in a channel"
+        channel = "" if self.cavity is None else " | free flight in a channel (not S_N, 2D/1D)"
         return (self._bc_text or f"all faces: {self._bc}") + channel
 
     @property
@@ -2598,7 +2598,7 @@ class MeshModel:
                          order=_transport.SPN_TRANSIENTS[method][1],
                          **solver_options(dict(mix_material=self._mix_material,
                                                mix_weight=self._mix_weight, device=device,
-                                               **self._limit_kwargs()),
+                                               **self._diffusion_kwargs()),
                                           options))
             res = solver.solve(tol_k=tol_k, tol_source=tol_source, adjoint=adjoint, **solve_kw)
             return _keep(self._wrap_result(res, method, adjoint=adjoint), solver, keep_solver,
@@ -2769,7 +2769,7 @@ class MeshModel:
             solver = _Transient(grid, at, self._kinetics,
                                 order=_transport.SPN_TRANSIENTS[method][1],
                                 **solver_options(dict(device=device, linear_solver=linear_solver,
-                                                      **self._limit_kwargs()), options))
+                                                      **self._diffusion_kwargs()), options))
             initial = problem_arrays(at(0.0))
         else:
             solver = _Transient(grid, at, self._kinetics,
@@ -2976,8 +2976,8 @@ class TriReactor(_CoupledModel):
         #: 2D/1D (garnet.tri.TriDiffusionEigenSolver, garnet.sn_2d1d.
         #: TriSN2D1DSolver); solver_kwargs takes precedence
         self.axial_diffusion_limit = None
-        #: a garnet.cavity.StreamingCavity: diffusion leaves its cells out, the
-        #: other methods mesh them (:meth:`set_cavity`)
+        #: a garnet.cavity.StreamingCavity: diffusion, SP_N and SDP_N leave its
+        #: cells out, S_N and 2D/1D mesh them (:meth:`set_cavity`)
         self.cavity, self._cavity_own = None, False
         self.lattice_pitch = None                    # of a HexLattice (postprocess)
         self._thermal_config = None
@@ -3033,7 +3033,7 @@ class TriReactor(_CoupledModel):
 
     def set_cavity(self, where, *, absorption=None) -> "TriReactor":
         """Treat an empty channel of a 3-D core by free flight between its walls in
-        diffusion, instead of meshing it (:mod:`garnet.cavity`). Returns self.
+        diffusion, SP_N and SDP_N, instead of meshing it (:mod:`garnet.cavity`). Returns self.
 
         ``where`` : the channel's cells: a material of the model (or its name), or a
         mask of the grid's (or the plane's) shape. They run through all layers with one
@@ -3042,9 +3042,9 @@ class TriReactor(_CoupledModel):
         ``absorption`` : (G,) in 1/cm on the neutrons' way. By default that of the
         material in the channel, which :meth:`with_materials` then renews.
 
-        Every diffusion calculation of the model uses it: :meth:`steady` (also
+        Every calculation of the model with these methods uses it: :meth:`steady` (also
         adjoint), :meth:`transient`, :meth:`stepper`, quasi-static and coupled
-        runs. The channel's flux is 0 there. The other methods mesh the channel.
+        runs. The channel's flux is 0 there. S_N and 2D/1D mesh the channel.
         :meth:`refine` keeps the cavity. The noise solver and SPH-DF refuse it.
         """
         from .cavity import StreamingCavity
@@ -3073,7 +3073,7 @@ class TriReactor(_CoupledModel):
         z_spec = (self.bc[2] if self.is_3d and isinstance(self.bc, (tuple, list))
                   and len(self.bc) == 3 else self.bc)
         z = f" | z faces: {z_spec}" if self.is_3d else ""
-        channel = "" if self.cavity is None else " | diffusion: free flight in a channel"
+        channel = "" if self.cavity is None else " | free flight in a channel (not S_N, 2D/1D)"
         return f"core edge: {self.mask_bc}{z}{channel}"
 
     def _geometry_line(self):
@@ -3230,7 +3230,7 @@ class TriReactor(_CoupledModel):
                     device=device)
         if self.axial_diffusion_limit is not None:
             init["axial_diffusion_limit"] = self.axial_diffusion_limit
-        if self.cavity is not None and method == "diffusion":
+        if self.cavity is not None:
             init["cavity"] = self.cavity
         init = solver_options(init, solver_kwargs)
         return _TRI[method](self.grid, self.materials, self.material_map, **init)

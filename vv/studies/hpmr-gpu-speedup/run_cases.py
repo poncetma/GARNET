@@ -45,7 +45,7 @@ ANGLES = dict(n_polar=2, n_azi=12)              # per hemisphere x full circle
 
 def build(method, refine, nz, device, dtype="float64", engine=None, polar=2, limit="core"):
     """The problem and its solver."""
-    p = hpmr_problem(refine, nz, drums=0.0, data="endfb8")
+    p = hpmr_problem(refine, nz, drums=0.0, data="endfb8", central="air")
     common = dict(active=p.active, mix_material=p.mix_material, mix_weight=p.mix_weight,
                   device=device)
     core = (p.grid, p.materials, p.material_map)

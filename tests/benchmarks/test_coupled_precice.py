@@ -87,7 +87,8 @@ def run_participants(tmp_path, config="precice-config.xml", extra=(), timeout=90
 
 def internal_run(refine=REFINE, nz=0, **solve_kwargs):
     if nz:
-        p = hpmr_problem(refine, nz, drums=DRUM_DEG, data="placeholder")
+        # the central cell meshed as air, as examples/precice/common.py
+        p = hpmr_problem(refine, nz, drums=DRUM_DEG, data="placeholder", central="air")
     else:
         p = hpmr_problem(refine, drums=DRUM_DEG, data="placeholder")
     ctx = build_hpmr_coupling(p, warm_start=False)

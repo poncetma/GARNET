@@ -32,7 +32,8 @@ def solve(angle):
                                   active=p.active, mask_bc=p.mask_bc, bc=p.bc,
                                   mix_material=p.mix_material,
                                   mix_weight=p.mix_weight, device=device,
-                                  axial_diffusion_limit=p.axial_diffusion_limit).solve(
+                                  axial_diffusion_limit=p.axial_diffusion_limit,
+                                  cavity=p.cavity).solve(
         tol_k=1e-7, tol_source=1e-6)
     if not res.converged:
         raise SystemExit(f"not converged at {angle} deg: {res}")

@@ -8,12 +8,12 @@ The work plan and its rationale are in
 
 ### Added
 
-- **An empty channel without a mesh, in 3-D diffusion:** `TriReactor.set_cavity(...)`,
-  `HexLattice.set_cavity(site)` and `hpmr_core(central="streaming")` leave the channel's cells out and
-  let its walls exchange neutrons by free flight (view factors; `garnet.cavity`). Steady, adjoint,
-  transient, stepper, quasi-static and coupled runs, on prisms and extruded meshes. On the HP-MR: as close to S_N as the meshed air, a
-  quarter of the inner iterations, 1.8 to 2.7 times faster on a GPU (1.4 to 2.4 on the arc mesh). Not
-  the default.
+- **An empty channel without a mesh, in 3-D diffusion, SP_N and SDP_N:** `TriReactor.set_cavity(...)`,
+  `HexLattice.set_cavity(site)`, `MeshModel.set_cavity(...)` and `hpmr_core(central="streaming")` leave the
+  channel's cells out and let its walls exchange neutrons by free flight (view factors; `garnet.cavity`).
+  Steady, adjoint, transient, stepper, quasi-static and (diffusion) coupled runs, on prisms and extruded
+  meshes. Diffusion on the HP-MR: as close to S_N as the meshed air, a quarter of the inner iterations, 1.8 to
+  2.7 times faster on a GPU (1.4 to 2.4 on the arc mesh); SP_N and SDP_N 1.7 to 6 times.
 - **Less memory for 3-D S_N on prisms on a GPU:** the tables of the levels sweep
   are no longer built for the fused one (about 12 times fewer bytes per direction
   and prism), cross sections are kept per prism and the outer mixing holds fewer
@@ -413,6 +413,11 @@ The work plan and its rationale are in
 
 ### Changed
 
+- **The 3-D HP-MR of the published geometry leaves its central cell out** in diffusion, SP_N and SDP_N
+  (`hpmr_core`, `hpmr_problem`, `hpmr_drum_worth`, `examples/hpmr_coupled_transient.py`): `central="streaming"` is
+  the default, and k rises by 150 to 260 pcm at refine 8. `central="air"` gives the former results;
+  the records in `vv/` are pinned to it. Solvers built from the parts need `cavity=problem.cavity`, else they mesh
+  the cell.
 - **SP_N and SDP_N on a GPU are faster, same k.** On 2-D unstructured meshes they take the sparse LU
   preconditioner that the CPU has (HP-MR drums along the arc: SP3 169 s to 19 s, SDP1 198 s to 17 s); GMRES
   projects on its whole basis at once instead of reading every dot product (SDP1 and SDP2 on the

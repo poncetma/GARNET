@@ -1,4 +1,4 @@
-"""An empty channel in a diffusion core, not meshed: its walls exchange neutrons by free flight.
+"""An empty channel in a diffusion, SP_N or SDP_N core, not meshed: its walls exchange neutrons by free flight.
 
 Diffusion has no meaning in a void. The usual way out meshes the channel as air with a limited diffusion coefficient
 (``axial_diffusion_limit``), whose large values cost many inner iterations. Here the channel's cells are left out and every
@@ -15,6 +15,16 @@ D (phi - phi_surface) / delta, delta the distance from the centroid of the wall'
 B^-1 = 2 (1 + K) (1 - K)^-1 + delta / D is symmetric because K is, for any D: the within-group operator stays symmetric.
 B couples all patches of one group with each other and no groups; scattering in the channel is not modelled.
 The method goes back to Hassitt, AERE-T/R-1692 (1955), who iterated on the streaming between all points of a hole's surface.
+
+SP_N and SDP_N (pseudo-moments U, J_i = -n.D_i grad U_i): what comes back is isotropic in the half space, as the cosine
+emission assumes, so the coupled Marshak vacuum J = g U_s gets the source of that distribution, J = g U_s - 4 g e_1 J-.
+(Isotropic flux, U = phi e_1 and J- = phi / 4, then carries no current.) With the surface values eliminated, V the loss
+matrix of a vacuum face, v its first column and w its first row,
+
+    J = V U - v R (w . U),   R = 4 (1 - K diag(1 - 4 V_11))^-1 K:
+
+the vacuum term of every wall cell and one dense matrix between the patches. For one moment it is the B above. It is
+symmetric where the vacuum term is (SP_N).
 
 In the plane the view factors are exact (crossed strings), along the height the flight kernel is integrated in closed form.
 """
@@ -80,7 +90,7 @@ class StreamingCavity:
     absorption : (G,) macroscopic absorption of the channel's gas in 1/cm, or None.
 
     ``model.set_cavity(...)`` (:class:`garnet.TriReactor`, :class:`garnet.HexLattice`, :class:`garnet.MeshModel`) makes
-    one from the model; a diffusion solver takes it as ``cavity=``. The flux of the channel's cells is then 0. Diffusion only.
+    one from the model; a diffusion solver takes it as ``cavity=``. The flux of the channel's cells is then 0. Diffusion, SP_N and SDP_N.
     """
 
     #: D and removal that take the channel's cells out of a mesh operator (it has no inactive cells)
@@ -164,6 +174,26 @@ class StreamingCavity:
         self.index = index
         self.delta = np.where(core, grid.dist_neighbor[wall], grid.dist_owner[wall])[first]
         self.scale = grid.face_measure[wall][first]                         # a volume-integrated operator
+        self._join_split_edges(normal[first, :2])
+
+    def _join_split_edges(self, normal):
+        """A channel meshed finer than the core shows a core cell several pieces of one straight edge: make them one."""
+        key = np.column_stack([self.index[:, 0], np.round(normal * np.sign(normal @ [1.0, 1e-3])[:, None], 6)])
+        _, group = np.unique(key, axis=0, return_inverse=True)
+        group = group.reshape(-1)
+        if group.max() + 1 == len(group):
+            return
+        ends, first = [], []
+        for k in range(group.max() + 1):
+            pieces = np.flatnonzero(group == k)
+            first.append(pieces[0])
+            points = self.ends[pieces].reshape(-1, 2)
+            along = (points - points[0]) @ (points[1] - points[0])
+            ends.append((points[along.argmin()], points[along.argmax()]))
+        scale = np.bincount(group, weights=self.scale)
+        self.ends, self.index, self.delta, self.scale = np.array(ends), self.index[first], self.delta[first], scale
+        if np.abs(np.linalg.norm(self.ends[:, 1] - self.ends[:, 0], axis=1) * self.dz - scale).max() > 1e-6 * scale.max():
+            raise ValueError("the pieces of a wall edge do not join up")
 
     def outside(self, active):
         """``active`` (None: all cells) without the channel; on a mesh, which has no inactive cells, None."""
@@ -206,19 +236,35 @@ class StreamingCavity:
         The first inverse of M comes from the host (CuPy's dense solver is not in every installation); later ones,
         after feedback has changed D, from it by Newton's iteration Y (2 - M Y), a few products on the device."""
         D = np.asarray(asnumpy(D), dtype=float)
-        known = self._last.get((g, xp is np), ())
+
+        def parts():
+            K, M = self._wall(g, D, xp)
+            return M, lambda Y: (xp.eye(len(K)) - K) @ Y
+        return self._kept((g, xp is np), D, parts, xp)
+
+    def moment_response(self, g, V, xp=np):
+        """R of group g (module docstring) for the vacuum loss matrices ``V`` (patches, M, M) of the wall's faces, per area."""
+        own = np.asarray(V, dtype=float)[:, 0, 0]
+
+        def parts():
+            K = self.exchange(g, xp)
+            return xp.eye(len(K)) - K * xp.asarray(1.0 - 4.0 * own)[None], lambda Y: 4.0 * (Y @ K)
+        return self._kept((g, xp is np, "moments"), own, parts, xp)
+
+    def _kept(self, key, state, parts, xp):
+        """The response to ``state``, a remembered one or made from the inverse of the matrix ``parts()`` gives."""
+        known = self._last.get(key, ())
         for old, B, _ in known:                        # a time step rebuilds its operators more often than D changes
-            if np.array_equal(old, D):
+            if np.array_equal(old, state):
                 return B
-        K, M = self._wall(g, D, xp)
-        one = xp.eye(len(K))
-        Y = self._refined(known[0][2], M, one, xp) if known else None
+        M, finish = parts()
+        Y = self._refined(known[0][2], M, xp.eye(len(M)), xp) if known else None
         if Y is None:
             Y = xp.asarray(np.linalg.inv(asnumpy(M)))
         area = xp.asarray(np.repeat(self.length, self.layers))[:, None]
-        B = area * ((one - K) @ Y)
+        B = area * finish(Y)
         B = 0.5 * (B + B.T) / area
-        self._last[g, xp is np] = [(D, B, Y), *((d, b, None) for d, b, _ in known[:1])]
+        self._last[key] = [(state, B, Y), *((d, b, None) for d, b, _ in known[:1])]
         return B
 
     @staticmethod
@@ -247,7 +293,7 @@ class StreamingCavity:
         return np.array(out), np.array(back)
 
     def group(self, g):
-        """What one group's operator needs (``TriGroupOperator(cavity=)``, ``MeshGroupOperator(cavity=)``)."""
+        """What one group's operator needs (``TriGroupOperator``, ``MeshGroupOperator``, ``SDPNGroupOperator``)."""
         return _GroupCavity(self, g)
 
 
@@ -264,6 +310,30 @@ class _GroupCavity:
         own = xp.diagonal(B).copy()
         return cells, own, B - xp.diag(own)
 
+    def closed(self):
+        """For the operators of single moments: the channel without the exchange, which couples the moments."""
+        return _ClosedCavity(self.cavity, self.g)
+
+    def moment_terms(self, xp, D_list, boundary_g):
+        """The exchange in a block of moments: (index, K) as a coupled vacuum face (diagonal of R included) and
+        (cells, column, row, rest) of what the other patches add, -column (rest @ sum_j row_j U_j), all in the
+        operator's units."""
+        c = self.cavity
+        cells = xp.asarray(c.index)
+        g = np.asarray(boundary_g, dtype=float)
+        D = np.stack([asnumpy(d.reshape(-1)[c.index if isinstance(d, np.ndarray) else cells]) for d in D_list], 1)
+        a = np.asarray(D, dtype=float) / np.repeat(c.delta, c.layers)[:, None]          # (patches, M)
+        V = g @ np.linalg.inv(g + a[:, :, None] * np.eye(len(g))) * a[:, None, :]
+        R = c.moment_response(self.g, V, xp)
+        own = xp.diagonal(R).copy()
+        scale = np.repeat(c.scale, c.layers)[:, None]
+        dtype = D_list[0].dtype
+        column, row = xp.asarray(scale * V[:, :, 0]), xp.asarray(V[:, 0, :])
+        K = xp.asarray(scale[:, :, None] * V) - column[:, :, None] * own[:, None, None] * row[:, None, :]
+        index = tuple(xp.asarray(i) for i in np.unravel_index(c.index, c.shape))
+        return ((index, K.astype(dtype)),
+                (cells, column.T.astype(dtype), row.T.astype(dtype), (R - xp.diag(own)).astype(dtype)))
+
     def taken_out(self, D, removal):
         """Host D and removal of a mesh operator that couples the channel's cells to nothing."""
         return np.where(self.mask, self.cavity.CLOSED, D), np.where(self.mask, self.cavity.SINK, removal)
@@ -273,11 +343,17 @@ class _GroupCavity:
         if terms is None:
             return
         _, _, corrA, corrB = terms
-        small = 1e-9 * max(np.abs(corrA).max(), np.abs(corrB).max())
+        # a correction is D times an area times the skewness; on an orthogonal mesh only its rounding is there
+        small = 1e-9 * max(np.abs(corrA).max(), np.abs(corrB).max(), self.cavity.scale.max())
         used = np.any(np.abs(corrA) > small, axis=0)
         used[nbr[np.any(np.abs(corrB) > small, axis=0)]] = True
         if np.any(used[self.cavity.index]):
             raise ValueError("the mesh is not orthogonal at the cavity's wall")
+
+
+class _ClosedCavity(_GroupCavity):
+    def terms(self, xp, D):
+        return None
 
 
 def chosen_cells(where, shape, materials, material_map, active=None):

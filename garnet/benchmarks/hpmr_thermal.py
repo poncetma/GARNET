@@ -469,7 +469,8 @@ def hpmr_tabulated_feedback(strict: bool = True):
 
 def hpmr_drum_worth(angle_from, angles, *, refine: int = 4, nz: int = 0,
                     materials=None, device: str = "cpu", samples: int = 10,
-                    geometry: str = DEFAULT_GEOMETRY, core=None, method: str = "diffusion"):
+                    geometry: str = DEFAULT_GEOMETRY, core=None, method: str = "diffusion",
+                    central=None):
     """Reactivity in pcm of each angle relative to ``angle_from``.
 
     ``core``: a problem of :func:`~garnet.benchmarks.hpmr_problem` with ``mesh="conforming"`` or
@@ -501,9 +502,12 @@ def hpmr_drum_worth(angle_from, angles, *, refine: int = 4, nz: int = 0,
     worth without a mesh-convergence study. The 11-group set is worse than the
     two-group one: at refine 4 in 2-D, k rises by 1050 pcm from 89 to 91 degrees and by
     8 pcm from 91 to 92 (2026-12-31).
+    
+    ``central``: the empty central cell of a 3-D core, as in :func:`~garnet.benchmarks.hpmr_core`
+    (None: its default; with ``core``, that core's own).
     """
     from ..tri import TriDiffusionEigenSolver
-    from .hpmr import _extruded_problem, _plane_problem
+    from .hpmr_core import hpmr_problem
 
     def k_of(a):
         if core is not None:
@@ -511,15 +515,12 @@ def hpmr_drum_worth(angle_from, angles, *, refine: int = 4, nz: int = 0,
             if not result.converged:
                 raise RuntimeError(f"the steady solve at {a:g} degrees did not converge")
             return result.k_eff
-        p = (_extruded_problem(refine=refine, nz=nz, drum_angle_deg=float(a),
-                          absorber="polar", materials=materials, geometry=geometry)
-             if nz else
-             _plane_problem(refine=refine, drum_angle_deg=float(a),
-                          absorber="polar", materials=materials, geometry=geometry))
+        p = hpmr_problem(refine, nz or None, float(a), data=materials or "placeholder",
+                         geometry=geometry, central=central)
         r = TriDiffusionEigenSolver(
             p.grid, p.materials, p.material_map, bc=p.bc, active=p.active,
             mask_bc=p.mask_bc, mix_material=p.mix_material, mix_weight=p.mix_weight,
-            axial_diffusion_limit=p.axial_diffusion_limit,
+            axial_diffusion_limit=p.axial_diffusion_limit, cavity=p.cavity,
             device=device).solve(tol_k=1e-10, tol_source=1e-9)
         return r.k_eff
 

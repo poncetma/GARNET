@@ -60,6 +60,11 @@ step, to 60~s. Grey: the drums turn.}{fig:current}
   2.6~million inner iterations and 568~s on it, 0.5~million and 135~s on the former
   one, which had no air around the drums and in the central channel.
 \item One run per case on a shared node: the times are approximate.
+\item \textbf{The power history is not the reactor's.} The standard mesh does not resolve so small a
+  rotation: in 2-D static diffusion it inserts 178~pcm, on the mesh along the arc 33~pcm. The error is the
+  same in all runs, so the comparison of the methods stands.
+\item The central channel is meshed as air here. With free flight, the default since January 2027, the guarded run
+  took 837~s, with a power up to 2.3\pct{} lower (\code{vv/studies/hpmr-central-channel}).
 \end{itemize}
 
 \clearpage
