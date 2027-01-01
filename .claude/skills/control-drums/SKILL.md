@@ -9,151 +9,155 @@ A control drum puts a thin absorber arc (HP-MR: 1 cm of B4C on a 13.25 cm
 drum) into a mesh whose cells are several centimetres across, and then rotates
 it. Three things go wrong when that is treated casually, and all are silent:
 
-- the absorber is lost or misplaced when it is thinner than a cell;
-- absorber smeared linearly into the cells it cuts absorbs too much, so the
-  worth comes out too high (HP-MR, 1.9 cm cells: 8075 pcm against 7558);
-- the error changes irregularly with the drum angle, because the arc cuts the
-  cells differently at every angle. Worth curves, tables and drum transients
-  inherit that ripple, and no table spacing removes it.
+- a cell with a little absorber absorbs too much, because the absorber mixed
+  into it no longer shields itself;
+- in diffusion, SP_N and SDP_N a cell full of absorber absorbs too little: its
+  D of about 0.001 cm closes the cell, and the drums are worth too little
+  (3-D HP-MR, refine 4: 8441 pcm against 10064 in 2D/1D);
+- both errors change as the arc moves through the cells, so `k` ripples with
+  the angle. One degree of rotation inserted 467 pcm instead of 72 on the
+  HP-MR at refine 8, and a slow drum transient went prompt critical.
 
-Measurements: `docs/qa/hpmr_modelling_review_2026-12.md` ("the review", 2-D
-HP-MR unless noted) and `docs/qa/sph_audit_2026-11-13.md` §10. The numbers
-below are for the HP-MR; repeat the checks of §4 on another core.
+**So mesh the drums along the arc wherever the drums matter (§2).** Refining the
+standard mesh does not cure it.
+
+Numbers without another date are of 2026-12-31, for the HP-MR in its published
+geometry with 11 groups; those marked (former) are for its geometry until
+2026-12-30. Repeat the checks of §4 on another core. Background:
+`docs/theory/garnet-theory.pdf` section 8, `docs/user_guide.md`,
+`docs/qa/hpmr_modelling_review_2026-12.md` (former),
+`docs/qa/sph_audit_2026-11-13.md` §10 (former).
 
 ## 1. Which drum model for which job
 
 | Job | Drum model | Solver |
 |---|---|---|
-| Reference `k` and drum worth | conforming drums (§2) | mesh S_N, or diffusion/SP_N with 48 rings |
+| Drum worth, critical angle, worth curve | along the arc (§2), 2-D or 3-D | diffusion; S_N or 2D/1D as reference |
+| Small rotations, drum transients | along the arc (§2, §7) | diffusion, S_N, 2D/1D |
+| Assembly powers to better than 5 % with the drums in | along the arc | S_N, 2D/1D |
+| Assembly-level model, tables | volume-mixed node, drum band refined once, SPH-DF (§5) | diffusion |
 | References for SPH-DF tables | pin-resolved raster, volume-mixed, as fine as affordable (§5) | triangular S_N |
-| Worth curve, critical angle through the lattice API | volume-mixed, refine >= 12 | any |
-| Assembly-level model, tables, drum transients | volume-mixed node, drum band refined once, SPH-DF | diffusion |
-| 3-D | volume-mixed raster, or `extrude_mesh` of a conforming mesh | S_N, 2D/1D, diffusion |
+| Comparing methods, time steps or devices on one mesh | standard mesh (§3), drums at rest | any |
 
-Always state the drum model next to a worth. Never quote one from linearly
-mixed cells above 1 cm as converged: it is high by up to several hundred pcm.
+Always state the drum model next to a worth.
 
-## 2. Conforming drums: the reference
+## 2. Drums meshed along the arc: the default
 
-Every cell is pure absorber or pure drum body, so there is no mixing error.
+The rings follow the faces of the absorber. Only the cells at the two ends of
+the arc are mixed, and none when the ends lie on sector lines.
 
 ```python
-from garnet import SN
-from garnet.benchmarks.hpmr import hpmr_conforming_problem
+from garnet import SN, SN2D1D
+from garnet.benchmarks import hpmr_core
 
-q = hpmr_conforming_problem(refine=8, drum_angle_deg=90.0, materials=mats,
-                            sectors=48, absorber_rings=3)
-r = q.to_model().steady("sn", transport=SN(n_polar=4, n_azi=16))
+core = hpmr_core(4, drums=90.0, mesh="conforming", sectors=96, absorber_rings=3)       # 2-D
+core = hpmr_core(4, layers=20, drums=90.0, mesh="conforming", sectors=96, absorber_rings=2)   # 3-D
+k = core.steady("diffusion").k_eff
+k = core.steady("sn-2d1d", transport=SN2D1D(n_polar=2, n_azi=12)).k_eff                # 3-D
 ```
 
-`core=` takes a `build_hpmr2d_pins` problem for pin-resolved assemblies. For
-any hex core with `set_drum`:
+For any other hex core with `set_drum` (2-D; `garnet.mesh.extrude_mesh` adds layers):
 
 ```python
-from garnet.drum_mesh import conform_drums
-core = lattice.build()
-q = conform_drums(core.raster, core.materials, lattice.drum_specs(), lattice.pitch,
-                  sectors=48, absorber_rings=3)
+from garnet.drum_mesh import conform_drums, correct_absorber
+built = lattice.build()
+q = conform_drums(built.raster, built.materials, lattice.drum_specs(), lattice.pitch,
+                  sectors=96, absorber_rings=3)
+model = correct_absorber(q).to_model()        # gap_limit=0.7 with air around the drums
 ```
 
-- **Sectors: 48 are converged, but the arc's ends must lie on sector lines**
-  (else `ValueError`). On the HP-MR 48 allow multiples of 7.5 degrees, 72 of
-  5 degrees, 144 of 2.5 degrees.
-- **Absorber rings: 3 for S_N, 48 for diffusion, SP_N and SDP_N.** S_N moves by
-  5 pcm or less up to 12 rings. SP3 at refine 4 gives 7410 pcm with 12 rings,
-  7569 with 24, 7592 with 48. The defaults (96 sectors, 6 rings) suit S_N only.
-- **S_N scheme:** corner-form SCB, the default on triangles and meshes since
-  2026-12-29. Older S_N results that named no scheme used the step scheme:
-  do not mix them with new ones.
-- **Angles:** 4 polar x 16 azimuthal are converged below 1 pcm; 2 x 12 cost
-  3-7 pcm.
-- **Mesh S_N scatters isotropically.** Use out-scatter-corrected data
-  (+19 to +27 pcm against P2). P2 needs the triangular raster.
+- **Always use the materials of `correct_absorber`**; `hpmr_core` does by itself.
+  They shield the absorber at the arc's ends, give absorber cells the
+  exponential flux shape, and limit D in the air around the drums. Without them
+  the diffusion worth was 5287 pcm instead of 8629.
+- **Sectors: 96.** Between sector lines `k` is then within 16 pcm (diffusion)
+  and 21 pcm (S_N) of the angles that need no mixing; 48 sectors leave up to
+  73 pcm. Angles on sector lines have no such error (96: multiples of 3.75
+  degrees).
+- **Absorber rings: 2 or 3 for every method.** From 2 to 8 rings the diffusion
+  worth moves by 13 pcm. The former advice of 48 rings for diffusion is
+  obsolete.
+- **The limit of 0.7 cm in the air gap is a model.** Values from 0.3 to 6 cm moved
+  the diffusion worth by about 4 %. S_N does not need it.
+- **Pins:** `pins=True` works in 2-D only.
+- **S_N:** corner-form SCB, the default since 2026-12-29. 2 polar x 12 azimuthal
+  angles; 4 x 16 differ by 3 to 7 pcm (former). Mesh S_N scatters isotropically:
+  use out-scatter-corrected data.
 
-| Method (homogenized core) | Worth at refine 4 / 8, pcm |
+| Drum worth, pcm | Standard mesh | Along the arc |
+|---|---|---|
+| 2-D S_N | 8935 (refine 8), 8911 (12) | 8796 (refine 4), 8748 (8) |
+| 2-D diffusion | 7493, 7964, 7993, 7761 (refine 4, 8, 16, 32) | 8629 (refine 4), 8722 (8) |
+| 3-D 2D/1D, refine 4, 20 layers | 10064 | 9993 |
+| 3-D diffusion, refine 4, 20 layers | 8441 | 9813 |
+| 3-D SP3, refine 4, 20 layers | 8106 | 9459 (48 sectors) |
+
+| Largest error of an assembly power, 3-D, drums in / at 90 degrees | |
 |---|---|
-| S_N (refine 12: 7585) | 7612 / 7558 |
-| diffusion | 7887 / 7958 |
-| SP3 | 7592 / 7662 |
-| SP5 | 7567 / 7637 |
-| SDP1 | 7576 / 7646 |
-| SDP2 | 7559 / 7629 |
+| diffusion, standard mesh, refine 4 | 15 % / 11 % |
+| diffusion, standard mesh, refine 8 | 13 % / 10 % |
+| diffusion, along the arc | 4 % / 1.5 % |
+| 2D/1D, standard mesh, refine 4 | 6 % / 4 % |
 
-SP_N and SDP_N are about 1 % off S_N at refine 8, diffusion 5 %.
-`method="hybrid-sn"` is deprecated: as slow as full S_N here, worth 13 % low.
+(against 2D/1D along the arc). Solve times on a GH200, 3-D along the arc:
+diffusion 45 s, 2D/1D 280 s.
 
-## 3. Volume-mixed drums: the working model
+## 3. Volume-mixed drums on the standard mesh
 
 Each cell the arc crosses is blended with the drum body at the exact area
-fraction of the annular sector. The absorber area is exact on any mesh, and the
-blend changes continuously as the drum turns.
+fraction. The absorber area is exact on any mesh; its effect is not.
 
 | Core | Call |
 |---|---|
 | any hex core | `HexLattice.set_drum(rc, body, absorber, inner_radius, outer_radius, arc_deg, angle_deg)` |
 | any hex core, drum band refined | `HexLattice.build_mesh(levels)` or `refine_mesh("drums", levels=)` |
-| HP-MR raster | `build_hpmr2d(..., absorber="polar")`, `build_hpmr3d(..., absorber="polar")` |
-| HP-MR, drum band refined | `hpmr_locally_refined_problem(refine=4, levels=1, absorber="polar")` |
+| HP-MR | `hpmr_core(refine, layers, drums)` |
+| HP-MR, drum band refined | `hpmr_core(4, drums=..., mesh="local", levels=1)` |
 
-**The HP-MR builders default to `absorber="raster"`: always pass `"polar"`.**
-Centroid painting (`"raster"`, `"centroid"`) moves the arc in steps and left
-39-55 pcm and 2 % assembly power at every table spacing; below refine 4 the arc
-disappears. The hex-homogenized drum (`"smeared"`) hides the rotation from the
-mesh.
+`build_hpmr2d` and its relatives are deprecated names of `hpmr_core` and
+`hpmr_problem`, with worse defaults (stepped arc, 2-group placeholder data).
+Centroid painting (`absorber="raster"`, `"centroid"`) moves the arc in steps, and
+the hex-homogenized drum (`"smeared"`) hides the rotation: avoid both.
 
-**What mixing costs.** Two separate errors:
+Largest deviation of `k` from a smooth curve between 88 and 95 degrees, pcm:
 
-- *Bias.* Homogenized core, refine 8 (1.9 cm), S_N, conforming value 7558 pcm:
+| Mesh | Diffusion | S_N |
+|---|---|---|
+| refine 4 / 6 / 8 / 12 | 467 / 228 / 272 / 201 | - / - / 54 / 40 |
+| refine 4, band split once / twice / three times | 262 / 117 / 41 | 62 / - / - |
 
-  | Mix in cut cells | Uniform | Drum band split once |
-  |---|---|---|
-  | linear (what GARNET does) | 8075 | 7849 |
-  | flux-weighted (study only) | 7848 | 7748 |
-  | transmission-preserving (study only) | 7738 | 7705 |
-
-  On the pin-resolved core, raster refine 16 is about 210 pcm high in `k` with
-  the drums in and 400 out, and 100-140 pcm high in worth.
-- *Ripple in angle.* In diffusion, rms / max: 25 / 57 pcm at refine 4, 18 / 50
-  at refine 6, 12 / 32 at refine 8, 1.8 / 4.7 at refine 12. In a transient it
-  acts as a spurious reactivity oscillation.
-
-**So use drum cells of refine >= 12 for worth curves and for transients on
-uncorrected models:** everywhere, or `refine * 2**levels >= 12` in the band
-(ripple not measured separately for that variant). This cures the ripple; check
-the bias against a conforming solve. `drum_worth`, `critical_angle` and
-`transient` of a lattice run on the uniform raster, so there refine >= 12
-applies to the whole core.
-
-**For an SPH-DF node, refine 4 with the band split once is enough.** The factors
-absorb the mesh error at the table angles, and a finer band changed results by
-5 pcm. For pin powers the fuel cells count too: about 2 cm or less when pin RMS
-below 0.5 % matters.
-
-`TriMeshProblem.solver_materials()` or `garnet.blend.per_cell_blended_materials`
-give the blend to solvers that take one material per cell.
+- **Good for:** methods, time steps or devices compared on one mesh, which share the
+  error; S_N and 2D/1D worths to about 2 %.
+- **Not for:** drum worths in diffusion, SP_N or SDP_N; small rotations; critical
+  angles; any transient with moving drums.
+- The former rule "refine >= 12 cures the ripple" came from two groups and
+  15-degree steps. It does not hold with 11 groups.
+- `drum_worth`, `critical_angle` and `transient(state_at=)` of a `HexLattice` run on
+  this mesh and carry its ripple.
 
 ## 4. Checks before quoting anything
 
 Break each check on purpose once (verification-tests skill).
 
-1. **Absorber area:** the sum of `mix_weight * cell area` equals
-   `n_drums * (arc_deg/2 in radians) * (R_out**2 - R_in**2)` to round-off.
+1. **Absorber area:** pure plus mixed absorber cells sum to
+   `n_drums * (arc_deg/2 in radians) * (R_out**2 - R_in**2)`, to round-off.
 2. **Angle convention:** 0 degrees points the arc at the core centre (inserted),
    180 away (withdrawn). Confirm k(0) < k(180).
-3. **Smoothness in angle:** sweep in steps of 7.5 degrees or less against a
-   reference that is *finer* near the drums. Errors that alternate in sign mean
-   the arc is not resolved. A reference on the same mesh hides this, because
-   identical drum errors cancel.
-4. **Worth convergence:** quote a worth only with its mesh sequence.
+3. **Smoothness in small steps:** solve at half or whole degrees around the working
+   angle. The slope must be steady (HP-MR at 90 degrees: about 70 pcm per degree in
+   2-D diffusion, 85 in 2-D S_N, 100 in 3-D). Steps of 7.5 degrees or more
+   hide the ripple.
+4. **Worth convergence:** quote a worth only with its mesh sequence, and one other
+   method on the arc mesh.
 5. **Material balance:** `Σa + ΣP0 = Σt` for every material. Be counts (n,2n)
-   twice in P0; use `net_absorption`. On the HP-MR this moves the worth by about
-   430 pcm at refine 4.
-6. **3-D:** converge the layers too. The 3-D worth is about 139 pcm above the
-   2-D one on the same plane mesh.
+   twice in P0; use `net_absorption` (430 pcm of worth at refine 4, former).
+6. **3-D:** converge the layers too. The 3-D worth is about 1200 pcm above the 2-D
+   one. A 3-D core with air needs axial diffusion limits; `hpmr_core` has them.
 
 ## 5. Assembly-level SPH-DF
 
-Method of Kumar et al. 2026 with the boundary factors of Labouré et al. 2019.
+Method of Kumar et al. 2026 with the boundary factors of Labouré et al. 2019. The
+numbers of this section and the next are for the former geometry.
 
 **Reference.** Full core, vacuum boundary, pin-resolved for pin powers.
 
@@ -161,9 +165,9 @@ Method of Kumar et al. 2026 with the boundary factors of Labouré et al. 2019.
   data. The Griffin ISOXML `Total` is the true total, so isotropic S_N on it is
   +2400 pcm off P2. P3 differs from P2 by 1-2 pcm.
 - The tools use a triangular raster, because node cells must nest in it. Its
-  mixing error (§3) enters the tables: state it, or compare one or two angles
-  with a conforming solve. Refine 16 is not enough for absolute accuracy;
-  `SPH_REF_REFINE=32` sets a finer one. Conforming references are not wired
+  mixing error (§3) enters the tables: state it, and compare one or two angles
+  with a solve along the arc. Refine 16 is not enough for absolute accuracy;
+  `SPH_REF_REFINE=32` sets a finer one. References along the arc are not wired
   into the table tool.
 
 **Zones: 4 ring sectors per drum**, the default since 2026-12-29 (8 before).
@@ -184,7 +188,13 @@ Method of Kumar et al. 2026 with the boundary factors of Labouré et al. 2019.
 - Zones reach a nested raster reference through `inherit_zones`, exact when it
   refines the node by an integer factor.
 - Regenerate tables made before 2026-12-07 on another CPU type: cells on
-  sector boundaries were assigned by round-off (up to 14 pcm).
+  sector boundaries were assigned by round-off (up to 14 pcm). Tables of the former
+  geometry do not fit the published core.
+
+**Node:** refine 4 with the drum band split once (`local:4:1:polar`). The factors
+absorb the mesh error at the table angles, and a finer band changed results by
+5 pcm. For pin powers the fuel cells count too: about 2 cm or less when pin RMS
+below 0.5 % matters.
 
 **Factors.** `sph_bcf_correct` with the node `SphDfNode.raster` or
 `SphDfNode.mesh`.
@@ -239,6 +249,31 @@ error. Validate the spacing at midpoints for every new core.
 
 ## 7. Drum transients
 
+**Explicit drums: along the arc.** The mesh stays, materials and map change with the
+angle.
+
+```python
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr_thermal import hpmr_drum_ramp, hpmr_drum_worth
+
+core = hpmr_problem(4, layers=20, drums=90.0, mesh="conforming", sectors=96, absorber_rings=2)
+ramp = hpmr_drum_ramp(core, angle_from=90.0, angle_to=92.0, t_start=1.0, t_ramp=4.0, n_angles=41)
+result = core.to_model().transient(20.0, 0.05, at=ramp, method="diffusion")
+worth = hpmr_drum_worth(90.0, [90.5, 91.0, 92.0], core=core)
+```
+
+- Take `n_angles` so that one step inserts a few pcm (0.05 degrees: 5 pcm in 3-D).
+- **Compare with point kinetics** on the static worth and beta_eff: this transient
+  agreed within 0.6 % over 20 s, in 2-D (diffusion and S_N) and in 3-D. Take beta_eff
+  of the same core (2-D 701 pcm, 3-D 709): the 2-D value in 3-D costs 2 %, the
+  library's own beta (680 pcm) in 2-D 6 %. `effective_kinetics` needs the standard
+  mesh, drums at rest.
+- **On the standard mesh do not run it.** The same rotation inserted 467 pcm by 91
+  degrees and the power rose a million-fold in 2-D; in 3-D the run stopped at 2.45 s.
+- 3-D diffusion takes about 10 to 12 s per step on a GH200.
+
+**Assembly-level model:** tables of §6.
+
 ```python
 from garnet import (MeshDiffusionEigenSolver, MeshGrid, MeshGroupOperator, SphDfTable,
                     TransientSolver)
@@ -252,12 +287,12 @@ solver = TransientSolver(MeshGrid(q.mesh, q.alpha_boundary), table.problem_at(th
                          table.kinetics(hpmr_kinetics_11g(), 90.0),     # speeds v/mu
                          group_operator=MeshGroupOperator,
                          eig_solver=MeshDiffusionEigenSolver, linear_solver="gmres")
-result = solver.solve(t_end=10.0, dt=0.05, tol_step=1e-7, step_solver="monolithic")
+result = solver.solve(t_end=10.0, dt=0.05, tol_step=1e-7)
 ```
 
 - **Check rho(angle) between table angles before any transient.** This, not the
   kinetics, sets the power error. All drums from 90 to 82.5 degrees in 1 s,
-  -577 pcm in the reference:
+  -577 pcm in the reference (former):
 
   | Table | Reactivity, pcm | Power error at 1 s / 10 s |
   |---|---|---|
@@ -267,10 +302,9 @@ result = solver.solve(t_end=10.0, dt=0.05, tol_step=1e-7, step_solver="monolithi
   | 8 sectors, 15 degrees | -689 | -10.4 / -14.6 % |
   | 8 sectors, 30 degrees | -1128 | -34.9 / -45.6 % |
 
-- **Use `step_solver="monolithic"`** near criticality; the default fixed-point
-  step stalls. If you must use it: `rebalance=True, anderson_depth=1,
-  max_sweeps=4000, scatter_subsweeps=6`. On the drum-band mesh use GMRES: hanging nodes make the operator
-  non-symmetric, so CG is rejected.
+- Monolithic steps are the default for diffusion, SP_N and SDP_N since 2026-12-29.
+  On meshes use GMRES: hanging nodes make the operator non-symmetric, so CG is
+  rejected.
 - **Always use `table.kinetics`** (or `sph_kinetics`). The uncorrected 1/v biased
   the generation time by +20.7 %. With it, the generation time is 1.3-2.6 % low
   and beta_eff within 0.35 %.
@@ -283,10 +317,11 @@ result = solver.solve(t_end=10.0, dt=0.05, tol_step=1e-7, step_solver="monolithi
 
 ## 8. Running on the cluster
 
-Pin-resolved references, table generation and angle sweeps are Slurm jobs, one
-array task per angle; the login node kills long processes. On the GH200 nodes,
-stage the checkout into its own directory under `/data/scratch/shared/poncet_m/`,
-then
+Pin-resolved references, 3-D cores, table generation and angle sweeps are Slurm
+jobs, one array task per angle; the login node kills long processes. Set the time
+limit from a measured time per solve or step, and save results angle by angle. On the
+GH200 nodes, stage the checkout into its own directory under
+`/data/scratch/shared/poncet_m/`, then
 
 ```bash
 GARNET_REPO=<stage>/repo \
