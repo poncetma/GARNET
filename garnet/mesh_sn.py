@@ -135,7 +135,8 @@ class _MeshSNEngine(EigenEngine):
             return None
         average, signs = found
         s._finish_currents(average, currents, self.k)
-        new, k, ok = s._cmfd(average, currents, self.k, self.order, signs)
+        new, k, ok = s._cmfd(average, currents, self.k, self.order, signs,
+                             tol=max(1e-9, s.CMFD_SHARE * min(error, 1.0)))
         if not ok:
             return None
         # the corners keep their shape within a cell
@@ -691,13 +692,16 @@ class MeshSNTransportSolver:
             low, high = (n, high) if blocks(n).max() < limit else (low, n)
         return blocks(low)
 
-    def _cmfd(self, swept, currents, k, order, signs=None):
+    #: the CMFD's own error over that of the outer iterate it corrects
+    CMFD_SHARE = 1e-3
+
+    def _cmfd(self, swept, currents, k, order, signs=None, tol=1e-9):
         """The CMFD eigenproblem of the swept cell fluxes and face currents:
         (new cell fluxes, k, accepted)."""
         c = self._cmfd_system(swept, currents, signs)
         solvers = [lambda q, solve=splu(A).solve: solve(np.asarray(q, float) * c.volume)
                    for A in c.matrices]
-        new, k, ok = _cmfd_power(solvers, c.nsf, c.chi, c.scatter, c.phi, k, group_order=order)
+        new, k, ok = _cmfd_power(solvers, c.nsf, c.chi, c.scatter, c.phi, k, group_order=order, tol=tol)
         if self._block is None:
             return new, k, ok
         return [s * (new[g] / c.phi[g])[c.block] for g, s in enumerate(swept)], k, ok

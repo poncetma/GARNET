@@ -305,7 +305,7 @@ def _anderson(hist, xp=np):
     return mix_source_history(hist, hist[-1][1], xp, copy_raw=True)
 
 
-def _cmfd_power(facs, nsf, chi, scatter, phi0, k0, xp=np, group_order=None):
+def _cmfd_power(facs, nsf, chi, scatter, phi0, k0, xp=np, group_order=None, tol=1e-9):
     """Anderson-accelerated power iteration on an assembled CMFD eigenproblem,
     shared by the Cartesian and triangular solvers (everything flat, (N,)).
 
@@ -314,6 +314,8 @@ def _cmfd_power(facs, nsf, chi, scatter, phi0, k0, xp=np, group_order=None):
     fast, needs the reverse: in the forward order its power iteration couples
     the groups through old iterates only and takes 13x the passes on a
     three-group test core (hours of host LU solves at HP-MR refine 32).
+
+    ``tol`` : largest relative change of the fission source at the end (that of k: 1e-2 of it).
 
     facs[g] solves the group-g drift-corrected diffusion system; scatter[gf][g]
     is the flat group-transfer field or None. With ``xp=cupy`` the inputs are
@@ -359,7 +361,7 @@ def _cmfd_power(facs, nsf, chi, scatter, phi0, k0, xp=np, group_order=None):
         rel = (float(xp.max(xp.abs(raw - fiss_in)))
                / max(float(xp.max(xp.abs(fiss_in))), 1e-30))
         phi, k = phi_new, k_new
-        if dk < 1e-11 and rel < 1e-9:
+        if dk < 1e-2 * tol and rel < tol:
             break
         if rel > 1.1 * prev_err:
             hist = []

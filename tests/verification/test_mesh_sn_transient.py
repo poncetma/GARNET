@@ -230,6 +230,8 @@ def test_a_recorded_sweep_survives_an_emptied_memory_pool():
 import cupy as cp, numpy as np
 from garnet import SN
 from garnet.benchmarks import hpmr_problem
+from garnet._mesh_sweep import LevelSweep
+LevelSweep.MODE = "launches"
 m = hpmr_problem(1, 10, drums=90.0, data="placeholder", mesh="conforming", sectors=24, absorber_rings=1, size=8.0).to_model()
 s = m.steady("sn", device="gpu", transport=SN(n_polar=1, n_azi=4), keep_solver=True, tol_k=1e-4, tol_source=1e-3).solver
 q = np.ones(s.home.size)

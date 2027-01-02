@@ -219,8 +219,7 @@ def test_broken_levels_miss(part, monkeypatch):
     if part == "upwind":
         def broken(self, *args):
             init(self, *args)
-            for upwind, *_ in self.levels:
-                upwind[:, :2] = upwind[:, 1::-1].copy()
+            self.upwind[:, :2] = self.upwind[:, 1::-1].copy()
         monkeypatch.setattr(LevelSweep, "__init__", broken)
     elif part == "wall":
         monkeypatch.setattr(LevelSweep, "outgoing", lambda self, psi: 0.0 * outgoing(self, psi))
@@ -245,15 +244,38 @@ def test_the_cmfd_blocks_do_not_change_the_answer(name, cells):
     np.testing.assert_allclose(a.flux / a.flux.sum(), b.flux / b.flux.sum(), rtol=1e-6)
 
 
-@pytest.mark.parametrize("graphs", [True, False])
+def test_the_sweep_tables_order_every_pair_after_its_upwind_ones():
+    """What the GPU's thread blocks rely on: a block's pairs are one ordinate's, and all
+    that a pair reads in its block is from an earlier level."""
+    model = _refined("drum")
+    solver = MeshSNTransportSolver(model._mesh_grid()[0], model.materials, model.material_map,
+                                   mix_material=model._mix_material, mix_weight=model._mix_weight,
+                                   scheme="scb", engine="levels")
+    t, N = solver._levels, solver.N
+    row = np.repeat(np.arange(t.start.size - 1), np.diff(t.start))
+    level, block = np.divmod(row, t.blocks)
+    assert np.array_equal(np.sort(t.pairs), np.arange(solver.M * N))
+    assert all(np.unique(t.pairs[block == b] // N).size == 1 for b in range(t.blocks))
+    assert np.all(level < t.depth[block])
+    at = np.empty(solver.M * N, int)
+    at[t.pairs] = level
+    upwind = t.upwind.reshape(t.pairs.size, -1)
+    pair, slot = np.nonzero(upwind >= 0)
+    source = t.pairs[pair] // N * N + upwind[pair, slot] // t.S
+    assert pair.size and np.all(at[source] < level[pair])
+
+
+@pytest.mark.parametrize("mode", ["blocks", "graph", "launches"])
 @pytest.mark.parametrize("scheme", SCHEMES)
 @pytest.mark.parametrize("name", ["squares", "drum"])
-def test_gpu(name, scheme, graphs):
+def test_gpu(name, scheme, mode, monkeypatch):
     cp = pytest.importorskip("cupy")
     if not cp.cuda.is_available():
         pytest.skip("no GPU")
     model = _refined(name)
-    a = _solve(model, device="gpu", scheme=scheme, graphs=graphs)
+    from garnet._mesh_sweep import LevelSweep
+    monkeypatch.setattr(LevelSweep, "MODE", "blocks" if mode == "blocks" else "launches")
+    a = _solve(model, device="gpu", scheme=scheme, graphs=mode == "graph")
     b = _solve(model, scheme=scheme)
     assert a.k_eff == pytest.approx(b.k_eff, rel=1e-10)
     np.testing.assert_allclose(a.flux, b.flux, rtol=1e-7)
