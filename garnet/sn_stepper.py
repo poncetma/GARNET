@@ -913,7 +913,11 @@ class _SNStepAdapter:
         st, xp, eng, G = self.stepper, self.xp, self.eng, self.stepper.G
         s = st.solver
         amp = self._amplitudes
-        finishing = change < st.tol_step and len(amp) >= 2 and amp[-1] > 0.5 * amp[-2]
+        # not where the fluxes are mixed as well (unstructured S_N): its CMFD solves for a correction, without that bias, and
+        # a source without its fluxes leaves the upscatter on the old amplitude. Every such step raised the error up to
+        # 100 times: 33 sweeps instead of 14 in 2-D, 3-D HP-MR not converged in 200 (11 groups, 2027-01-02)
+        finishing = (not self._mixed and change < st.tol_step
+                     and len(amp) >= 2 and amp[-1] > 0.5 * amp[-2])
         cmfd_t0 = time.perf_counter()
         # coarse accuracy well below the current transport change
         self.ctx["coarse_rtol"] = max(1e-12, min(1e-6, 1e-3 * change))

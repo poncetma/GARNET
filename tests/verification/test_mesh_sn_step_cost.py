@@ -49,3 +49,16 @@ def test_steps_are_as_accurate_for_fewer_sweeps(core, monkeypatch):
     assert tight[-1] > 1.01
     assert np.abs(now - tight).max() < 1e-5 and np.abs(former - tight).max() < 1e-5
     assert few < 0.8 * many
+
+
+def test_the_last_iterations_of_a_step_keep_source_and_fluxes_together():
+    """HP-MR, 2-D, 11 groups with upscatter, drums turning: 14 sweeps for the first step; 33 with the CMFD's fission
+    source taken without its fluxes once the step is nearly converged (until 2027-01-02)."""
+    core = hpmr_problem(1, drums=90.0, data="endfb8", mesh="conforming", sectors=24, absorber_rings=1, size=6.0)
+
+    def at(t):
+        p = core.turned(90.0 + 3.0 * t)
+        return p.materials, p.cell_material, p.mix_material, p.mix_weight
+    out = core.to_model().transient(0.1, 0.1, at=at, method="sn", device="cpu", transport=SN(n_polar=1, n_azi=4))
+    print("sweeps", out.step_iterations)
+    assert int(np.sum(out.step_iterations)) <= 20
