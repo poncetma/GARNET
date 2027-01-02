@@ -52,6 +52,18 @@ def test_parts_of_the_columns_give_the_same_currents(monkeypatch, sweeps):
     np.testing.assert_allclose(s.average, average, rtol=1e-12)
 
 
+def test_responses_built_again_give_the_same_currents(monkeypatch):
+    """Where the responses of all groups do not fit, every sweep builds them again."""
+    s, phi, leak = _solver(3)
+    kept = s.currents(phi, 1.0, leak, sweeps=3).copy()
+    built, group = [], s._group
+    monkeypatch.setattr(s, "_group", lambda *a: built.append(a[0]) or group(*a))
+    monkeypatch.setattr(s, "_keeps", lambda factors: False)
+    s.reset()
+    np.testing.assert_allclose(s.currents(phi, 1.0, leak, sweeps=3), kept, rtol=1e-12, atol=1e-14)
+    assert built == [0, 1, 2] * 3
+
+
 def test_parts_of_the_ordinates_give_the_same_corner_currents(monkeypatch):
     from garnet.benchmarks import hpmr_problem
     from garnet import SN

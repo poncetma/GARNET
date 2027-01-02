@@ -136,6 +136,14 @@ class MeshSNEngine:
                 break
         return psi * s.angular_volume() / self.mean, state
 
+    #: group solves of a step: to 0.03 of the last change (0.1 misled the stopping test; 1e-3 until
+    #: 2027-01-02: twice the sweeps for the same number of iterations)
+    T_INNER_ACCURACY = (1e-6, 0.03, 1e-4)
+
+    def t_mix_weights(self):
+        """Weights of the mixing's inner products for fluxes times volumes."""
+        return self.xp.asarray(1.0 / self.part)
+
     def t_solve_group(self, g, qext, psi_old, tol, phi0, state):
         s = self.march
         s._incoming[g] = state

@@ -246,8 +246,9 @@ class FixedPointDriver:
             # Solve well below both the current change and the step tolerance;
             # the first sweep has no change to scale by and must resolve the
             # step's own source change (audit O12, O13)
-            rtol = (rtol_floor if sweep == 1
-                    else min(1e-6, max(1e-3 * change, rtol_floor)))
+            first, share, cap = getattr(adapter, "inner_accuracy", None) or (0.0, 1e-3, 1e-6)
+            rtol = (max(rtol_floor, first) if sweep == 1
+                    else min(cap, max(share * change, rtol_floor)))
             source.refresh(S)
             G_S = adapter.sweep(S, source.dsrc, rtol)
             delta = G_S - S
@@ -333,6 +334,7 @@ class FixedPointDriver:
                     move_prev, move = move or np.inf, float(
                         xp.sqrt(xp.sum((S_c - G_S)**2) / xp.sum(G_S**2)))
                 S = S_c
+                anderson_used = anderson_used or getattr(adapter, "mixed_iterate", False)   # to be confirmed
                 hist = []      # stale pairs: the map just changed
                 change_prev = change
                 continue

@@ -859,6 +859,12 @@ class _SNStepAdapter:
             self.correction_limit = min(self.correction_limit, 1.0)
         self._mixer = self._before = None
         self.shape_change = 0.0
+        #: (rtol of the first sweep, share of the change, cap) of the group solves; None: the driver's
+        self.inner_accuracy = getattr(eng, "T_INNER_ACCURACY", None)
+        # an engine with ``t_mix_weights`` has its CMFD-corrected sweeps mixed, as its steady outers are
+        self._mixed = accel == "cmfd" and hasattr(eng, "t_mix_weights")
+        self._pairs, self._last = [], np.inf
+        self.mixed_iterate = False       # a mixed iterate went into the last sweep: the driver confirms the end
 
     def sweep(self, S, dsrc, rtol):
         """Every group with the fission source S (Gauss-Seidel over the
@@ -867,6 +873,8 @@ class _SNStepAdapter:
         st, xp, eng, G = self.stepper, self.xp, self.eng, self.stepper.G
         w_fis, scatter, psi_old, state = self.w_fis, self.scatter, self.psi_old, st._state
         phi = st._phi
+        if self._mixed:
+            self._start = xp.stack([xp.asarray(f) for f in phi])
         if self._corners:
             self._before = list(state[0]["phi"])
             if any(f is None for f in self._before):
@@ -942,13 +950,41 @@ class _SNStepAdapter:
             if hasattr(eng, "t_prolong"):
                 eng.t_prolong(st._state, st._phi, new_phi)
             st._phi = new_phi
+            if self._mixed:
+                return self._mix(xp.stack(new_phi), change)
             if self._corners and self._before is not None:
                 mixed, self._mixer = eng.t_corner_mix(self._mixer, st._state, self._before,
                                                       max(change, self.shape_change))
                 st._phi = [xp.asarray(p).reshape(q.shape) for p, q in zip(mixed, new_phi)]
                 return st._fission_source(st._phi) / st.k0
         self._mixer = None                       # another map: a fresh history
+        self._pairs = []
         return S_c
+
+    #: pairs of multigroup fluxes the mixing keeps, and the growth of the change that empties it
+    MIX_DEPTH, MIX_GROWTH = 6, 1.5
+
+    def _mix(self, new, change):
+        """Anderson mixing of the sweep with its CMFD, a fixed-point map of the group fluxes, amplitude
+        included: the CMFD leaves the shape inside its cells, and what its closure misses, to the
+        sweeps (3-D HP-MR on prisms: a factor of 0.75 a sweep). Returns the fission source."""
+        from .linalg import mix_source_history
+        st, xp = self.stepper, self.xp
+        if change > self.MIX_GROWTH * self._last:
+            self._pairs = []
+        self._last = change
+        self._pairs = (self._pairs + [(self._start, new)])[-self.MIX_DEPTH:]
+        mixed = mix_source_history(self._pairs, new, xp, copy_raw=True, weights=self.eng.t_mix_weights())
+        phi = list(mixed)
+        S = st._fission_source(phi) / st.k0
+        if not bool(xp.all(xp.isfinite(S))) or bool(xp.any(S < -1e-10 * xp.max(xp.abs(S)))):
+            self._pairs, phi = [], list(new)
+            S = st._fission_source(phi) / st.k0
+        self.mixed_iterate = self.mixed_iterate or len(self._pairs) > 1
+        if len(self._pairs) > 1 and hasattr(self.eng, "t_prolong"):
+            self.eng.t_prolong(st._state, st._phi, phi)
+        st._phi = phi
+        return S
 
     def trace(self, sweep, change, amplitude, t0):
         self._amplitudes.append(amplitude)

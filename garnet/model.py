@@ -2818,7 +2818,7 @@ class MeshModel(_CoupledModel):
                 grid, self._materials, self._cellmat,
                 **solver_options(dict(mix_material=self._mix_material,
                                       mix_weight=self._mix_weight, device=device,
-                                      linear_solver="gmres", **self._diffusion_kwargs()), options))
+                                      **self._diffusion_kwargs()), options))
             res = solver.solve(tol_k=tol_k, tol_source=tol_source, adjoint=True, **solve_kw)
             return _keep(self._wrap_result(res, adjoint=True), solver, keep_solver,
                          solver_kwargs)
@@ -3043,8 +3043,7 @@ class MeshModel(_CoupledModel):
         return MeshDiffusionEigenSolver(
             grid, self._materials, self._cellmat,
             **solver_options(dict(mix_material=self._mix_material, mix_weight=self._mix_weight,
-                                  device=device, linear_solver="gmres",
-                                  **self._diffusion_kwargs()), options))
+                                  device=device, **self._diffusion_kwargs()), options))
 
     def _state_problem(self, state):
         refuse(self, "diffusion", "state_at")

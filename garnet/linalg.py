@@ -1345,6 +1345,24 @@ def bicgstab(apply_A, b, x0, inv_diag, xp, rtol=1e-6, atol=0.0, maxiter=5000,
     return x, it
 
 
+def split_solve(apply_A, part, b, x0, xp, rtol, inner_rtol=0.1, raise_on_fail=True, **options):
+    """A x = b for a nonsymmetric operator near a symmetric one: flexible GMRES on ``apply_A``,
+    preconditioned by CG on ``part`` = (apply, inv_diag, precond) to ``inner_rtol``. For a mesh operator
+    with its non-orthogonal correction (the dear, nonsymmetric bit) and without. Returns
+    (x, CG iterations)."""
+    apply, inverse, precond = part
+    spent = [0]
+
+    def inner(r):
+        z, n = pcg(apply, r, None, inverse, xp, rtol=inner_rtol, maxiter=500, precond=precond,
+                   raise_on_fail=False)
+        spent[0] += n
+        return z
+    x, _ = fgmres(apply_A, b, x0, inverse, xp, rtol=rtol, precond=inner, restart=10,
+                  raise_on_fail=raise_on_fail, **options)
+    return x, spent[0]
+
+
 def fgmres_c(apply_A, b, x0, xp, precond, rtol=1e-8, atol=0.0, maxiter=1000,
              restart=50):
     """Flexible, complex restarted GMRES for a general (non-symmetric) complex

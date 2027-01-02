@@ -442,6 +442,12 @@ The work plan and its rationale are in
 
 ### Changed
 
+- **Faster eigenvalue and adjoint solves on skewed meshes.** With the non-orthogonal correction, `linear_solver="gmres"`
+  (the default there) is now GMRES preconditioned by CG on the symmetric part (`garnet.linalg.split_solve`), for diffusion and 3-D
+  SP_N; pass `garnet.linalg.gmres` itself for the plain one. HP-MR on the arc mesh: 2.5 to 5 times faster.
+- **Every adjoint takes the automatic Wielandt shift, with Anderson mixing.** An adjoint source that changes sign (a higher
+  mode) is solved again without mixing. Quasi-static runs use the same: 354 s to 75 s on the 3-D arc mesh, same power.
+- **S_N time steps on meshes take half the sweeps**: mixed like the steady outers, with group solves that follow the error.
 - **Less memory for 2D/1D and 3-D S_N**: the nodal axial solver keeps the responses of one group at a time, not of all, and
   builds them in chunks; the corner currents of prism S_N use a fifth of the temporaries. Same results.
 - **Large 3-D S_N and 2D/1D cores always get CMFD blocks** (`cmfd_coarsening="auto"`). Above 500,000 cells the rule gave

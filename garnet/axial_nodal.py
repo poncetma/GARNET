@@ -457,8 +457,8 @@ class AxialNodalSolver:
             tl_mom = self.transverse_moments(tl)
             if split and tl_shape == "quadratic":
                 tl_mom = (full_mom, lam)      # corrected per sweep (lagged moments)
-        # the responses of one group at a time, unless several sweeps use them again (until 2027-01-02 of all
-        # groups: a quarter of the memory of a 2D/1D solve)
+        # several sweeps use the responses again: kept for all groups where they fit, else built again for
+        # every sweep (2D/1D of 11 groups: a quarter of the memory of a solve)
         sweeps, kept = max(1, int(sweeps)), {}
         J = xp.empty((self.G, self.ncol, self.nz + 1))
         for _ in range(sweeps):
@@ -466,12 +466,23 @@ class AxialNodalSolver:
                 factors = kept.get(g)
                 if factors is None and absorption[g] is not None:
                     factors = self._group(g, absorption[g])
-                    if sweeps > 1:
+                    if sweeps > 1 and self._keeps(factors):
                         kept[g] = factors
                 J[g] = self.solve_group(g, self._source(g, phi0, k, tl, tl_mom), factors)
                 factors = None                               # before the next group's are built
         self.last_currents = J
         return J
+
+    #: share of the free memory of a GPU that the responses of all groups may take
+    KEPT_SHARE = 0.3
+
+    def _keeps(self, factors):
+        """Whether one more group's responses may stay for the next sweep."""
+        if self.xp is np:
+            return True
+        size = sum(a.nbytes for a in factors.values() if hasattr(a, "nbytes"))
+        pool = self.xp.get_default_memory_pool()
+        return size * self.G < self.KEPT_SHARE * (self.xp.cuda.Device().mem_info[0] + pool.free_bytes())
 
     def leakage(self, J):
         """Axial leakage per unit volume from face currents ``(..., nz+1)``."""

@@ -47,7 +47,7 @@ from . import kernels
 from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnderson,
                             StoppingTest, WielandtShift, coarse_tolerance, inner_floor)
 from .linalg import (CoreVectors, FGMRESWorkspace, bicgstab, core_cells, fgmres, get_linear_solver,
-                     gmres, neumann_preconditioner, pcg)
+                     gmres, neumann_preconditioner, pcg, split_solve)
 from .materials import Material
 from .mesh import Mesh, MeshGrid, MeshGroupOperator
 from .spn import (CongruentSDPNOperator, SDPNGroupOperator, _SDPN_C, _SDPN_G,
@@ -362,6 +362,11 @@ class _ShiftedMultigroupSystem:
         self.batch = batch
         self.components = [solver._linear_components(g, adjoint)
                            for g in range(self.groups)]
+        # A mesh's non-orthogonal correction makes the group operators nonsymmetric, and GMRES on them slow. The
+        # group solves here only precondition, so they take CG on the symmetric two-point part (its own
+        # transpose), as the transient step does; the outer FGMRES applies the full operator. 2-D HP-MR on the arc
+        # mesh, 11 groups: forward 15.8 -> 2.5 s, adjoint 8.0 -> 2.3 s (2027-01-02).
+        self.symmetric_parts = solver._symmetric_parts
         # The first sweep starts every group solve from zero; the built-in
         # Krylov solvers then skip the initial operator application.
         self.zero_start = solver._linsolve in (pcg, gmres, bicgstab)
@@ -441,12 +446,15 @@ class _ShiftedMultigroupSystem:
                 q = self._in_scatter(g, phi)
                 if q is not None:
                     rhs = rhs + self._into_rows(g, q)
-                apply_A, precond = self.components[g]
+                if self.symmetric_parts is None:
+                    (apply_A, precond), inverse, linsolve = self.components[g], s.ops[g].inv_diag, s._linsolve
+                else:
+                    (apply_A, inverse, precond), linsolve = self.symmetric_parts[g], pcg
                 x0 = Z[g]
                 if x0 is None and not self.zero_start:
                     x0 = xp.zeros_like(rhs)
-                Z[g], n_it = s._linsolve(
-                    apply_A, rhs, x0, s.ops[g].inv_diag, xp,
+                Z[g], n_it = linsolve(
+                    apply_A, rhs, x0, inverse, xp,
                     rtol=self.inner_rtol, maxiter=self.inner_maxiter,
                     precond=precond, raise_on_fail=False)
                 phi[g] = s._phi(Z[g], self.adjoint)
@@ -602,9 +610,13 @@ class _DiffusionEigenEngine(EigenEngine):
         for g in self.groups:
             rhs = s._rhs(g, self._group_source(g, source, k, extra), self.adjoint)
             apply_A, precond = s._linear_components(g, self.adjoint)
-            self.state[g], n = s._linsolve(
-                apply_A, rhs, self.state[g], s.ops[g].inv_diag, self.xp,
-                rtol=self._solve_tolerance(g, rhs, tol), precond=precond)
+            if s._symmetric_parts is None:
+                self.state[g], n = s._linsolve(
+                    apply_A, rhs, self.state[g], s.ops[g].inv_diag, self.xp,
+                    rtol=self._solve_tolerance(g, rhs, tol), precond=precond)
+            else:
+                self.state[g], n = split_solve(apply_A, s._symmetric_parts[g], rhs, self.state[g],
+                                               self.xp, self._solve_tolerance(g, rhs, tol))
             self.inner_iterations += n
             if self.batch is not None:
                 self.batch["phi"][g] = self._phi(g)
@@ -631,6 +643,13 @@ class _DiffusionEigenEngine(EigenEngine):
         synchronize(self.xp)
         self.solver.cmfd_seconds += time.perf_counter() - t0
         return (source, k) if ok else None
+
+
+def _one_sign(xp, source, allowed=1e-3):
+    """Whether an eigenvector's fission source has one sign, as only the fundamental mode's has
+    (Perron-Frobenius); ``allowed``: share of the other sign, for the overshoots of a discretization."""
+    size = float(xp.sum(xp.abs(source)))
+    return abs(float(xp.sum(source))) >= (1.0 - 2.0 * allowed) * size
 
 
 class _PowerIterationSolver:
@@ -680,6 +699,10 @@ class _PowerIterationSolver:
                    non-symmetrizable operators. Diffusion only (the SP3
                    block symmetrization assumes SPD moment operators).
     """
+
+    #: per group (apply, inv_diag, precond) of the symmetric part of a mesh's nonsymmetric operator, or
+    #: None: see _MeshSolverMixin._split_operators
+    _symmetric_parts = None
 
     def __init__(self, grid: Grid, materials, material_map=None,
                  bc: str = BC_ZERO_FLUX, device: str = "auto", dtype=np.float64,
@@ -922,7 +945,7 @@ class _PowerIterationSolver:
         wielandt_shift : "auto" (default), None for the plain power iteration
         above, or a positive ``delta_k`` for the Wielandt-shifted iteration.
         "auto" is :data:`AUTO_WIELANDT_SHIFT` where the cross sections have
-        upscatter, and None without it, with moving fuel, with ``cmfd`` and where
+        upscatter and for every adjoint, and None otherwise, with moving fuel, with ``cmfd`` and where
         the shifted solve's vectors do not fit on the GPU
         (:attr:`wielandt_shift_used`; None was the default until 2027-01-01).
         Each outer
@@ -942,7 +965,9 @@ class _PowerIterationSolver:
         :class:`_ShiftedMultigroupSystem`); its tolerance follows the outer
         residual like the plain inner tolerance. The first outer is a plain
         sweep (it supplies the first k estimate), the eigenpair is the same,
-        and Anderson acceleration (``anderson_depth``) may be combined with it.
+        and Anderson acceleration (``anderson_depth``) may be combined with it. An
+        adjoint takes Anderson only with a shift; if its source then changes sign (a
+        higher mode) the solve is repeated without.
         It pays where one group sweep per outer is a poor inner solve --
         strong upscatter (the 11-group HP-MR: 2.5-4x fewer within-group
         iterations at matched accuracy) -- and where Anderson is off (the
@@ -991,12 +1016,12 @@ class _PowerIterationSolver:
                 raise ValueError('wielandt_shift must be "auto", None or a positive delta_k, '
                                  f"not {wielandt_shift!r}")
             wielandt_shift = None
-            if drift is None and cmfd is None and self.has_upscatter:
+            if drift is None and cmfd is None and (adjoint or self.has_upscatter):
                 wielandt_shift, multigroup_kwargs = self._auto_shift(multigroup_kwargs)
             elif multigroup_kwargs:
                 raise ValueError("multigroup_kwargs applies only with wielandt_shift, which "
                                  "'auto' leaves off here")
-        self.wielandt_shift_used = wielandt_shift
+        self.wielandt_shift_used = shift_given = wielandt_shift
         if drift is not None and (adjoint or wielandt_shift is not None or cmfd is not None):
             raise Unsupported("precursor drift in the eigenproblem: forward power "
                               "iteration only (no adjoint, Wielandt shift or CMFD yet)")
@@ -1044,9 +1069,10 @@ class _PowerIterationSolver:
         inner_rtol_floor, resolvable = inner_floor(inner_rtol_floor, tol_k, 1e-10)
         tolerance = InnerTolerance(floor=inner_rtol_floor, scale=self._inner_rtol_scale)
 
-        # No Anderson on the adjoint (chi-weighted) source, where it can lock
-        # onto a subdominant eigenpair.
-        mixing = SourceAnderson(1 if adjoint else anderson_depth, xp,
+        # On the adjoint (chi-weighted) source Anderson can lock onto a subdominant eigenpair. A
+        # Wielandt shift makes that unlikely, and the sign of the source below tells.
+        depth = 1 if adjoint and shift_given is None else anderson_depth
+        mixing = SourceAnderson(depth, xp,
                                 weights=self.integration_weights)
         stopping = StoppingTest(
             tol_k, tol_source, inner_limit=max(tol_source, inner_rtol_floor),
@@ -1062,6 +1088,9 @@ class _PowerIterationSolver:
             # until the next garbage collection
             if engine.shifted is not None:
                 engine.shifted.workspace = None
+        if adjoint and depth > 1 and not (out.converged and _one_sign(xp, engine.source())):
+            return self.solve(tol_k, tol_source, max_outer, inner_rtol_floor, k_guess, verbose, True,
+                              1, initial_flux, state0, shift_given, wielandt_mode, multigroup_kwargs)
         synchronize(xp)
         inner = engine.inner_iterations
         if engine.shifted is not None:
@@ -1616,6 +1645,13 @@ class _MeshSolverMixin:
 
     LU_MAX_UNKNOWNS = 1_000_000
 
+    def _split_operators(self, parts):
+        """Group solves by :func:`garnet.linalg.split_solve`, forward and adjoint, with ``parts`` the
+        operators without the non-orthogonal correction (None or nonsymmetric ones: not)."""
+        if parts is not None and all(getattr(part, "symmetric", False) for part in parts):
+            self._symmetric_parts = [(part.apply, part.inv_diag, neumann_preconditioner(
+                part.apply, part.inv_diag, self._precond_degree)) for part in parts]
+
     def _use_block_lu(self, choice, grid):
         if choice not in ("auto", "jacobi", "lu"):
             raise ValueError("block_preconditioner must be 'auto', 'jacobi' or 'lu'")
@@ -1657,9 +1693,12 @@ class _MeshSolverMixin:
                             nonorthogonal_correction=True)
         else:
             raise TypeError("mesh solver expects a Mesh or MeshGrid")
+        split = None
         if (grid.nonorthogonal and not isinstance(self, DiffusionEigenSolver)
-                and kwargs.get("linear_solver") is None):
+                and kwargs.get("linear_solver") in (None, "gmres")):
             kwargs["linear_solver"] = "gmres"          # the correction is nonsymmetric
+            split = []                                 # ... and CG on the rest preconditions it
+        self._two_point = split
         if cell_material is not None and material_map is not None:
             raise ValueError("pass cell_material or material_map, not both")
         mapping = cell_material if cell_material is not None else material_map
@@ -1687,6 +1726,9 @@ class _MeshSolverMixin:
             self.preconds = [p[0] for p in pairs]
             if self._adjoint_preconds is not None:
                 self._adjoint_preconds = [p[1] for p in pairs]
+        elif block_preconditioner == "auto" and self._two_point:
+            self._split_operators(self._two_point)
+        del self._two_point
         # Adjoints solve the exact algebraic transpose. The volume weights are
         # cell-diagonal and commute with the cell-local fission and scattering
         # blocks, so the transposed source needs no extra weight.
@@ -1716,7 +1758,9 @@ class MeshDiffusionEigenSolver(_MeshSolverMixin, DiffusionEigenSolver):
     :class:`~garnet.mesh.MeshGrid` keeps its own setting
     (``nonorthogonal_correction=False`` is the plain two-point scheme). On a
     non-orthogonal mesh the implicit correction makes the operator
-    nonsymmetric, and the default linear solver is GMRES. The adjoint solves with
+    nonsymmetric, and the default linear solver is GMRES ("gmres": flexible, preconditioned by
+    CG on the symmetric part, :func:`garnet.linalg.split_solve`; the function
+    :func:`garnet.linalg.gmres` itself gives the plain one). The adjoint solves with
     the exact transpose of every nonsymmetric operator. For steady solves
     :class:`~garnet.mesh.UnstructuredDiffusionSolver` is the faster path
     (lagged correction, CG).
@@ -1753,6 +1797,7 @@ class MeshDiffusionEigenSolver(_MeshSolverMixin, DiffusionEigenSolver):
                             nonorthogonal_correction=True)
         nonsymmetric = (bool(np.any(self.face_df[..., 0] != self.face_df[..., 1]))
                         or mesh.nonorthogonal)
+        default = linear_solver is None or linear_solver == "gmres"
         if linear_solver is None:
             # GMRES for a nonsymmetric operator: BiCGSTAB stalled the
             # Anderson outer loop on the SDP_N path (SDP3, BIBLIS)
@@ -1761,6 +1806,8 @@ class MeshDiffusionEigenSolver(_MeshSolverMixin, DiffusionEigenSolver):
             raise ValueError("CG cannot solve a nonsymmetric mesh diffusion operator (unequal face "
                              "factors or the non-orthogonal correction); use gmres or bicgstab")
         super().__init__(mesh, materials, cell_material, linear_solver=linear_solver, **kwargs)
+        if default and mesh.nonorthogonal:
+            self._split_operators([getattr(op, "symmetric_part", None) for op in self.ops])
         # TPFA adjoints solve the exact algebraic transpose. The volume weights
         # are cell-diagonal and commute with the cell-local fission and
         # scattering blocks, so the transposed source needs no extra weight.
@@ -1789,6 +1836,13 @@ class MeshDiffusionEigenSolver(_MeshSolverMixin, DiffusionEigenSolver):
         return super()._linear_components(g, adjoint)
 
 
+class _TwoPointOperator(MeshGroupOperator):
+    """The mesh operator without its non-orthogonal correction."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **dict(kwargs, nonorthogonal_correction=False))
+
+
 class MeshSDPNEigenSolver(_MeshSolverMixin, SDPNEigenSolver):
     """General integrated mesh SDPN using the existing coefficient tables.
 
@@ -1803,6 +1857,14 @@ class MeshSDPNEigenSolver(_MeshSolverMixin, SDPNEigenSolver):
     def __init__(self, *args, order=1, **kwargs):
         self._order = order
         super().__init__(*args, **kwargs)
+
+    def _build_operators(self, *args):
+        if self._two_point is not None and np.shape(args[0].mesh.centroid)[-1] == 3:   # in 2-D a block LU
+            self._moment_op_cls = _TwoPointOperator
+            super()._build_operators(*args)
+            self._two_point = self.ops
+            del self._moment_op_cls                    # the class's own again
+        super()._build_operators(*args)
 
 
 class MeshSPNEigenSolver(MeshSDPNEigenSolver):
