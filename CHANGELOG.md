@@ -12,7 +12,16 @@ The work plan and its rationale are in
   a Gmsh mesh) now has quasi-static marching with diffusion, SP_N and SDP_N shapes, `coupled_steady` and
   `coupled_transient` with conduction on the same mesh, `stepper()` for every transient method, `effective_kinetics` and
   `reactivity_worth` (diffusion). `build_hpmr_coupling` takes the HP-MR meshes, with drums that turn. Still refused:
-  S_N quasi-static runs, SPH and noise.
+  S_N quasi-static runs and noise.
+- **SPH on unstructured meshes:** `MeshModel.sph()`, plain in 2-D and 3-D, and SPH-DF; the factors go into steady,
+  transient, quasi-static and coupled runs. `MeshModel.with_zones(regions, reference)` makes the coarse model and
+  `garnet.arc_drum_zones` the zones of a core meshed along its drums. `sph_bcf_correct` has `follow=` and `streaming=`
+  for air gaps.
+- **Layers of different heights:** `hpmr_problem(layers=heights)` and `hpmr_core(layers=heights)` on a mesh, and the
+  streaming channel (`set_cavity`) on any extruded mesh. Thin layers at the fuel's ends are what 3-D diffusion needs.
+- **Plain SPH at a fixed k settles:** the response of k to the factors is measured once instead of at every iteration,
+  where it was noise; `depth` is 12 by default for `normalization="none"`, and `fallback=False` returns the best factors
+  instead of going on with Newton-Krylov. Factors agree with the former ones within the tolerance.
 - **`garnet.EigenControl`,** the eigenvalue iteration's settings as `steady(eigen=EigenControl(shift=,
   shift_mode=, anderson_depth=, cmfd=, dtype=))` on every model class.
 - **Every steady result has the same attributes,** whatever the method and geometry: `active`, `materials`,

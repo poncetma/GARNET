@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
+from typing import NamedTuple
 
 import numpy as np
 
@@ -474,6 +475,99 @@ def drum_core_zones(lattice, model, n_sectors: int = 4, r_inner=None,
 # --------------------------------------------------------------------------
 # The SPH-DF node solve
 # --------------------------------------------------------------------------
+class ArcZones(NamedTuple):
+    """Zones of :func:`arc_drum_zones`, for ``coarse = model.with_zones(z.regions)`` and
+    ``coarse.sph(reference, z.regions, follow=z.follow, streaming=z.streaming)``.
+
+    regions : (n_cells,) zone of every cell.
+    keys    : per zone (place, part, sector, edge): the hexagon or group of equivalent hexagons;
+              the material slot, -1 for the air gap of a drum; 0 or the drum sector 1..n; 1 for
+              the row of cells on the boundary. Equal keys are the same zone at every drum
+              angle, which is what a table in angle interpolates.
+    follow, streaming : as :meth:`MeshModel.sph` takes them: the gaps take the factor of the
+              drum body beside them, and those on the boundary carry its leakage."""
+    regions: np.ndarray
+    keys: list
+    follow: dict
+    streaming: dict
+
+
+def arc_drum_zones(problem, drums, pitch: float, *, body: int, n_sectors: int = 4,
+                   r_inner=None, merge=None) -> ArcZones:
+    """SPH-DF zones of a 2-D core meshed along its drum arcs (:func:`garnet.drum_mesh.conform_drums`).
+
+    Every hexagon is a zone, split where it lies on the boundary into the row of cells that
+    touch it and the rest (not in fuel); a drum is a core, ``n_sectors`` sectors of its body
+    beyond ``r_inner`` (default 2 cm inside the absorber) fixed in space and counted from the
+    drum's outward line, its absorber, and the air gap of every sector. Fast neutrons stream
+    along that gap to the edge behind the absorber, which a zone factor cannot make diffusion
+    do: without ``streaming`` the HP-MR has no SPH-DF solution (34 % of a leakage missing).
+
+    problem : a TriMeshProblem; ``material_slot`` names the absorber and the air of ``drums``
+    drums   : drum specs with ``site`` and ``outside_id``
+    body    : material slot of the drum body
+    merge   : None, one place per hexagon; "rotation", one for hexagons that a turn by 60
+              degrees about the origin exchanges (all drums at one angle); "mirror", also for
+              mirror images (drums at 0 or 180 degrees only)."""
+    from scipy.spatial import cKDTree
+
+    from .hexraster import point_sites
+    if merge not in (None, "rotation", "mirror"):
+        raise ValueError(f"merge must be None, 'rotation' or 'mirror', got {merge!r}")
+    mesh, xy = problem.mesh, problem.mesh.centroid
+    if xy.shape[1] != 2:
+        raise ValueError("arc_drum_zones needs a 2-D mesh")
+    slot = np.asarray(problem.material_slot)[problem.cell_material]
+    rows, cols = point_sites(xy, pitch)
+    _, place = np.unique(np.column_stack([rows, cols]), axis=0, return_inverse=True)
+    place = place.reshape(-1)
+    ends = []                                             # the corners of the boundary
+    for face, normal, centre in zip(mesh.bfaces, mesh.bface_normal, mesh.bface_center):
+        half = 0.5 * float(face[1]) * np.array([normal[1], -normal[0]])
+        ends += [centre + half, centre - half]
+    corner = cKDTree(np.array(ends)).query(np.asarray(mesh.coords))[0] < 1e-6
+    edge = np.array([bool(corner[list(c)].any()) for c in mesh.cells])
+    part, sector = slot.copy(), np.zeros(slot.size, int)
+    fuel = np.array([bool(np.any(m.nu_sigma_f)) for m in problem.materials])[problem.cell_material]
+    for d in drums:
+        if d.get("site") is None or d.get("outside_id") is None:
+            raise ValueError("every drum needs its site and the slot of the air around it")
+        own = (rows == d["site"][0]) & (cols == d["site"][1])
+        offset = xy - np.asarray(d["centre"])
+        outward = np.arctan2(d["centre"][1], d["centre"][0])
+        turn = np.mod(np.arctan2(offset[:, 1], offset[:, 0]) - outward, 2 * np.pi)
+        number = 1 + np.minimum(((turn + 1e-9) * n_sectors / (2 * np.pi)).astype(int), n_sectors - 1)
+        gap = own & (slot == d["outside_id"])
+        beyond = np.hypot(*offset.T) > (d["inner"] - 2.0 if r_inner is None else r_inner)
+        ring = (own & (slot == body) & beyond) | gap
+        sector[ring] = number[ring]
+        if merge == "mirror":
+            sector[ring] = np.minimum(number, n_sectors + 1 - number)[ring]
+        part[gap] = -1
+    if merge is not None:
+        where = np.array([xy[place == s].mean(axis=0) for s in range(place.max() + 1)])
+        radius = np.round(10 * np.hypot(*where.T)).astype(int)
+        angle = np.round(np.degrees(np.arctan2(where[:, 1], where[:, 0]))).astype(int) % 60
+        group = 100 * radius + np.where(radius > 10, angle if merge == "rotation" else 0, 0)
+        place = group[place]
+    keys, regions = np.unique(np.column_stack([place, part, sector, edge & ~fuel]), axis=0,
+                              return_inverse=True)
+    regions, keys = regions.reshape(-1), [tuple(int(v) for v in k) for k in keys]
+    index = {k: i for i, k in enumerate(keys)}
+    bodies = {k[:3]: i for i, k in enumerate(keys) if k[1] == body}
+    follow = {index[k]: bodies.get((k[0], body, k[2]), bodies.get((k[0], body, 0)))
+              for k in keys if k[1] == -1}
+    if None in follow.values():
+        raise ValueError(f"no drum body (slot {body}) beside an air gap")
+    streaming = {}
+    for k in keys:
+        if k[1] == -1 and k[3]:
+            for same in (k, k[:3] + (0,)):
+                if same in index:
+                    streaming[index[same]] = index[k]
+    return ArcZones(regions, keys, follow, streaming)
+
+
 class SphDfNode:
     """Coarse diffusion model for :func:`garnet.sph.sph_bcf_correct`.
 

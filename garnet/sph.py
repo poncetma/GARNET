@@ -716,7 +716,7 @@ def _group_log_normalizer(live, R, G, region_volume):
 def sph_correct(homogenized_materials, region_map, reference_region_flux, solve, *,
                 region_volume=None, normalization="flux-volume", k_ref=None,
                 sph_regions=None, method=None, tol=1e-8, max_iter=200,
-                relax=1.0, depth=5, mu0=None, verbose=False) -> SphResult:
+                relax=1.0, depth=None, mu0=None, fallback=True, verbose=False) -> SphResult:
     """Solve for the SPH factors that make a coarse solve reproduce the reference.
 
     The factor mu_{i,g} multiplies every cross section and the diffusion
@@ -816,6 +816,12 @@ def sph_correct(homogenized_materials, region_map, reference_region_flux, solve,
         the conditions (a relative error). It must be above the accuracy of
         the coarse solve. ``converged`` is ``residual <= tol``, measured at the
         returned factors whatever the method reported.
+    depth                 : iterates kept by "anderson"; by default 5, and 12 for
+        "none" (36 fuel zones x 11 groups of the HP-MR at 45 degrees, to 1e-4:
+        36 solves with 12, more than 56 with 5).
+    fallback              : for "none" with "anderson": go on with "jfnk" if
+        ``max_iter`` iterations did not reach ``tol``. It may take thousands of
+        coarse solves; False returns the best factors found instead.
     mu0                   : optional (R, G) initial factors.
 
     Returns an :class:`SphResult` whose ``corrected_materials`` and ``k_eff``
@@ -828,6 +834,8 @@ def sph_correct(homogenized_materials, region_map, reference_region_flux, solve,
     R, G = ref.shape
     if len(homogenized_materials) != R:
         raise ValueError(f"{len(homogenized_materials)} materials for {R} regions")
+    if depth is None:
+        depth = 12 if normalization == "none" else 5
     live = _sph_live_set(ref, sph_regions)
     prob = _SphProblem(homogenized_materials, ref, live, solve, verbose)
     ln_ref = np.log(ref.reshape(-1)[live])
@@ -956,7 +964,7 @@ def sph_correct(homogenized_materials, region_map, reference_region_flux, solve,
     if method == "anderson":
         _fixed_k_anderson(prob, x0, phi0, k0, ln_ref, k_ref, tol, max_iter, depth,
                           relax)
-        if prob.best["res"] > tol:
+        if prob.best["res"] > tol and fallback:
             # Diverged or stalled (e.g. a strong absorber among the corrected
             # zones, where the Picard map is unstable): Newton from the best
             # point, which sees the coupling through its Jacobian.
@@ -967,7 +975,7 @@ def sph_correct(homogenized_materials, region_map, reference_region_flux, solve,
     else:
         if method == "hybr":
             root(residual_k, z0, method="hybr", options=dict(xtol=xtol))
-        if prob.best["res"] > tol:
+        if prob.best["res"] > tol and (fallback or method != "anderson"):
             # Least squares from the best point so far: robust where Powell's
             # hybrid wanders into infeasible factors, and it returns the floor
             # when no exact solution exists. LM alone can stall short of an
@@ -1064,7 +1072,10 @@ def _fixed_k_anderson(prob, x0, phi0, k0, ln_ref, k_ref, tol, max_iter, depth,
       (the mean log mismatch is zero), and
     * a common shift of every corrected log mu that drives k to k_ref:
       -log(k / k_ref) / S, with S = d log k / d(common shift) measured by one
-      extra solve at the start and refreshed by secant along the iteration.
+      extra solve at the start. S stays fixed: until 2027-01-01 a secant along
+      the iteration refreshed it, which is noise once the steps are small and
+      changes the map under Anderson's history (the k condition then wandered
+      about 1e-4 and the iteration never ended).
 
     At a fixed point both corrections vanish, which is exactly mu s Phi =
     phi_ref and k = k_ref. The shape update is the Picard iteration that
@@ -1088,7 +1099,6 @@ def _fixed_k_anderson(prob, x0, phi0, k0, ln_ref, k_ref, tol, max_iter, depth,
     if not np.isfinite(sens) or abs(sens) < 1e-8:
         return                                 # k does not respond: no k lever
     X, F = [], []
-    last = (float(x.mean()), np.log(k))
     for _ in range(max_iter):
         rows, ln_s = residual_rows(x, phi, k)
         prob.record(x, k, rows, s=float(np.exp(ln_s)))
@@ -1106,22 +1116,14 @@ def _fixed_k_anderson(prob, x0, phi0, k0, ln_ref, k_ref, tol, max_iter, depth,
         out = prob.evaluate(x_new)
         if out is None:
             return
-        phi_new, k_new = out
-        # secant refresh of the level sensitivity, when the mean moved enough
-        dmean = float(x_new.mean()) - last[0]
-        if abs(dmean) > 1e-6:
-            s_new = (np.log(k_new) - last[1]) / dmean
-            if np.isfinite(s_new) and s_new * sens > 0.0 and 0.2 < s_new / sens < 5.0:
-                sens = s_new
-        last = (float(x_new.mean()), np.log(k_new))
-        x, phi, k = x_new, phi_new, k_new
+        x, (phi, k) = x_new, out
     rows, ln_s = residual_rows(x, phi, k)
     prob.record(x, k, rows, s=float(np.exp(ln_s)))
 
 
 def sph_bcf_correct(homogenized_materials, reference_region_flux,
                     reference_boundary_current, solve, *, region_volume,
-                    sph_regions=None, reference_interface_current=None, follow=None, tol=1e-7,
+                    sph_regions=None, reference_interface_current=None, follow=None, streaming=None, tol=1e-7,
                     max_iter=300, depth=5, relax=1.0, verbose=False) -> SphResult:
     """SPH factors plus boundary discontinuity factors, flux-volume normalized.
 
@@ -1166,6 +1168,12 @@ def sph_bcf_correct(homogenized_materials, reference_region_flux,
         neighbours', so a factor of their own (which would act on D alone) has no solution. They keep
         the gauge above and may own a vacuum boundary.
 
+    streaming : {region: b} of ``follow`` regions that carry neutrons past an absorber to
+        boundary region ``b`` (an index into the boundary currents), such as the air gap of a
+        drum. Their D is the unknown of that boundary's leakage condition, in place of its gamma:
+        ``D~ = mu_leader gamma_b D``, while the boundary law keeps the leader's factor. Their cross
+        sections take the leader's factor.
+
     Interface discontinuity factors: ``reference_interface_current`` (I, G),
     the reference net current through I surfaces between regions, adds one
     unknown per surface and group, the ratio f_a / f_b of the factors on its
@@ -1204,6 +1212,10 @@ def sph_bcf_correct(homogenized_materials, reference_region_flux,
     follow = {int(a): int(b) for a, b in (follow or {}).items()}
     if any(b in follow or not (0 <= a < R and 0 <= b < R) for a, b in follow.items()):
         raise ValueError("follow maps regions to leaders that follow no other region")
+    streaming = {int(a): int(b) for a, b in (streaming or {}).items()}
+    if any(a not in follow or not 0 <= b < B for a, b in streaming.items()):
+        raise ValueError("streaming maps regions listed in follow to boundary indices")
+    carrier = {b: follow[a] for a, b in streaming.items()}
     live2 = live.reshape(R, G)
     live2[list(follow)] = False
     live = live2.reshape(-1)
@@ -1230,6 +1242,10 @@ def sph_bcf_correct(homogenized_materials, reference_region_flux,
         gam = gam.reshape(B, G)
         ratio = x[nl + nb:].reshape(Iref.shape)
         mats = [_scale_material(homogenized_materials[i], mu[i]) for i in range(R)]
+        for region, b in streaming.items():
+            mats[region] = mats[region].replace(diffusion=mats[region].diffusion * gam[b])
+        for b, leader in carrier.items():
+            gam[b] = mu[leader]
         if linked:
             phi, k, leak, current, exchange = solve(mats, gam, ratio)
         else:

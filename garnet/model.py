@@ -2522,7 +2522,7 @@ class MeshModel(_CoupledModel):
         self._grid_cache = None                 # (boundary laws, MeshGrid)
 
     def set_cavity(self, where, *, absorption=None) -> "MeshModel":
-        """As :meth:`TriReactor.set_cavity`, on an extruded mesh of equal layers (a refined 3-D
+        """As :meth:`TriReactor.set_cavity`, on an extruded mesh of whole layers (a refined 3-D
         core, a core meshed along its drums): an empty channel by free flight between its walls
         in :meth:`steady` and :meth:`transient` with diffusion, SP_N and SDP_N. ``where`` is a material of the
         model or its name, a mask of the cells, or None. Returns self."""
@@ -2704,6 +2704,33 @@ class MeshModel(_CoupledModel):
             self._mix_material, self._mix_weight, (self.mesh.n_cells,), len(out._materials))
         if self._cavity_own:                         # the new material's absorption
             out.cavity = out._cavity_from(self.cavity.mask)
+        return out
+
+    def with_zones(self, regions, reference=None) -> "MeshModel":
+        """This model with one material per zone, the coarse model of :meth:`sph`: cell c takes
+        material ``regions[c]``. A zone of one material takes a copy of it; with ``reference``, a
+        result on this mesh, every zone takes its flux-weighted average, which a zone of several
+        materials needs (a drum's absorber, cut by sector lines)."""
+        regions = np.asarray(regions).reshape(-1)
+        if regions.shape != (self.mesh.n_cells,) or regions.dtype.kind not in "iu" or regions.min() < 0:
+            raise ValueError(f"regions must be {self.mesh.n_cells} non-negative zone numbers")
+        if self._mix_material is not None:
+            raise ValueError("zones of a model that mixes materials in a cell: homogenize it first")
+        zones, first = np.unique(regions, return_index=True)
+        if not np.array_equal(zones, np.arange(zones.size)):
+            raise ValueError("zone numbers must run from 0 without gaps")
+        own = self._cellmat[first]
+        if reference is not None:
+            averages = reference.homogenize(regions).materials
+        elif np.any(own[regions] != self._cellmat):
+            raise ValueError("a zone holds more than one material: pass reference=, a result on "
+                             "this mesh, for its flux-weighted average")
+        else:
+            averages = [self._materials[i] for i in own]
+        out = self.with_materials({})
+        out._materials = [m.replace(name=f"{self._materials[i].name} zone {z}")
+                          for z, (m, i) in enumerate(zip(averages, own))]
+        out._cellmat, out._drum_rims = regions.astype(np.int64), None
         return out
 
     def _geometry_line(self):

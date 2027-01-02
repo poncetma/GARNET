@@ -527,10 +527,10 @@ def sph(coarse, reference, reference_regions, method="diffusion", device="auto",
                                                                 reference_regions)
 
     from .model import MeshModel
-    last = dict(initial_flux=None, k_guess=1.0) if isinstance(coarse, MeshModel) else {}
+    last, base = dict(initial_flux=None, k_guess=1.0) if isinstance(coarse, MeshModel) else {}, materials
 
     def solve(materials):
-        r = coarse.with_materials(list(materials)).steady(method, device, tol_k=tol_k,
+        r = _walled_by(coarse.with_materials(list(materials)), coarse, base, ref_flux).steady(method, device, tol_k=tol_k,
                                                           tol_source=tol_source, **last)
         if last:                                                          # warm start
             last.update(initial_flux=r.flux, k_guess=r.k_eff)
@@ -539,10 +539,25 @@ def sph(coarse, reference, reference_regions, method="diffusion", device="auto",
         return flux, r.k_eff
 
     out = sph_correct(materials, None, ref_flux, solve, region_volume=volume, **options)
-    out.model = coarse.with_materials(list(out.corrected_materials))
+    out.model = _walled_by(coarse.with_materials(list(out.corrected_materials)), coarse, base, ref_flux)
     out.solver_kwargs = {}
     _warn_unless_converged(out, "SPH", stacklevel=4)
     return out
+
+
+def _walled_by(model, coarse, materials, region_flux):
+    """``model``, the coarse model with SPH-corrected materials, with its streaming cavity seeing the true flux: the
+    factors of the cells at the wall, one per group, their mean weighted with area and reference flux. The
+    channel keeps its own absorption, whatever factor its cells' zone has."""
+    if getattr(coarse, "cavity", None) is None:
+        return model
+    cavity, cells = coarse.cavity, np.asarray(coarse.material_map).reshape(-1)[coarse.cavity.index]
+    corrected = list(model.materials)
+    mu = np.array([np.asarray(corrected[c].sigma_t) / np.asarray(materials[c].sigma_t) for c in cells])
+    weight = np.asarray(cavity.area)[:, None] * np.asarray(region_flux)[cells]
+    model.cavity = cavity.with_wall_factors((weight * mu).sum(0) / weight.sum(0))
+    model._cavity_own = False
+    return model
 
 
 def _reference_boundary_current(reference, regions, boundary):
@@ -594,7 +609,9 @@ def sph_df(coarse, reference, reference_regions, boundary_regions, method="diffu
     Regions as in :func:`sph` (a material that fills no active cell is none);
     ``boundary_regions`` are coarse material indices. Factors that miss the
     tolerance raise a RuntimeWarning and ``out.model`` raises
-    (``out.best_model``). The corrected model reproduces k with its boundary
+    (``out.best_model``). ``follow={region: leader}`` and ``streaming={region:
+    boundary region}`` are for air gaps (:func:`garnet.sph.sph_bcf_correct`,
+    :func:`garnet.equivalence.arc_drum_zones`). The corrected model reproduces k with its boundary
     factors only; ``out.model`` carries them (``out.solver_kwargs`` records
     them as ``{"bcf": out.bcf_field}``), so ``out.model.steady()`` applies
     them."""
@@ -617,6 +634,11 @@ def sph_df(coarse, reference, reference_regions, boundary_regions, method="diffu
             or not set(boundary) <= set(filled.tolist()):
         raise ValueError(f"boundary_regions must be distinct region indices in [0, {count}) "
                          "whose material fills an active cell")
+    if options.get("streaming"):                # boundary regions -> their position in the list
+        unknown = set(options["streaming"].values()) - set(boundary)
+        if unknown:
+            raise ValueError(f"streaming names regions {sorted(unknown)} that are no boundary regions")
+        options["streaming"] = {a: boundary.index(b) for a, b in options["streaming"].items()}
     regions = np.asarray(coarse.material_map)
     j_ref = _reference_boundary_current(reference, reference_regions, boundary)
     groups = coarse.n_groups
@@ -627,10 +649,10 @@ def sph_df(coarse, reference, reference_regions, boundary_regions, method="diffu
             field[:, regions == region] = np.asarray(gamma[b], float)[:, None]
         return field
 
-    last = dict(initial_flux=None, k_guess=1.0)
+    last, base = dict(initial_flux=None, k_guess=1.0), materials
 
     def solve_mesh(materials, gamma):
-        model = coarse.with_materials(list(materials))
+        model = _walled_by(coarse.with_materials(list(materials)), coarse, base, ref_flux)
         solver = model._forward_solver(device, {"bcf": bcf_field(gamma)})
         raw = solver.solve(tol_k=tol_k, tol_source=tol_source, **last)      # warm start
         result = model._wrap_result(raw)
@@ -654,7 +676,7 @@ def sph_df(coarse, reference, reference_regions, boundary_regions, method="diffu
 
     out = sph_bcf_correct(materials, ref_flux, j_ref, solve_mesh if mesh else solve,
                           region_volume=volume, **options)
-    out.model = coarse.with_materials(list(out.corrected_materials))
+    out.model = _walled_by(coarse.with_materials(list(out.corrected_materials)), coarse, base, ref_flux)
     out.boundary_regions = boundary
     out.bcf_field = bcf_field(out.bcf)
     out.solver_kwargs = {"bcf": out.bcf_field}

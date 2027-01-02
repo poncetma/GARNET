@@ -15,6 +15,8 @@ object of a model. The former builders (``build_hpmr2d``, ``build_hpmr3d``, thei
 
 from __future__ import annotations
 
+import numpy as np
+
 from .hpmr import (DEFAULT_GEOMETRY, HPMR_KINETICS, _conforming_problem, _extruded_mesh_problem,
                    _extruded_problem, _is_published, _local_problem, _materials_3d, _plane_problem)
 from .hpmr_core_pins import _extruded_pins, _plane_pins
@@ -52,6 +54,8 @@ def hpmr_problem(refine=4, layers=None, drums=0.0, *, data="endfb8", pins=False,
         raise ValueError(f'central must be "air" or "streaming", got {central!r}')
     if central == "streaming" and layers is None:
         raise ValueError('central="streaming" needs layers')
+    if np.ndim(layers) and mesh == "uniform":
+        raise ValueError('layer heights need mesh="conforming" or "local": the uniform grid has equal layers')
     problem = _problem(refine, layers, drums, data=data, pins=pins, mesh=mesh, absorber=absorber,
                        geometry=geometry, **options)
     if central == "streaming":
@@ -140,7 +144,10 @@ def hpmr_core(refine=4, layers=None, drums=0.0, *, data="endfb8", pins=False, me
     refine : 6 ``refine``**2 triangles per hexagon, whose side is 15.4 cm / ``refine``. At least 12
         in the drums for worths and transients that turn them.
     layers : None for the 2-D core; else that many equal layers over the 200 cm height,
-        a multiple of 10 (20 cm reflectors above and below 160 cm of fuel).
+        a multiple of 10 (20 cm reflectors above and below 160 cm of fuel). On a mesh ("local",
+        "conforming") also the heights of the layer boundaries, 0 to 200 cm with 20 and 180 among
+        them: layers of 1 cm at the fuel's ends, growing to 10 cm, give diffusion the axial power of
+        160 equal layers with 36.
     drums : the angle of the absorber arcs in degrees, one or twelve: 0 towards the
         core centre (inserted), 180 away from it.
     data : "endfb8" (the 11-group library, homogenized assemblies prepared for

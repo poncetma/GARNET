@@ -549,9 +549,25 @@ class HpmrMeshProblem(TriMeshProblem):
         return out if self.kinetics is None else out.set_kinetics(self.kinetics)
 
 
-def _extruded_mesh_problem(plane: HpmrMeshProblem, layers: int, materials: list,
+def hpmr_layer_heights(layers) -> np.ndarray:
+    """(n + 1,) heights of the layer boundaries, cm: ``layers`` equal ones, a multiple of 10, or the
+    boundaries themselves, which run from 0 to 200 and include the fuel's ends at 20 and 180."""
+    if np.ndim(layers) == 0:
+        if layers % 10 != 0:
+            raise ValueError("layers must be a multiple of 10 so layer boundaries "
+                             "align with the 20 cm axial reflectors")
+        return np.linspace(0.0, TOTAL_HEIGHT, int(layers) + 1)
+    z = np.asarray(layers, dtype=float)
+    needed = (0.0, AXIAL_REFLECTOR_HEIGHT, TOTAL_HEIGHT - AXIAL_REFLECTOR_HEIGHT, TOTAL_HEIGHT)
+    if z.ndim != 1 or not np.all(np.diff(z) > 0.0) or abs(z[0]) > 1e-9 or abs(z[-1] - TOTAL_HEIGHT) > 1e-9 \
+            or any(np.abs(z - h).min() > 1e-9 for h in needed):
+        raise ValueError(f"layer heights must increase from 0 to {TOTAL_HEIGHT:g} cm and include {needed[1]:g} and {needed[2]:g}")
+    return z
+
+
+def _extruded_mesh_problem(plane: HpmrMeshProblem, layers, materials: list,
                            geometry: str = DEFAULT_GEOMETRY, mesh=None) -> HpmrMeshProblem:
-    """The 2-D core ``plane`` in ``layers`` equal layers over 200 cm, as :func:`_extruded_problem`:
+    """The 2-D core ``plane`` in the ``layers`` of :func:`hpmr_layer_heights` over 200 cm, as :func:`_extruded_problem`:
     160 cm of fuel between 20 cm reflectors, drums and their arcs over the full height, vacuum
     outside. ``plane`` was built with the 3-D list ``materials``; the published core gets the
     axial diffusion limits of :func:`hpmr_axial_diffusion_limit`. ``mesh``: the extruded mesh, if
@@ -560,14 +576,13 @@ def _extruded_mesh_problem(plane: HpmrMeshProblem, layers: int, materials: list,
     from dataclasses import replace as replaced
 
     from ..mesh import extrude_mesh
-    if layers % 10 != 0:
-        raise ValueError("layers must be a multiple of 10 so layer boundaries "
-                         "align with the 20 cm axial reflectors")
+    heights = hpmr_layer_heights(layers)
+    layers = heights.size - 1
     published, n = _is_published(geometry), plane.mesh.n_cells
     slot = (np.arange(len(plane.materials)) if plane.material_slot is None
             else np.array(plane.material_slot))
     stands_for = slot[plane.cell_material]
-    middle = (np.arange(layers) + 0.5) * TOTAL_HEIGHT / layers
+    middle = 0.5 * (heights[1:] + heights[:-1])
     cells = np.tile(plane.cell_material, (layers, 1))
     fuel = stands_for == FUEL
     lower = middle < AXIAL_REFLECTOR_HEIGHT
@@ -591,7 +606,7 @@ def _extruded_mesh_problem(plane: HpmrMeshProblem, layers: int, materials: list,
     def tile(a):
         return None if a is None else np.tile(a, layers)
     if mesh is None:
-        mesh = extrude_mesh(plane.mesh, np.linspace(0.0, TOTAL_HEIGHT, layers + 1))
+        mesh = extrude_mesh(plane.mesh, heights)
     return replaced(plane, mesh=mesh,
                     cell_material=cells.ravel(), mix_material=tile(plane.mix_material),
                     mix_weight=tile(plane.mix_weight), parent=tile(plane.parent), material_slot=slot,

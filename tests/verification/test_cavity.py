@@ -496,3 +496,69 @@ def test_wrong_channels_are_refused():
         core._state_problem(_core().to_model())
     with pytest.raises(Unsupported, match="prism"):
         hpmr_core(1, drums=0.0, data="placeholder").set_cavity("central")
+
+
+def test_view_factors_between_layers_of_different_heights():
+    """Exact over the emitting layer: reciprocal, equal to the sums of thin equal layers, and to the equal-layer ones,
+    which integrate over it by six points (1.3e-5). Control: six points on a 25 cm layer miss reciprocity by 0.7 %."""
+    side = _hexagon(side=10.0)
+    z = np.array([0.0, 1.0, 3.0, 7.0, 15.0, 40.0])
+    height = np.diff(z)
+    F = view_factors(side, z)
+    flow = height[:, None] * F
+    assert np.abs(flow - flow.transpose(1, 0, 3, 2)).max() < 1e-13 * flow.max()
+    thin, layer = view_factors(side, np.arange(41.0)), np.repeat(np.arange(5), height.astype(int))
+    for low in range(5):
+        for high in range(5):
+            summed = thin[:, :, layer == low][..., layer == high].sum(3).mean(2)
+            assert np.abs(summed - F[:, :, low, high]).max() < 1e-13
+    apart = np.abs(np.arange(8)[:, None] - np.arange(8))
+    assert np.abs(view_factors(side, 5.0 * np.arange(9)) - view_factors(side, 8, 5.0)[:, :, apart]).max() < 3e-5
+
+
+def test_a_channel_through_layers_of_different_heights():
+    """Six boundaries moved by 2 cm: the channel's k changes as the meshed channel's does."""
+    even = np.linspace(0.0, 200.0, 21)
+    moved = even.copy()
+    moved[[1, 5, 9, 12, 16, 19]] += 2.0
+    k = {}
+    for name, layers in (("equal", 20), ("moved", moved)):
+        for central in ("air", "streaming"):
+            core = hpmr_problem(1, layers, 180.0, data="placeholder", mesh="conforming", sectors=24, central=central).to_model()
+            k[name, central] = core.steady(device=DEVICE, **TIGHT).k_eff
+            if central == "streaming":
+                K = core.cavity.exchange(1)
+                grid, wall = core.grid, core.cavity.mask            # every patch leaks through its own face of the mesh
+                face = np.flatnonzero(wall[grid.face_owner] != wall[grid.face_neighbor])
+                own = np.where(wall[grid.face_owner[face]], grid.face_neighbor[face], grid.face_owner[face])
+                measure = np.bincount(own, weights=grid.face_measure[face], minlength=wall.size)[core.cavity.index]
+                np.testing.assert_allclose(core.cavity.scale, measure, rtol=1e-9)
+                assert np.abs(core.cavity.area[:, None] * K - (core.cavity.area[:, None] * K).T).max() < 1e-14 * core.cavity.area.max()
+    gain = {name: 1e5 * np.log(k[name, "streaming"] / k[name, "air"]) for name in ("equal", "moved")}
+    assert abs(gain["equal"]) > 20.0 and abs(gain["moved"] - gain["equal"]) < 2.0
+
+
+def test_layer_heights_are_checked():
+    with pytest.raises(ValueError, match="include 20 and 180"):
+        hpmr_problem(2, [0.0, 50.0, 200.0], data="placeholder", mesh="conforming", sectors=24)
+    with pytest.raises(ValueError, match="uniform grid"):
+        hpmr_problem(2, [0.0, 20.0, 180.0, 200.0], data="placeholder")
+
+
+def test_sph_factors_common_to_a_group_change_nothing_with_the_wall_factor():
+    """Every material times mu_g, the boundary law too: the flux is phi / mu and k the same. Without the wall factor the
+    channel streams with phi / mu and k moves."""
+    from garnet.sph import apply_sph_factors
+    core = hpmr_problem(1, 10, 180.0, data="placeholder", mesh="conforming", sectors=24, central="streaming").to_model()
+    mu = np.array([0.7, 1.4])
+    plain = core.steady(device=DEVICE, **TIGHT)
+    scaled = core.with_materials(apply_sph_factors(core.materials, np.tile(mu, (len(core.materials), 1))))
+    scaled.axial_diffusion_limit = np.asarray(core.axial_diffusion_limit) * mu[:, None]
+    options = dict(device=DEVICE, solver_kwargs={"bcf": np.tile(mu[:, None], (1, core.mesh.n_cells))}, **TIGHT)
+    scaled._cavity_own, scaled.cavity = False, core.cavity
+    without = scaled.steady(**options).k_eff
+    scaled.cavity = core.cavity.with_wall_factors(mu)
+    fixed = scaled.steady(**options)
+    assert 1e5 * abs(fixed.k_eff / plain.k_eff - 1.0) < 0.01 < 10.0 < 1e5 * abs(without / plain.k_eff - 1.0)
+    ratio = np.asarray(plain.flux) / np.asarray(fixed.flux) / mu[:, None]
+    assert np.ptp(ratio[:, ~core.cavity.mask]) < 1e-5 * ratio[0, 0]

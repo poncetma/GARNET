@@ -328,7 +328,7 @@ RULES = [
         _CAVITY,
         "docs/model_api.md#an-empty-channel-set_cavity"),
     _partial("MeshModel", ("diffusion",) + SPN_ALL, "cavity",
-             "an extruded 3-D mesh of equal layers, orthogonal at the channel's wall; steady (also "
+             "an extruded 3-D mesh of whole layers, orthogonal at the channel's wall; steady (also "
              "adjoint) and transient", "docs/model_api.md#an-empty-channel-set_cavity"),
     _partial(("TriReactor-3d", "MeshModel"), ("sn", "sn-2d1d"), "cavity",
              "set_cavity acts in diffusion, SP_N and SDP_N; S_N and 2D/1D mesh the channel",

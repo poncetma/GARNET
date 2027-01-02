@@ -4,7 +4,7 @@
 
 Generated from the capability registry (`garnet/capabilities.py`), which follows the code: a `yes` cell runs in `tests/verification/test_capability_matrix.py`, a `no` cell is a refusal the code raises (`garnet.Unsupported`, a NotImplementedError, with the note's reason as its message). `partial`: a restricted form runs (see the note). `*`: GPU cell, to confirm on the GPU run after 2026-12-26. Numbers in brackets refer to the notes under each table.
 
-Registry: 3300 cells (1780 yes, 1475 no, 45 partial) over 6 model kinds, 11 methods and 50 features.
+Registry: 3300 cells (1782 yes, 1473 no, 45 partial) over 6 model kinds, 11 methods and 50 features.
 
 ## Model-2d
 
@@ -443,16 +443,16 @@ Registry: 3300 cells (1780 yes, 1475 no, 45 partial) over 6 model kinds, 11 meth
 | coupled_transient (quasi-static) (`coupled_quasistatic`) | yes | no [22] | no [22] | no [22] | no [22] | no [22] | no [2] |
 | effective kinetics (beta_eff, Lambda) (`effective_kinetics`) | yes | no [23] | no [23] | no [23] | no [8] | no [3] | no [2] |
 | first-order reactivity worth (`reactivity_worth`) | yes | no [24] | no [24] | no [24] | no [24] | no [3] | no [2] |
-| SPH (coarse model solved by the method) (`sph`) | no [25] | no [25] | no [25] | no [25] | no [25] | no [25] | no [25] |
-| SPH-DF (boundary factors) (`sph_df`) | no [25] | no [25] | no [25] | no [25] | no [25] | no [25] | no [25] |
-| frequency-domain noise (not a core solver) (`noise`) | no [25] | no [25] | no [25] | no [25] | no [25] | no [25] | no [25] |
+| SPH (coarse model solved by the method) (`sph`) | yes | no [25] | no [25] | no [25] | no [25] | no [25] | no [2] |
+| SPH-DF (boundary factors) (`sph_df`) | yes | no [25] | no [25] | no [25] | no [25] | no [25] | no [2] |
+| frequency-domain noise (not a core solver) (`noise`) | no [26] | no [26] | no [26] | no [26] | no [26] | no [26] | no [26] |
 | GPU (device='gpu'): steady and a null transient (`gpu`) | yes* | yes* | yes* | yes* | yes* | partial [1]* | no [2]* |
 
 1. 2D/1D on unstructured meshes needs a 3-D mesh of whole layers, has isotropic scattering, and its transient takes finite-difference axial diffusion only
 2. hybrid S_N is not available on unstructured meshes (method='sn' is)
 3. the 2D/1D solvers have no adjoint
 4. MeshModel.set_boundary takes one boundary law, for every face (a mesh made by Model.refine keeps its model's laws, side by side)
-5. an extruded 3-D mesh of equal layers, orthogonal at the channel's wall; steady (also adjoint) and transient
+5. an extruded 3-D mesh of whole layers, orthogonal at the channel's wall; steady (also adjoint) and transient
 6. set_cavity acts in diffusion, SP_N and SDP_N; S_N and 2D/1D mesh the channel
 7. transport= applies to the S_N methods (its SN settings, scattering_order among them); diffusion and SP_N/SDP_N take transport-corrected isotropic data
 8. S_N on unstructured meshes (2-D, or 3-D in whole layers) has isotropic scattering: steady (forward and adjoint) and transient, no effective kinetics
@@ -472,7 +472,8 @@ Registry: 3300 cells (1780 yes, 1475 no, 45 partial) over 6 model kinds, 11 meth
 22. thermal coupling (configure_thermal, coupled_steady, coupled_transient, full or quasi-static) is diffusion only: method='diffusion'
 23. effective kinetics are implemented for diffusion and triangular S_N
 24. first-order perturbation theory (reactivity_worth) is implemented for diffusion
-25. sph and noise are not available on MeshModel
+25. SPH corrects a diffusion coarse model (method='diffusion'): the corrected materials scale D and Sigma_t by mu, the transform of the diffusion equation (an SP_N odd-parity equation needs Sigma_t / mu, IGE-335 Eq. 3.46; S_N has no D); the flux-volume normalization is a gauge only under that transform; the SPH-DF boundary factors multiply the diffusion Marshak term; and sph_kinetics' v / mu is the diffusion time derivative
+26. noise is not available on MeshModel
 
 ## Features
 

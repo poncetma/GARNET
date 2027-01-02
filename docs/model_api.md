@@ -607,13 +607,13 @@ boundary face; `stepper()`, `configure_thermal`, `coupled_steady`,
 `coupled_transient`, `reactivity_worth` and a result's `effective_kinetics`
 as on the other models. It has all their entry points, so
 `hasattr(mm, "sph")` is true, but these raise `garnet.Unsupported` with the
-registry's reason: `sph`, `noise`, `state_at`, quasi-static S_N, hybrid S_N
+registry's reason: `noise`, `state_at`, quasi-static S_N, hybrid S_N
 and a per-face `set_boundary`. On a 2-D mesh, or a 3-D one of whole layers,
 `steady(method="sn", transport=SN(scheme="scb"))` runs S_N on the CPU or the GPU
 (`adjoint=True` and `transient` too), see
 [mesh S_N](mesh_solvers.md#mesh-s_n); in 3-D also `"sn-2d1d"`. Ask the
 registry instead of `hasattr`: `garnet.capability(mm, "diffusion",
-"sph").supported` is `False`. The full list is the
+"noise").supported` is `False`. The full list is the
 [MeshModel table](_generated/capabilities.md#meshmodel). Face discontinuity
 factors are a solver-level API on
 `MeshGrid`; see [mesh_solvers.md](mesh_solvers.md).
@@ -905,7 +905,7 @@ core = hpmr_core(4, layers=20)                # the 3-D HP-MR has it by default;
 - **What it covers:** diffusion, SP_N and SDP_N in `steady` (also adjoint), `transient`, `stepper` and quasi-static
   runs, and coupled runs (diffusion). The flux in the channel is 0 there. S_N and 2D/1D mesh it.
 - **SP_N, SDP_N:** the walls send back an isotropic distribution, as the coupled Marshak source; SP1 is diffusion.
-- **Meshes:** a `MeshModel` in equal layers (a refined core, drums meshed along the arc) takes it in `steady` and
+- **Meshes:** a `MeshModel` in layers of any heights (a refined core, drums meshed along the arc) takes it in `steady` and
   `transient`; `refine` and `refine_mesh` keep it. The mesh must be orthogonal at the channel's wall.
 - **What it needs:** an extruded core; a channel through all layers with one convex cross section and open (vacuum)
   ends; one weakly absorbing material, whose absorption counts on the way and whose scattering is neglected.
@@ -1483,8 +1483,8 @@ too ([2D/1D on refined planes](mesh_solvers.md#2d1d-on-refined-planes)).
 | `garnet.transient_view(transient_result)` | history, initial and final state; JSON, CSV, VTK | `garnet.postprocess_transient` |
 | `result.power_at(points, layer=)` | power density at points | `pin_power.sample_power_shape` |
 | `result.homogenize(regions, transport_correction=None)` / `result.region_flux(regions)` | `Homogenized` / (R, G) | `sph.flux_weighted_homogenize` / `region_average` (active cells, true cell volumes) |
-| `coarse.sph(reference, reference_regions, **opts)` | `SphResult` with `.model` corrected | SPH-DF (`sph.sph_bcf_correct`) on a 2-D `TriReactor` whose edge leaks, `sph.sph_correct` with `normalization="none"` elsewhere (below) |
-| `coarse.sph(reference, reference_regions, boundary_regions=[...])` | `SphResult` with `.model`, `.bcf`, `.bcf_field` | `sph.sph_bcf_correct` (SPH-DF; 2-D `TriReactor`; diffusion or kept-solver S_N reference) |
+| `coarse.sph(reference, reference_regions, **opts)` | `SphResult` with `.model` corrected | SPH-DF (`sph.sph_bcf_correct`) on a 2-D `TriReactor` or `MeshModel` whose edge leaks, `sph.sph_correct` with `normalization="none"` elsewhere (below) |
+| `coarse.sph(reference, reference_regions, boundary_regions=[...])` | `SphResult` with `.model`, `.bcf`, `.bcf_field` | `sph.sph_bcf_correct` (SPH-DF; 2-D `TriReactor`, `MeshModel`; diffusion or kept-solver S_N reference) |
 | `model.noise(omega, source, detectors={name: Detector(where, response)}, angular="diffusion")` | `NoiseResult`, `.detectors[name]` a `DetectorReading` (value, static, relative) | `NoiseSolver`; `source` per material name or grid-shaped |
 | `lattice.drum_worth(angles)` | `DrumWorth` | `set_drum_angle` + `build` + `steady`; any non-empty iterable of angles; angles restored |
 | `lattice.critical_angle(bracket, target_k=1.0)` | `CriticalAngle` | Brent root of k(angle), neutronics |
@@ -1530,6 +1530,29 @@ SPH-DF a diffusion coarse model, noise diffusion and SP3/SP5/SP7
   true total; `transport_correction="outscatter"` or `"diagonal"` returns
   transport-corrected constants instead.
 
+**SPH on a `MeshModel`** (2-D and 3-D). `coarse = model.with_zones(zone_of_cell, reference)` makes the
+coarse model, one averaged material per zone. In 3-D the default is plain SPH at the reference k; correct
+the fuel only (`sph_regions=`) and use layers of 10 cm or less next to an axial reflector: on 20 cm layers
+the HP-MR had no solution. SPH-DF on a core meshed along its drum arcs, 2-D:
+
+```python
+from garnet import SN, arc_drum_zones
+from garnet.benchmarks import hpmr_problem
+from garnet.benchmarks.hpmr import DRUM_BE, PITCH, hpmr_drum_specs
+
+p = hpmr_problem(4, drums=90.0, mesh="conforming", sectors=48, absorber_rings=2, size=1.5)
+core = p.to_model()
+z = arc_drum_zones(p, hpmr_drum_specs(90.0), PITCH, body=DRUM_BE, merge="rotation")
+ref = core.steady("sn", transport=SN(n_polar=2, n_azi=12), keep_solver=True)
+out = core.with_zones(z.regions, ref).sph(ref, z.regions, follow=z.follow, streaming=z.streaming,
+                                          depth=10, tol=1e-4)
+k = out.model.steady().k_eff              # the S_N k, zone rates and edge leakages
+```
+
+`follow={zone: leader}` gives an air gap the factor of the drum body beside it; `streaming={gap:
+boundary zone}` makes the gap's D the unknown of the leakage behind the absorber, which fast neutrons
+reach along the gap. Without it this core has no SPH-DF solution.
+
 `coarse.sph(...)` corrects a diffusion coarse model holding one homogenized
 material per region (a material that fills no active cell, such as the void
 around a `HexLattice` build, keeps factor 1); a coarse model that blends a
@@ -1537,7 +1560,7 @@ second material into its cells (`mix_material`, drum arcs) is refused, and
 so is an adjoint or unconverged reference. Without `boundary_regions` or
 `normalization` it chooses:
 
-- on a 2-D `TriReactor` whose edge leaks (vacuum or albedo `mask_bc`),
+- on a 2-D `TriReactor` or `MeshModel` whose edge leaks (vacuum or albedo),
   SPH-DF, the boundary regions being those that own an exposed face; it
   needs a diffusion reference, or an S_N one solved with `keep_solver=True`;
 - everywhere else (other models, reflective or periodic lattices, an SP_N or

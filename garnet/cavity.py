@@ -44,10 +44,12 @@ def _flight(x, rho):
     return 0.5 + (rho * x / (rho * rho + x * x) + np.arctan(x / rho)) / np.pi
 
 
-def view_factors(ends, layers, dz, points=6):
+def view_factors(ends, layers, dz=None, points=6):
     """F[i, j, k]: from a patch of edge i to the patch of edge j that lies k layers above (or below) it.
 
-    ``ends`` (E, 2, 2): the end points of the channel's edges in the plane, a closed convex polygon."""
+    ``ends`` (E, 2, 2): the end points of the channel's edges in the plane, a closed convex polygon.
+    ``layers`` of the height ``dz``; or, without ``dz``, the heights of all layer boundaries: then
+    F[i, j, l, m], from layer l of edge i to layer m of edge j."""
     ends = np.asarray(ends, dtype=float)
     p, q = ends[:, 0], ends[:, 1]
     along = q - p
@@ -66,7 +68,12 @@ def view_factors(ends, layers, dz, points=6):
     x, w = np.polynomial.legendre.leggauss(points)
     x, w = 0.5 * (x + 1.0), 0.5 * w
     spots = p[:, None] + x[None, :, None] * along[:, None]                  # (E, points, 2)
-    F = np.zeros((len(ends), len(ends), layers))
+    if dz is None:
+        z = np.asarray(layers, dtype=float)
+        height, layers = np.diff(z), len(z) - 1
+        F = np.zeros((len(ends), len(ends), layers, layers))
+    else:
+        F = np.zeros((len(ends), len(ends), layers))
     for i in range(len(ends)):
         way = spots[i][None, :, None] - spots[:, None, :]                   # (E, on i, on j, 2)
         rho = np.linalg.norm(way, axis=-1)
@@ -74,6 +81,12 @@ def view_factors(ends, layers, dz, points=6):
         weight = (np.abs((way * normal[i]).sum(-1) * (way * normal[:, None, None]).sum(-1)) / rho**3
                   * w[None, :, None] * w[None, None])
         weight /= np.maximum(weight.sum((1, 2), keepdims=True), 1e-300)
+        if dz is None:
+            rise = (z[:, None] - z[None])[:, :, None, None]                  # (to, from, 1, 1)
+            for j in range(len(ends)):                                       # the mean over the emitting layer, exactly
+                total = (weight[j] * rise * (0.5 + np.arctan(rise / rho[j]) / np.pi)).sum((2, 3))
+                F[i, j] = plane[i, j] * (-np.diff(np.diff(total, axis=0), axis=1)).T / height[:, None]
+            continue
         for k in range(layers):
             arrive = sum(wu * (_flight((k + 0.5) * dz - u, rho) - _flight((k - 0.5) * dz - u, rho))
                          for u, wu in zip((x - 0.5) * dz, w))
@@ -85,7 +98,7 @@ class StreamingCavity:
     """The channel ``mask`` of an extruded core as walls that exchange neutrons (module docstring).
 
     grid : :class:`garnet.tri.TriGrid` with layers, or :class:`garnet.mesh.MeshGrid` of an extruded mesh
-        (equal layers; hanging nodes and any cells elsewhere).
+        (layers of any heights; hanging nodes and any cells elsewhere).
     mask : bool, grid.shape: the channel's cells, the same in every layer, one convex polygon in the plane.
     absorption : (G,) macroscopic absorption of the channel's gas in 1/cm, or None.
 
@@ -112,10 +125,30 @@ class StreamingCavity:
         self.length = np.linalg.norm(self.ends[:, 1] - self.ends[:, 0], axis=1)
         #: flat index of the core cell at every patch
         self.index = self.index.reshape(-1)
-        self.factors = view_factors(self.ends, self.layers, self.dz)
+        equal = self.dz is not None
+        self.factors = view_factors(self.ends, self.layers, self.dz) if equal else view_factors(self.ends, self.heights)
+        #: (patches,) areas, and what turns a current density into the operator's leakage term
+        self.area = np.repeat(self.length, self.layers) * (1.0 if equal else np.tile(np.diff(self.heights), len(self.length)))
+        self.scale = np.repeat(self.scale, self.layers) * (1.0 if equal else np.tile(np.diff(self.heights), len(self.length)))
         if np.unique(self.index).size != self.index.size:
             raise ValueError("a core cell has two edges on the cavity's wall: refine the mesh")
         self._last = {}
+        #: (G,) SPH factor of the cells at the wall, or None: see :meth:`with_wall_factors`
+        self.wall_factors = None
+
+    def with_wall_factors(self, factors) -> "StreamingCavity":
+        """This channel between walls of SPH-corrected cells, one factor mu per group: their flux is phi / mu and
+        their D is mu D, while the channel exchanges what the true flux phi sends, J = B(D) phi. Without it a
+        fitted core streams as if its flux were phi / mu (the HP-MR: 100 pcm). None: uncorrected walls."""
+        out = copy.copy(self)
+        out._last = {}
+        out.wall_factors = None if factors is None else np.asarray(factors, dtype=float).reshape(-1)
+        if out.wall_factors is not None and not np.all(out.wall_factors > 0.0):
+            raise ValueError("wall factors must be positive")
+        return out
+
+    def _factor(self, g):
+        return 1.0 if self.wall_factors is None else float(self.wall_factors[g])
 
     def _triangle_walls(self, grid):
         from .tri_sn import _EDGES
@@ -152,19 +185,27 @@ class StreamingCavity:
             raise ValueError("the cavity must run through all layers with one cross section")
         heights = np.unique(np.round(center[:, 2], 6))
         self.layers = nz = heights.size
-        steps = np.diff(heights)
-        if nz < 2 or np.ptp(steps) > 1e-5:
-            raise ValueError("a streaming cavity needs two or more equal layers")
-        self.dz = dz = float((heights[-1] - heights[0]) / (nz - 1))
+        if nz < 2:
+            raise ValueError("a streaming cavity needs two or more layers")
         places, edge = np.unique(np.round(center[:, :2], 6), axis=0, return_inverse=True)
         edge, layer = edge.reshape(-1), np.searchsorted(heights, np.round(center[:, 2], 6))
         if edge.size != len(places) * nz or np.any(np.bincount(edge * nz + layer) != 1):
             raise ValueError("the cavity must run through all layers with one cross section")
-        length = grid.face_measure[wall] / dz
+        steps = np.diff(heights)
+        if np.ptp(steps) > 1e-5:                            # layers of their own heights, from those of the walls' faces
+            z = np.sort(np.asarray(grid.mesh.coords)[:, 2])
+            self.dz, self.heights = None, z[np.r_[True, np.diff(z) > 1e-6]]
+            thick = np.diff(self.heights)
+            if thick.size != nz or np.abs(0.5 * (self.heights[1:] + self.heights[:-1]) - heights).max() > 1e-5:
+                raise ValueError("the cavity must run through all layers with one cross section")
+        else:
+            self.dz = float((heights[-1] - heights[0]) / (nz - 1))
+            thick = np.full(nz, self.dz)
+        length = grid.face_measure[wall] / thick[layer]
         by_layer = np.empty((len(places), nz))
         by_layer[edge, layer] = length
         if np.ptp(by_layer, axis=1).max() > 1e-6 * length.max():
-            raise ValueError("a streaming cavity needs two or more equal layers")
+            raise ValueError("the cavity must run through all layers with one cross section")
         first = np.empty(len(places), int)
         first[edge[::-1]] = np.arange(edge.size)[::-1]
         half = 0.5 * length[first, None] * np.stack([-normal[first, 1], normal[first, 0]], 1)
@@ -173,7 +214,8 @@ class StreamingCavity:
         index[edge, layer] = np.where(core, grid.face_neighbor[wall], grid.face_owner[wall])
         self.index = index
         self.delta = np.where(core, grid.dist_neighbor[wall], grid.dist_owner[wall])[first]
-        self.scale = grid.face_measure[wall][first]                         # a volume-integrated operator
+        # a volume-integrated operator; per unit height where the layers differ
+        self.scale = length[first] * (1.0 if self.dz is None else self.dz)
         self._join_split_edges(normal[first, :2])
 
     def _join_split_edges(self, normal):
@@ -192,7 +234,7 @@ class StreamingCavity:
             ends.append((points[along.argmin()], points[along.argmax()]))
         scale = np.bincount(group, weights=self.scale)
         self.ends, self.index, self.delta, self.scale = np.array(ends), self.index[first], self.delta[first], scale
-        if np.abs(np.linalg.norm(self.ends[:, 1] - self.ends[:, 0], axis=1) * self.dz - scale).max() > 1e-6 * scale.max():
+        if np.abs(np.linalg.norm(self.ends[:, 1] - self.ends[:, 0], axis=1) * (self.dz or 1.0) - scale).max() > 1e-6 * scale.max():
             raise ValueError("the pieces of a wall edge do not join up")
 
     def outside(self, active):
@@ -211,15 +253,19 @@ class StreamingCavity:
     def exchange(self, g=0, xp=np):
         """K (patches, patches) of group g: J- = K J+. Patch areas times K is symmetric."""
         E, nz = len(self.ends), self.layers
-        apart = np.abs(np.arange(nz)[:, None] - np.arange(nz)[None])
-        F = xp.asarray(self.factors)[:, :, xp.asarray(apart)]               # (E, E, nz, nz)
+        if self.dz is None:
+            F, middle = xp.asarray(self.factors), 0.5 * (self.heights[1:] + self.heights[:-1])
+            apart = np.abs(middle[:, None] - middle[None])
+        else:
+            steps = np.abs(np.arange(nz)[:, None] - np.arange(nz)[None])
+            F, apart = xp.asarray(self.factors)[:, :, xp.asarray(steps)], steps * self.dz      # (E, E, nz, nz)
         if self.absorption is not None and self.absorption[g] > 0.0:
             middle = self.ends.mean(1)
             flat = np.linalg.norm(middle[:, None] - middle[None], axis=2)
-            way = xp.sqrt(xp.asarray(flat)[:, :, None, None] ** 2 + xp.asarray(apart * self.dz)[None, None] ** 2)
+            way = xp.sqrt(xp.asarray(flat)[:, :, None, None] ** 2 + xp.asarray(apart)[None, None] ** 2)
             F = F * xp.exp(-self.absorption[g] * way)
         K = F.transpose(0, 2, 1, 3).reshape(E * nz, E * nz)
-        area = xp.asarray(np.repeat(self.length, nz))[:, None]
+        area = xp.asarray(self.area)[:, None]
         K = area * K
         return 0.5 * (K + K.T) / area
 
@@ -227,7 +273,7 @@ class StreamingCavity:
         """K and the matrix M = 2 (1 + K) + (delta / D) (1 - K) that gives the cell fluxes from J+."""
         K = self.exchange(g, xp)
         one = xp.eye(len(K))
-        ratio = xp.asarray(np.repeat(self.delta, self.layers) / np.asarray(asnumpy(D), dtype=float))
+        ratio = xp.asarray(np.repeat(self.delta, self.layers) / np.asarray(asnumpy(D), dtype=float)) * self._factor(g)
         return K, 2.0 * (one + K) + ratio[:, None] * (one - K)
 
     def response(self, g, D, xp=np):
@@ -239,7 +285,7 @@ class StreamingCavity:
 
         def parts():
             K, M = self._wall(g, D, xp)
-            return M, lambda Y: (xp.eye(len(K)) - K) @ Y
+            return M, lambda Y: self._factor(g) * ((xp.eye(len(K)) - K) @ Y)
         return self._kept((g, xp is np), D, parts, xp)
 
     def moment_response(self, g, V, xp=np):
@@ -261,7 +307,7 @@ class StreamingCavity:
         Y = self._refined(known[0][2], M, xp.eye(len(M)), xp) if known else None
         if Y is None:
             Y = xp.asarray(np.linalg.inv(asnumpy(M)))
-        area = xp.asarray(np.repeat(self.length, self.layers))[:, None]
+        area = xp.asarray(self.area)[:, None]
         B = area * finish(Y)
         B = 0.5 * (B + B.T) / area
         self._last[key] = [(state, B, Y), *((d, b, None) for d, b, _ in known[:1])]
@@ -288,7 +334,7 @@ class StreamingCavity:
         for g, phi in enumerate(flux):
             D = np.broadcast_to(np.asarray(asnumpy(diffusion[g]), dtype=float), self.shape).reshape(-1)[self.index]
             K, M = self._wall(g, D, np)
-            J = np.linalg.solve(M, np.asarray(asnumpy(phi), dtype=float).reshape(-1)[self.index])
+            J = self._factor(g) * np.linalg.solve(M, np.asarray(asnumpy(phi), dtype=float).reshape(-1)[self.index])
             out.append(J.reshape(-1, self.layers)), back.append((K @ J).reshape(-1, self.layers))
         return np.array(out), np.array(back)
 
@@ -306,7 +352,7 @@ class _GroupCavity:
         c = self.cavity
         cells = xp.asarray(c.index)
         B = (c.response(self.g, asnumpy(D.reshape(-1)[c.index if isinstance(D, np.ndarray) else cells]), xp)
-             * xp.asarray(np.repeat(c.scale, c.layers))[:, None])
+             * xp.asarray(c.scale)[:, None])
         own = xp.diagonal(B).copy()
         return cells, own, B - xp.diag(own)
 
@@ -326,7 +372,7 @@ class _GroupCavity:
         V = g @ np.linalg.inv(g + a[:, :, None] * np.eye(len(g))) * a[:, None, :]
         R = c.moment_response(self.g, V, xp)
         own = xp.diagonal(R).copy()
-        scale = np.repeat(c.scale, c.layers)[:, None]
+        scale = c.scale[:, None]
         dtype = D_list[0].dtype
         column, row = xp.asarray(scale * V[:, :, 0]), xp.asarray(V[:, 0, :])
         K = xp.asarray(scale[:, :, None] * V) - column[:, :, None] * own[:, None, None] * row[:, None, :]
