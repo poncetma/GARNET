@@ -755,6 +755,7 @@ class HpmrProblem:
     drum_rims: object = None             # the garnet.drum_mesh.DrumRims, if any
     pins: object = None                  # the PinLayout of a pin-resolved core
     cavity: object = None                # :func:`hpmr_cavity`, with ``central="streaming"``
+    pipe_share: dict = None              # pin-resolved: {material: area share of heat pipe}
 
     @property
     def axial_diffusion_limit(self):
@@ -1211,10 +1212,13 @@ def _extruded_problem(refine: int = 4, nz: int = 20, drum_angle_deg=0.0,
 #: the drums and their hexagons has 4 area / perimeter = 1.5 cm for a drum's six
 #: corners each on its own and 3.3 cm where three drums meet.
 CENTRAL_AXIAL_LIMIT, GAP_AXIAL_LIMIT = PITCH / 3.0, 0.7
+#: cm, for the heat pipes of a pin-resolved core: a third of their width, as in the central cell.
+PIPE_AXIAL_LIMIT = 2.0 * 0.97 / 3.0
 
 
 def hpmr_axial_diffusion_limit(problem, central: float = CENTRAL_AXIAL_LIMIT,
-                               gap: float = GAP_AXIAL_LIMIT) -> np.ndarray:
+                               gap: float = GAP_AXIAL_LIMIT,
+                               pipe: float = PIPE_AXIAL_LIMIT) -> np.ndarray:
     """``axial_diffusion_limit`` of the diffusion, SP_N, SDP_N and 2D/1D solvers
     for a :func:`build_hpmr3d` core of the published geometry, (G, *grid.shape)
     in cm.
@@ -1222,7 +1226,11 @@ def hpmr_axial_diffusion_limit(problem, central: float = CENTRAL_AXIAL_LIMIT,
     ``central`` holds in the central cell, ``gap`` in the air around the drums
     and in the cells a drum's rim cuts, there never below the drum body's own
     diffusion coefficient: neutrons that cross the wall are not held by the
-    channel's width. inf (no limit) elsewhere. With smeared drums there is no
+    channel's width. ``pipe`` holds in the heat pipes of a pin-resolved core, not below the D
+    of the graphite around them; in a cell that a pipe shares with its wall and the monolith, for
+    the pipe's share of the area (1 / D adds up with the areas, as in the blend). Without it the
+    axial leakage of 2D/1D grows with every refinement that shows more of the pipes. inf (no limit)
+    elsewhere. With smeared drums there is no
     air around them, only in the central cell.
     """
     if not _is_published(problem.geometry):
@@ -1236,6 +1244,16 @@ def hpmr_axial_diffusion_limit(problem, central: float = CENTRAL_AXIAL_LIMIT,
     out = np.full((body.size, *mmap.shape), np.inf)
     out[:, centre] = central
     out[:, around] = np.maximum(gap, body)[:, None]
+    if problem.pipe_share and np.isfinite(pipe):
+        from .hpmr_assembly import GRAPHITE, HEATPIPE
+        offset = len(MATERIAL_NAMES)
+        D = np.array([m.diffusion for m in problem.materials], dtype=float)
+        empty = D[offset + HEATPIPE]
+        held = np.minimum(np.maximum(pipe, D[offset + GRAPHITE]), empty)
+        for material, share in problem.pipe_share.items():
+            at = mmap == material
+            if at.any():
+                out[:, at] = (1.0 / (1.0 / D[material] + share * (1.0 / held - 1.0 / empty)))[:, None]
     return out
 
 

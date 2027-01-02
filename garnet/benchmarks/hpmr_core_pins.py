@@ -52,7 +52,7 @@ from .hpmr import (DEFAULT_GEOMETRY, DRUM_ABSORBER, DRUM_BE, FUEL, HPMR_FUEL_SIT
                    HPMR_KINETICS, MATERIAL_NAMES, PITCH, HpmrProblem,
                    _add_drum_rims, _is_published, former_builder, _placeholder_materials,
                    absorber_fraction_map, hpmr_raster)
-from .hpmr_assembly import (_PIN_LAYERS, GRAPHITE, PIN_MATERIAL_NAMES, R_FUEL,
+from .hpmr_assembly import (HEATPIPE, _PIN_LAYERS, GRAPHITE, PIN_MATERIAL_NAMES, R_FUEL,
                             _placeholder_pin_materials, pin_layer_fractions,
                             vtb_pin_lattice)
 
@@ -253,6 +253,7 @@ def _plane_pins(refine: int = 16, drum_angle_deg=0.0,
     rows = np.arange(fuel_cells.size)
     second_w = frac[rows, order[:, 1]]
     materials = core + pinm
+    pipe_share = {PIN_OFFSET + HEATPIPE: 1.0}         # area share of heat pipe in every material
     if mixing == "two":
         flat[fuel_cells] = PIN_OFFSET + order[:, 0]
         mix_material[fuel_cells] = np.where(second_w > 0.0, PIN_OFFSET + order[:, 1], -1)
@@ -269,6 +270,8 @@ def _plane_pins(refine: int = 16, drum_angle_deg=0.0,
                 index = blends[key] = len(materials)
                 materials.append(blend_materials(pinm, frac[i] / frac[i].sum(),
                                                  name=f"pin-blend-{index}"))
+                if frac[i, HEATPIPE] > 0.0:
+                    pipe_share[index] = float(frac[i, HEATPIPE])
             flat[fuel_cells[i]] = index
         mix_material[fuel_cells] = -1
         mix_weight[fuel_cells] = 0.0
@@ -290,7 +293,7 @@ def _plane_pins(refine: int = 16, drum_angle_deg=0.0,
                           kinetics=HPMR_KINETICS, drum_angle_deg=np.array(angles),
                           mix_material=mix_material, mix_weight=mix_weight,
                           raster=raster, geometry=geometry, material_slot=slot,
-                          drum_rims=rims)
+                          drum_rims=rims, pipe_share=pipe_share)
     return problem, pins
 
 
@@ -480,9 +483,10 @@ def hpmr_sphdf_table():
     return SphDfTable(entries, hpmr_sphdf_geometry()), region_map, provenance
 
 
-def _paint_heat_pipes(raster, pins, plane, materials, pin_materials):
+def _paint_heat_pipes(raster, pins, plane, materials, pin_materials, pipe_share):
     """Heat pipes and their shells in the beryllium ``plane`` above the fuel, at
-    their exact areas; the blends are appended to ``materials``."""
+    their exact areas; the blends are appended to ``materials``, their shares of
+    heat pipe to ``pipe_share``."""
     from scipy.spatial import cKDTree
 
     from ..blend import blend_materials
@@ -505,6 +509,8 @@ def _paint_heat_pipes(raster, pins, plane, materials, pin_materials):
             blends[key] = len(materials)
             rest = max(1.0 - sum(key), 0.0)
             f = np.array((rest,) + key)
+            if parts[j, HEATPIPE] > 0.0:
+                pipe_share[len(materials)] = float(parts[j, HEATPIPE])
             materials.append(blend_materials([materials[BE_REFLECTOR], *pin_materials],
                                              f / f.sum(), name=f"pipe-blend-{len(blends)}"))
         plane[tuple(cells[j])] = blends[key]
@@ -542,9 +548,11 @@ def _extruded_pins(refine: int = 8, nz: int = 20, drum_angle_deg=0.0, **kwargs):
             given = hpmr_pin_core_materials(
                 kwargs.get("data", "g11"), kwargs.get("transport_correction"),
                 kwargs.get("absorption", "net"))[1]
-        _paint_heat_pipes(p2d.raster, pins, upper, materials, given)
+        pipe_share = dict(p2d.pipe_share)
+        _paint_heat_pipes(p2d.raster, pins, upper, materials, given, pipe_share)
         slot = np.concatenate([slot, np.full(len(materials) - len(slot), BE_REFLECTOR)])
     else:
+        pipe_share = p2d.pipe_share
         lower[sites == CENTRAL] = upper[sites == CENTRAL] = BE_REFLECTOR
 
     def extrude(a):
@@ -561,7 +569,8 @@ def _extruded_pins(refine: int = 8, nz: int = 20, drum_angle_deg=0.0, **kwargs):
                           kinetics=HPMR_KINETICS, drum_angle_deg=p2d.drum_angle_deg,
                           mix_material=extrude(p2d.mix_material),
                           mix_weight=extrude(p2d.mix_weight), raster=p2d.raster,
-                          geometry=p2d.geometry, material_slot=slot, drum_rims=p2d.drum_rims)
+                          geometry=p2d.geometry, material_slot=slot, drum_rims=p2d.drum_rims,
+                          pipe_share=pipe_share)
     return problem, pins
 
 
