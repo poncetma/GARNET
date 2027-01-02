@@ -550,6 +550,9 @@ class SphResult:
     residual: float = float("nan")
     normalization: str = ""
     flux_scale: float = float("nan")
+    # Set by sph_bcf_correct: (R, G) factors of D, which are ``factors`` except in a
+    # region of ``streaming``. None: ``factors`` everywhere.
+    diffusion_factors: np.ndarray = None
 
     # The corrected coarse model, attached by the model-level sph()
     # (garnet.model ... .sph). Not a field: the low-level solvers return
@@ -1311,7 +1314,9 @@ def sph_bcf_correct(homogenized_materials, reference_region_flux,
     return SphResult(corrected_materials=mats, factors=mu, k_eff=k,
                      iterations=state["n"], converged=bool(res <= tol), bcf=gam,
                      log_df=ratio if linked else None,
-                     residual=res, normalization="flux-volume")
+                     residual=res, normalization="flux-volume",
+                     diffusion_factors=np.array([np.asarray(m.diffusion) / np.asarray(h.diffusion)
+                                                 for m, h in zip(mats, homogenized_materials)]))
 
 
 def sph_kinetics(kinetics, factors):

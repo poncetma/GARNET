@@ -19,6 +19,9 @@ The work plan and its rationale are in
   for air gaps.
 - **Layers of different heights:** `hpmr_problem(layers=heights)` and `hpmr_core(layers=heights)` on a mesh, and the
   streaming channel (`set_cavity`) on any extruded mesh. Thin layers at the fuel's ends are what 3-D diffusion needs.
+- **SPH factors against the drum angle on the arc mesh:** `garnet.ArcSphTable` (add fits, save, load, `model(angle, ...)`,
+  `at(angle, ...)` for the frames of a drum transient) and `garnet.arc_layer_zones`, the 3-D zones of SPH-DF.
+  `SphResult.diffusion_factors` holds the factors of D, which differ in a streaming gap.
 - **Plain SPH at a fixed k settles:** the response of k to the factors is measured once instead of at every iteration,
   where it was noise; `depth` is 12 by default for `normalization="none"`, and `fallback=False` returns the best factors
   instead of going on with Newton-Krylov. Factors agree with the former ones within the tolerance.
@@ -439,6 +442,12 @@ The work plan and its rationale are in
 
 ### Changed
 
+- **Axial diffusion in heat pipes is limited** in the pin-resolved 3-D HP-MR (2D/1D, diffusion, SP_N, SDP_N): a third of a
+  pipe's width, 0.65 cm, never below the D of the graphite around it, for the pipe's share of a cell's area
+  (`hpmr_axial_diffusion_limit(pipe=)`; `np.inf` for none). Without it the axial D of a fuel hexagon, and the leakage, grew
+  with every refinement: 3.09 cm at refine 8, 3.91 at 16, now 2.29 at both. **Results of these cores change**; S_N has no D.
+- **A streaming channel beside SPH-corrected cells** exchanges what the true flux sends, not flux / factor
+  (`StreamingCavity.with_wall_factors`, set by `sph()`).
 - **S_N and 2D/1D on a CPU take much less memory, same answers:** (1) the DSA's 3-D diffusion solves use CG with a
   multigrid preconditioner above 20,000 cells, and elsewhere an LU in a symmetric ordering with half the fill: ``dsa_solver="auto"``, ``"lu"`` or
   ``"amg"`` on ``TriSNTransportSolver`` and ``TriSN2D1DSolver`` (without pyamg: LU). Those factors were most of the memory of a fine 3-D mesh,

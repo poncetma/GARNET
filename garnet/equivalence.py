@@ -485,11 +485,14 @@ class ArcZones(NamedTuple):
               the row of cells on the boundary. Equal keys are the same zone at every drum
               angle, which is what a table in angle interpolates.
     follow, streaming : as :meth:`MeshModel.sph` takes them: the gaps take the factor of the
-              drum body beside them, and those on the boundary carry its leakage."""
+              drum body beside them, and those on the boundary carry its leakage.
+    boundary : the zones with a leakage to match, ``boundary_regions`` of :meth:`MeshModel.sph`.
+    In 3-D (:func:`arc_layer_zones`) a key has the axial level as its fifth number."""
     regions: np.ndarray
     keys: list
     follow: dict
     streaming: dict
+    boundary: list = None
 
 
 def arc_drum_zones(problem, drums, pitch: float, *, body: int, n_sectors: int = 4,
@@ -565,7 +568,188 @@ def arc_drum_zones(problem, drums, pitch: float, *, body: int, n_sectors: int = 
             for same in (k, k[:3] + (0,)):
                 if same in index:
                     streaming[index[same]] = index[k]
-    return ArcZones(regions, keys, follow, streaming)
+    return ArcZones(regions, keys, follow, streaming, [i for i, k in enumerate(keys) if k[3]])
+
+
+class ArcSphTable:
+    """SPH or SPH-DF factors of a core meshed along its drum arcs against the drum angle.
+
+    From fits at ``angles`` whose zones have the same keys at every angle (``merge`` None or
+    "rotation", and the same axial levels): :meth:`add` each ``(angle, zones, result)``, the result
+    of ``coarse.sph(...)``. :meth:`at` gives the corrected core at any angle between them,
+    factors linear in angle, every cell keeping its own material, so the cells that the ends
+    of an arc cut stay mixed as they are. Measured on the 2-D HP-MR, 11 groups: 11 pcm and
+    0.2 % of an assembly's power halfway through steps of 15 degrees, 17 pcm with 30.
+
+    Per angle: ``mu`` (Z, G) factor of a zone's cross sections, ``diffusion`` (Z, G) that of its
+    D (another one in a streaming gap), ``gamma`` (Z, G) of its boundary faces (1 inside), and
+    ``wall`` (G,) for the walls of a streaming channel, or None."""
+
+    def __init__(self):
+        self.keys, self._rows = None, {}
+
+    @property
+    def angles(self) -> list:
+        return sorted(self._rows)
+
+    def add(self, angle, zones: ArcZones, result) -> "ArcSphTable":
+        if not result.converged:
+            raise ValueError(f"the fit at {angle:g} degrees did not converge (residual {result.residual:.1e})")
+        if self.keys is None:
+            self.keys = list(zones.keys)
+        elif self.keys != list(zones.keys):
+            raise ValueError(f"the zones at {angle:g} degrees are not those of the table: same merge= and levels?")
+        mu = np.asarray(result.factors, dtype=float)
+        gamma = np.ones_like(mu)
+        if result.bcf is not None:
+            gamma[list(result.boundary_regions)] = result.bcf
+        spread = mu if result.diffusion_factors is None else np.asarray(result.diffusion_factors, dtype=float)
+        cavity = getattr(result.model, "cavity", None)
+        wall = None if cavity is None else cavity.wall_factors
+        self._rows[float(angle)] = (mu, spread, gamma, wall)
+        return self
+
+    def save(self, path):
+        rows = [self._rows[a] for a in self.angles]
+        walls = {} if rows[0][3] is None else {"wall": np.array([r[3] for r in rows])}
+        np.savez_compressed(path, keys=np.array(self.keys), angles=self.angles, mu=np.array([r[0] for r in rows]),
+                            diffusion=np.array([r[1] for r in rows]), gamma=np.array([r[2] for r in rows]), **walls)
+
+    @classmethod
+    def load(cls, path) -> "ArcSphTable":
+        out = cls()
+        with np.load(path) as d:
+            out.keys = [tuple(int(v) for v in k) for k in d["keys"]]
+            walls = d["wall"] if "wall" in d else [None] * len(d["angles"])
+            out._rows = {float(a): (m, f, g, w) for a, m, f, g, w in
+                         zip(d["angles"], d["mu"], d["diffusion"], d["gamma"], walls)}
+        return out
+
+    def factors(self, angle):
+        """(mu, diffusion, gamma, wall) at ``angle``, which must lie within the table."""
+        known, angle = self.angles, float(angle)
+        if not known or not known[0] - 1e-9 <= angle <= known[-1] + 1e-9:
+            raise ValueError(f"{angle:g} degrees is outside the table ({known})")
+        i = min(max(int(np.searchsorted(known, angle, side="right")) - 1, 0), max(len(known) - 2, 0))
+        low, high = known[i], known[min(i + 1, len(known) - 1)]
+        w = 0.0 if high == low else min(max((angle - low) / (high - low), 0.0), 1.0)
+        return tuple(None if a is None else (1.0 - w) * np.asarray(a) + w * np.asarray(b)
+                     for a, b in zip(self._rows[low], self._rows[high]))
+
+    def _pairs(self, zones, cells, per_zone):
+        """Index of the corrected material of every cell: ``per_zone`` slots a zone, in the order of its materials."""
+        pairs, cell = np.unique(np.column_stack([zones.regions, np.asarray(cells)]), axis=0, return_inverse=True)
+        first = np.searchsorted(pairs[:, 0], pairs[:, 0])
+        rank = np.arange(len(pairs)) - first
+        if rank.max() >= per_zone:
+            raise ValueError(f"a zone holds {rank.max() + 1} materials, more than per_zone={per_zone}")
+        return pairs, pairs[:, 0] * per_zone + rank, cell.reshape(-1)
+
+    def at(self, angle, problem, zones: ArcZones, per_zone: int = 8):
+        """(materials, cell_material, None, None, bcf) of ``problem``, the core turned to ``angle``, whose zones
+        there are ``zones``: a frame for ``at=`` of :meth:`MeshModel.transient`. The list always has ``per_zone``
+        materials a zone, in one order, as per-material kinetics need."""
+        from .sph import _scale_material
+        if list(zones.keys) != self.keys:
+            raise ValueError("these zones are not those of the table")
+        mu, spread, gamma, _ = self.factors(angle)
+        pairs, slot, cell = self._pairs(zones, problem.cell_material, per_zone)
+        out = [None] * (len(self.keys) * per_zone)
+        for (zone, own), s in zip(pairs, slot):
+            m = problem.materials[own]
+            out[s] = _scale_material(m, mu[zone]).replace(diffusion=np.asarray(m.diffusion) * spread[zone])
+        for zone in range(len(self.keys)):                    # unused slots repeat the zone's first
+            row = out[zone * per_zone:(zone + 1) * per_zone]
+            out[zone * per_zone:(zone + 1) * per_zone] = [row[0] if m is None else m for m in row]
+        return out, slot[cell], None, None, gamma[zones.regions].T.copy()
+
+    def model(self, angle, problem, zones: ArcZones, per_zone: int = 8):
+        """The corrected core at ``angle`` as a :class:`MeshModel`, its kinetics with the speeds v / mu of this angle
+        (:func:`garnet.sph.sph_kinetics`) and its streaming channel with the walls' factors. A transient started
+        from it with ``at=`` frames of :meth:`at` keeps these speeds and wall factors."""
+        from .sph import sph_kinetics
+        materials, cells, _, _, bcf = self.at(angle, problem, zones, per_zone)
+        out = problem.to_model()
+        mu, _, _, wall = self.factors(angle)
+        out._materials, out._cellmat, out._drum_rims, out._sph_bcf = materials, cells, None, bcf
+        if out.cavity is not None:
+            out.cavity, out._cavity_own = out.cavity.with_wall_factors(wall), False
+        if out._kinetics is not None:
+            out.set_kinetics(sph_kinetics(out._kinetics, np.repeat(mu, per_zone, axis=0)))
+        return out
+
+
+def arc_layer_zones(plane: ArcZones, heights, fuel_ends, *, fuel: int, absorber: int,
+                    channel=None, streams: bool = True, bounds=(3.0, 10.0, 30.0),
+                    end_gaps: str = "free") -> ArcZones:
+    """The zones of :func:`arc_drum_zones` times axial levels, for SPH-DF in 3-D:
+    ``coarse.sph(reference, z.regions, boundary_regions=z.boundary, follow=z.follow,
+    streaming=z.streaming)`` on a mesh of the plane's cells in the layers ``heights``.
+
+    Levels from the bottom: the outermost layer, the rest of the axial reflector, the fuel from
+    its end to ``bounds`` (cm from the nearer end of ``fuel_ends``, (low, high)), and the same
+    above. The outermost layer has its own rates, and its leakage through the end is matched
+    like the side's: on the HP-MR that leakage is 3 % of all neutrons, and 210 pcm of k were
+    missing without. It must be thin (2 cm), and so must the layers at the fuel's ends (1 cm,
+    growing by 1.5): a zone leaks at most D flux / distance whatever its factors.
+
+    fuel, absorber : their material slots in ``plane.keys``. The absorber of the outermost layer
+              takes the factor of the layer beside it: it hardly leaks.
+    channel : plane zone of an empty hole, or None. It takes the factor of the fuel nearest to the
+              axis: as one zone over the height if it ``streams`` (``set_cavity``), level by level
+              if it is meshed as air.
+    end_gaps : the drums' gaps on the boundary in the outermost layer do not stream; "free": their
+              leakage is not matched; "boundary": it is, by their boundary factor."""
+    if end_gaps not in ("free", "boundary"):
+        raise ValueError(f"end_gaps must be 'free' or 'boundary', got {end_gaps!r}")
+    z = np.asarray(heights, dtype=float)
+    low, high = (float(h) for h in fuel_ends)
+    bounds = np.asarray(bounds, dtype=float).reshape(-1)
+    if np.any(np.diff(z) <= 0.0) or any(np.abs(z - h).min() > 1e-6 for h in (low, high)):
+        raise ValueError("heights must increase and include the ends of the fuel")
+    if np.any(np.diff(np.r_[0.0, bounds]) <= 0.0) or 2.0 * bounds.max(initial=0.0) >= high - low:
+        raise ValueError("bounds must increase from above 0 to less than half the fuel's height")
+    n, layers = bounds.size, z.size - 1
+    middle, top = 0.5 * (z[1:] + z[:-1]), 2 * n + 4
+    depth = np.minimum(middle - low, high - middle)
+    step = np.searchsorted(bounds, depth, side="right")
+    level = np.where(middle > 0.5 * (low + high), 2 + 2 * n - step, 2 + step)
+    level = np.where(middle < low, 1, np.where(middle > high, top - 1, level))
+    level[0], level[-1] = 0, top
+    if set(level) != set(range(top + 1)):
+        raise ValueError("every axial level needs a layer: at least two in each axial reflector and "
+                         f"one between consecutive bounds (levels {sorted(set(range(top + 1)) - set(level.tolist()))} have none)")
+    count, ends = len(plane.keys), (0, top)
+    inner = min((k[0], i) for i, k in enumerate(plane.keys) if k[1] == fuel)[1]
+    whole = channel if streams else None
+    number, keys = {}, []
+    for i, key in enumerate(plane.keys):
+        for l in range(top + 1):
+            if i == whole and l:
+                number[i, l] = number[i, 0]
+                continue
+            number[i, l] = len(keys)
+            keys.append(key + ((1 + n + 1 if i == whole else l),))
+    follow, streaming, boundary = {}, {}, []
+    for i, key in enumerate(plane.keys):
+        gap = i in plane.follow
+        for l in range(top + 1):
+            if i == channel:
+                follow[number[i, l]] = number[inner, 2 + n if streams else l]
+                continue
+            if gap:
+                follow[number[i, l]] = number[plane.follow[i], l]
+            elif l in ends and key[1] == absorber:
+                follow[number[i, l]] = number[i, 1 if l == 0 else top - 1]
+            if i in plane.streaming and l not in ends:
+                streaming[number[i, l]] = number[plane.streaming[i], l]
+            if key[3] and not (gap and l in ends and end_gaps == "free"):
+                boundary.append(number[i, l])
+            elif not key[3] and l in ends and number[i, l] not in follow:
+                boundary.append(number[i, l])
+    table = np.array([[number[i, l] for l in range(top + 1)] for i in range(count)])
+    regions = table[np.tile(plane.regions, layers), np.repeat(level, plane.regions.size)]
+    return ArcZones(regions, keys, follow, streaming, boundary)
 
 
 class SphDfNode:

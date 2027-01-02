@@ -62,8 +62,8 @@ from .tri_sn import TriSNTransportSolver, sn_effective_kinetics
 from .sn_2d1d import TriSN2D1DResult, TriSN2D1DSolver
 from .cart_2d1d import CartSN2D1DSolver
 from .drum_mesh import TriMeshProblem, refine_drum_band
-from .equivalence import (ArcZones, EquivalenceZones, NodeCells, SphDfNode, SphDfState,
-                          SphDfTable, arc_drum_zones, drum_core_zones, inherit_zones)
+from .equivalence import (ArcSphTable, ArcZones, EquivalenceZones, NodeCells, SphDfNode, SphDfState,
+                          SphDfTable, arc_drum_zones, arc_layer_zones, drum_core_zones, inherit_zones)
 from .sph import (SphResult, apply_sph_factors, flux_weighted_homogenize,
                   region_average, sph_correct, sph_correct_monolithic,
                   sph_bcf_correct, sph_get_correct, sph_kinetics)
@@ -232,8 +232,10 @@ __all__ = [
     "NodeCells",
     "SphDfNode",
     "TriMeshProblem",
+    "ArcSphTable",
     "ArcZones",
     "arc_drum_zones",
+    "arc_layer_zones",
     "drum_core_zones",
     "inherit_zones",
     "refine_drum_band",

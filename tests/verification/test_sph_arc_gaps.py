@@ -85,3 +85,36 @@ def test_the_fixed_k_iteration_settles_when_k_depends_on_the_shape(seed):
     out = sph_correct(fuel, None, target, solve, normalization="none", k_ref=1.01, method="anderson", tol=1e-5,
                       max_iter=60, fallback=False)
     assert out.converged and out.iterations < 28
+
+
+def test_zones_in_layers():
+    """The plane's zones times axial levels: one material each, the absorber and the gaps of the outermost layers without
+    a condition they cannot meet, every other zone there with its leakage."""
+    from garnet import arc_layer_zones
+    heights = np.r_[0.0, 2.0, 10.0, 17.0, 19.0, 20.0, 21.0, 25.0, 40.0, 100.0]
+    heights = np.r_[heights, 200.0 - heights[-2::-1]]
+    p = hpmr_problem(2, heights, drums=90.0, data="placeholder", mesh="conforming", sectors=24, central="air")
+    flat = hpmr_problem(2, drums=90.0, data="placeholder", mesh="conforming", sectors=24)
+    specs = hpmr_drum_specs(90.0)
+    plane = arc_drum_zones(flat, specs, PITCH, body=DRUM_BE, merge="rotation")
+    absorber, hole = specs[0]["absorber_id"], next(i for i, k in enumerate(plane.keys) if k[0] == 0)
+    options = dict(fuel=1, absorber=absorber, channel=hole, bounds=(3.0, 30.0))
+    z = arc_layer_zones(plane, heights, (20.0, 180.0), **options)
+    slot = np.asarray(p.material_slot)[p.cell_material]
+    height = p.mesh.centroid[:, 2]
+    top = 8
+    for i, key in enumerate(z.keys):
+        own = z.regions == i
+        assert own.any() and (i in z.follow or np.unique(slot[own]).size == 1)
+        if key[4] in (0, top):
+            assert np.all(np.abs(height[own] - 100.0) > 98.0)
+            free = key[1] in (-1, absorber) or key[0] == 0
+            assert (i in z.boundary) == (not free) and i not in z.streaming
+    assert not set(z.follow) & set(z.follow.values())                    # leaders follow nobody
+    assert set(z.streaming) <= set(z.follow) and set(z.streaming.values()) <= set(z.boundary)
+    assert sum(k[0] == 0 for k in z.keys) == 1 and sum(
+        k[0] == 0 for k in arc_layer_zones(plane, heights, (20.0, 180.0), streams=False, **options).keys) == top + 1
+    with pytest.raises(ValueError, match="every axial level needs a layer"):
+        arc_layer_zones(plane, [0.0, 20.0, 180.0, 200.0], (20.0, 180.0), **options)
+    with pytest.raises(ValueError, match="bounds"):
+        arc_layer_zones(plane, heights, (20.0, 180.0), **{**options, "bounds": (90.0,)})
