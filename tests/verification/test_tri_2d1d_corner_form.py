@@ -35,8 +35,9 @@ def prisms():
     return reactor, mesh, _steady(mesh)
 
 
-@pytest.mark.parametrize("axial,discretization", CLOSURES)
-def test_equals_the_mesh_2d1d(prisms, axial, discretization, monkeypatch):
+@pytest.mark.parametrize("axial,discretization,positive", [c + (False,) for c in CLOSURES] + [
+    c + (True,) for c in CLOSURES if c[1] == "nodal"])
+def test_equals_the_mesh_2d1d(prisms, axial, discretization, positive, monkeypatch):
     """The finite-difference SP3 closure is another law inside a triangle: SP3
     on every corner here (k 1.4e-5 away), in the mesh solver diffusion with the
     drift of the cells' SP3 currents (lagged: it is not linear). With that law put in, the two are equal."""
@@ -58,8 +59,8 @@ def test_equals_the_mesh_2d1d(prisms, axial, discretization, monkeypatch):
             return apply
         monkeypatch.setattr(TriSN2D1DSolver, "_corner_couple", couple)
     reactor, mesh, _ = prisms
-    a = _steady(reactor, axial, discretization, scb_form="corner")
-    b = _steady(mesh, axial, discretization)
+    a = _steady(reactor, axial, discretization, scb_form="corner", axial_drift_positive=positive)
+    b = _steady(mesh, axial, discretization, axial_drift_positive=positive)
     assert a.converged and a.k_eff == pytest.approx(b.k_eff, rel=2e-9)
     fa = np.asarray(a.flux_numpy)[:, reactor.active]
     fb = b.flux_numpy[:, _order(mesh, reactor)]

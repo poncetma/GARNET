@@ -43,6 +43,9 @@ class MeshSN2D1DSolver(MeshSNTransportSolver):
     axial_diffusion : ``"auto"``, ``"total"``, ``"outscatter"``, ``"material"``.
     axial_diffusion_limit : largest axial diffusion coefficient in cm, for columns
         of near-void (None: no limit), a number or an array, as in :class:`garnet.sn_2d1d.TriSN2D1DSolver`.
+    axial_drift_positive : one-sided drift where it exceeds the face's conductance, as for the structured solver but on
+        by default: pins on thin layers diverged without (HP-MR, nodal SP3, 20 layers). Same current of a face,
+        spread otherwise over the corners of its cells: k within 1e-6 on a small core.
     axial_drift_relaxation, nodal_sweeps, nodal_transverse : as for
         :class:`~garnet.sn_2d1d.TriSN2D1DSolver`.
 
@@ -55,7 +58,7 @@ class MeshSN2D1DSolver(MeshSNTransportSolver):
     def __init__(self, mesh, materials, material_map=None, *, axial_solver="diffusion",
                  axial_discretization="fd", axial_diffusion="auto",
                  axial_diffusion_limit=None,
-                 axial_drift_relaxation="auto", nodal_sweeps=3, nodal_transverse="quadratic",
+                 axial_drift_relaxation="auto", axial_drift_positive=True, nodal_sweeps=3, nodal_transverse="quadratic",
                  **kw):
         if axial_solver not in AXIAL_ORDER:
             raise ValueError(f"axial_solver must be one of {tuple(AXIAL_ORDER)}")
@@ -78,6 +81,7 @@ class MeshSN2D1DSolver(MeshSNTransportSolver):
         self.axial_solver, self.axial_discretization = axial_solver, axial_discretization
         self.axial_diffusion, self.axial_diffusion_limit = axial_diffusion, axial_diffusion_limit
         self.axial_drift_relaxation = axial_drift_relaxation
+        self.axial_drift_positive = bool(axial_drift_positive)
         self.nodal_sweeps, self.nodal_transverse = int(nodal_sweeps), nodal_transverse
         self.drifts = axial_discretization == "nodal" or axial_solver != "diffusion"
         if self.drifts and kw.get("outer_acceleration", "cmfd") != "cmfd":
@@ -353,6 +357,10 @@ class MeshSN2D1DSolver(MeshSNTransportSolver):
         # a drift above the conductance leaves the coupling to one of the two cells with the wrong sign, and the
         # iteration may diverge (pin-resolved HP-MR, nodal SP3, 20 layers; 2027-01-02): such a face takes the
         # one-sided form of the same current, as in garnet.axial_nodal.drift_bands
+        if not self.axial_drift_positive:
+            data[4], data[5] = drift, old[1] + relax * (new_end - old[1])
+            self._leakage = [None] * self.G
+            return
         c, i = self._rows
         below, above = flux[:, c, i - 1], flux[:, c, i]
         here, there = np.where(self._rise > 0, below, above), np.where(self._rise > 0, above, below)
