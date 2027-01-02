@@ -1835,6 +1835,14 @@ class MeshDiffusionEigenSolver(_MeshSolverMixin, DiffusionEigenSolver):
             return op.apply_transpose, self._transpose_preconds[g]
         return super()._linear_components(g, adjoint)
 
+    def boundary_leakage(self, g, phi, region_map, n_regions):
+        """Leakage of group g through the boundary faces of each region, (n_regions,), as
+        :meth:`garnet.mesh.UnstructuredDiffusionSolver.boundary_leakage`."""
+        from .backend import asnumpy as host
+        phi, own = np.asarray(host(phi), dtype=float).reshape(-1), self.grid.boundary_owner
+        return np.bincount(np.asarray(region_map).reshape(-1)[own], minlength=int(n_regions),
+                           weights=np.asarray(host(self.ops[g].boundary_weight)).reshape(-1) * phi[own]).astype(float)
+
 
 class _TwoPointOperator(MeshGroupOperator):
     """The mesh operator without its non-orthogonal correction."""

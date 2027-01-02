@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .hpmr import (DEFAULT_GEOMETRY, HPMR_KINETICS, _conforming_problem, _extruded_mesh_problem,
+from .hpmr import (DEFAULT_GEOMETRY, HPMR_KINETICS, _conforming_problem, _stacked_pins, _extruded_mesh_problem,
                    _extruded_problem, _is_published, _local_problem, _materials_3d, _plane_problem)
 from .hpmr_core_pins import _extruded_pins, _plane_pins
 
@@ -77,8 +77,6 @@ def _problem(refine, layers, drums, *, data, pins, mesh, absorber, geometry, sam
     if unknown:
         raise TypeError(f"hpmr_core(pins={pins}, mesh={mesh!r}) takes no {', '.join(unknown)}; "
                         f"it takes {', '.join(allowed) or 'no further options'}")
-    if mesh != "uniform" and layers is not None and pins:
-        raise ValueError(f"a 3-D core with mesh={mesh!r} has homogenized assemblies, not pins")
     if mesh == "local" and pins:
         raise ValueError('mesh="local" has homogenized assemblies: pins needs "uniform" or '
                          '"conforming"')
@@ -97,11 +95,15 @@ def _problem(refine, layers, drums, *, data, pins, mesh, absorber, geometry, sam
             raise ValueError("data names the library of a pin-resolved core; give lists as "
                              "core_materials and pin_materials")
         pin_options["data"] = {"endfb8": "g11"}.get(data, data)
-        build = _plane_pins if layers is None else _extruded_pins
-        size = {} if layers is None else dict(nz=layers)
+        on_mesh = mesh == "conforming" and layers is not None
+        build = _plane_pins if layers is None or on_mesh else _extruded_pins
+        size = {} if layers is None or on_mesh else dict(nz=layers)
         problem, layout = build(refine=refine, drum_angle_deg=drums, geometry=geometry, **size,
                                 **pin_options)
-        if mesh == "conforming":
+        if on_mesh:
+            stacked = _extruded_pins(refine=refine, nz=10, drum_angle_deg=drums, geometry=geometry, **pin_options)[0]
+            problem = _stacked_pins(problem, stacked, layers, geometry, same_mesh, mesh_options)
+        elif mesh == "conforming":
             problem = _conforming_problem(core=problem, geometry=geometry, **mesh_options)
             if same_mesh is not None:
                 problem.mesh = same_mesh

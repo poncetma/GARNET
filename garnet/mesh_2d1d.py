@@ -174,6 +174,7 @@ class MeshSN2D1DSolver(MeshSNTransportSolver):
         ends = (np.where(self._end_rise > 0, high[:, c], low[:, c])
                 * grid.boundary_measure[self._ends])
         self._axial = [operator, closure, inner, ends, np.zeros_like(inner), np.zeros_like(ends)]
+        self._conductance = inner                           # without the one-sided faces of _renew_drift
         return self._axial
 
     def _leakage_matrix(self, g):
@@ -248,6 +249,19 @@ class MeshSN2D1DSolver(MeshSNTransportSolver):
             J[self._up] = inner[g] * (p[a] - p[b]) + drift[g] * (p[a] + p[b])
             Jb[self._ends] = (ends[g] + end_drift[g]) * p[c]
 
+    def region_partial_currents(self, result, region_map):
+        """As :meth:`MeshSNTransportSolver.region_partial_currents`; the boundary of a region includes the two
+        axial ends, whose current is the axial solver's (a net one: it counts as outgoing)."""
+        interfaces, boundaries = super().region_partial_currents(result, region_map)
+        regions, data = np.asarray(region_map).reshape(-1), self._axial_data()
+        c = self.grid.boundary_owner[self._ends]
+        for g in range(self.G):
+            J = (data[3][g] + data[5][g]) * np.asarray(result.flux[g]).reshape(-1)[c]
+            total = np.bincount(regions[c], weights=J)
+            for r in np.unique(regions[c]):
+                boundaries.setdefault(int(r), np.zeros((self.G, 2)))[g, 0] += total[r]
+        return interfaces, boundaries
+
     def _renew_drift(self, average, currents, k):
         operator, closure, inner, ends, *old = data = self._axial_data()
         grid, cols = self.grid, self._columns
@@ -279,14 +293,28 @@ class MeshSN2D1DSolver(MeshSNTransportSolver):
         excess = J - operator.currents(flux)
         c, i = self._rows
         tiny = 1e-300
-        new = (excess[:, c, i] * self._rise * grid.face_measure[self._up]
-               / np.maximum(flux[:, c, i - 1] + flux[:, c, i], tiny))
+
+        def per(current, total):
+            # no drift where the node averages give none (zero or negative: divided by 1e-300 until
+            # 2027-01-02, and the next outer overflowed), as garnet.axial_nodal.drift_bands
+            return np.divide(current, total, out=np.zeros_like(total), where=total > tiny)
+        new = per(excess[:, c, i] * self._rise * grid.face_measure[self._up], flux[:, c, i - 1] + flux[:, c, i])
         c, i = self._end_rows
         end = flux[:, c, np.where(i > 0, i - 1, 0)]
-        new_end = (excess[:, c, i] * self._end_rise * grid.boundary_measure[self._ends]
-                   / np.maximum(end, tiny))
+        new_end = per(excess[:, c, i] * self._end_rise * grid.boundary_measure[self._ends], end)
         relax = self._relax if len(self._k_seen) > 1 else 1.0
-        data[4] = old[0] + relax * (new - old[0])
+        drift, weight = old[0] + relax * (new - old[0]), self._conductance
+        # a drift above the conductance leaves the coupling to one of the two cells with the wrong sign, and the
+        # iteration may diverge (pin-resolved HP-MR, nodal SP3, 20 layers; 2027-01-02): such a face takes the
+        # one-sided form of the same current, as in garnet.axial_nodal.drift_bands
+        c, i = self._rows
+        below, above = flux[:, c, i - 1], flux[:, c, i]
+        here, there = np.where(self._rise > 0, below, above), np.where(self._rise > 0, above, below)
+        current = (weight + drift) * here - (weight - drift) * there
+        out, back = (drift > weight) & (here > tiny), (drift < -weight) & (there > tiny)
+        half = 0.5 * np.where(out, current / np.where(out, here, 1.0), np.where(back, -current / np.where(back, there, 1.0), 0.0))
+        data[2] = np.where(out | back, half, weight)
+        data[4] = np.where(out, half, np.where(back, -half, drift))
         data[5] = old[1] + relax * (new_end - old[1])
         self._leakage = [None] * self.G
 

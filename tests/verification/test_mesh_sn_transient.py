@@ -216,3 +216,30 @@ def test_gpu(scheme):
     model = _corner()
     a, b = (_run(model, scheme, device=d) for d in ("gpu", "cpu"))
     np.testing.assert_allclose(a.power, b.power, rtol=2e-8)
+
+
+def test_a_recorded_sweep_survives_an_emptied_memory_pool():
+    """A group's sweep is replayed as a CUDA graph. Its temporaries must not go back to the pool: a transient that ran
+    short of memory emptied it, and the next sweep was an illegal access. In a process of its own, which that kills."""
+    cp = pytest.importorskip("cupy")
+    if not cp.cuda.is_available():
+        pytest.skip("no GPU")
+    import subprocess
+    import sys
+    code = """
+import cupy as cp, numpy as np
+from garnet import SN
+from garnet.benchmarks import hpmr_problem
+m = hpmr_problem(1, 10, drums=90.0, data="placeholder", mesh="conforming", sectors=24, absorber_rings=1, size=8.0).to_model()
+s = m.steady("sn", device="gpu", transport=SN(n_polar=1, n_azi=4), keep_solver=True, tol_k=1e-4, tol_source=1e-3).solver
+q = np.ones(s.home.size)
+first = s._sweep(0, q, s._incoming[0])[0]
+assert s._levels.graphs, s._levels.graph_error
+cp.get_default_memory_pool().free_all_blocks()
+hold = [cp.full(1000, 7.0) for _ in range(20000)]          # over the addresses that were freed
+again = s._sweep(0, q, s._incoming[0])[0]
+assert np.allclose(first, again, rtol=1e-13, atol=0.0)
+print("same")
+"""
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=600)
+    assert out.stdout.strip().endswith("same"), out.stderr[-2000:]

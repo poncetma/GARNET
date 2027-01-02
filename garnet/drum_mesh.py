@@ -66,6 +66,7 @@ class TriMeshProblem:
     drums: list = field(default_factory=list)
     material_slot: np.ndarray = None
     drum_rims: object = None             # the DrumRims, if any
+    absorber_share: dict = None          # {material: share of absorber} of cut cells (correct_absorber)
 
     def to_model(self):
         """This mesh as a :class:`~garnet.MeshModel`: the base materials, the
@@ -539,7 +540,7 @@ def correct_absorber(problem, gap_limit=None):
 
     Returns a new problem without ``mix_material``: the mixed cells have materials of their
     own, which depend on the drum angle. ``material_slot`` names the material each one stands
-    for, the drum body for the mixed cells.
+    for, the drum body for the mixed cells, and ``absorber_share`` {material: share of absorber} of those.
     """
     import copy
 
@@ -548,7 +549,7 @@ def correct_absorber(problem, gap_limit=None):
         raise ValueError("correct_absorber needs drums with the same absorber")
     drum, mesh = problem.drums[0], problem.mesh
     absorber, chord = drum["absorber_id"], 2.0 * (drum["outer"] - drum["inner"])
-    materials, cells = list(problem.materials), np.array(problem.cell_material)
+    materials, cells, share = list(problem.materials), np.array(problem.cell_material), {}
     slot = list(range(len(materials))) if problem.material_slot is None else list(problem.material_slot)
     centres = np.array([d["centre"] for d in problem.drums], dtype=float)
     nearest = np.min(np.hypot(*(mesh.centroid[:, None] - centres[None]).transpose(2, 0, 1)), axis=1)
@@ -564,6 +565,7 @@ def correct_absorber(problem, gap_limit=None):
                     materials.append(_shielded(materials[key[0]], materials[absorber], key[1], chord))
                     slot.append(slot[key[0]])
                     dark.add(known[key])
+                    share[known[key]] = key[1]
             cells[c] = known[key]
 
     # distance from every absorber cell's centre to its nearest face
@@ -583,6 +585,8 @@ def correct_absorber(problem, gap_limit=None):
             known[key] = len(materials)
             materials.append(m.replace(diffusion=m.diffusion * x / np.tanh(x), total=m.sigma_t))
             slot.append(slot[key[0]])
+            if key[0] in share:
+                share[known[key]] = share[key[0]]
         cells[c] = known[key]
 
     outside = {d.get("outside_id") for d in problem.drums} - {None}
@@ -599,6 +603,7 @@ def correct_absorber(problem, gap_limit=None):
     out = copy.copy(problem)
     out.materials, out.cell_material, out.mix_material, out.mix_weight = materials, cells, None, None
     out.material_slot = np.array(slot, dtype=np.int64)
+    out.absorber_share = share
     return out
 
 

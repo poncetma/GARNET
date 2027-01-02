@@ -97,3 +97,22 @@ def test_a_drum_transient_with_the_table(table):
     rho = 1 / k[0] - 1 / k[1]
     jump = beta / (beta - rho)                             # prompt jump of one-point kinetics
     assert 0.0 < rho < 0.5 * beta and abs(np.asarray(moved.power)[-1] / jump - 1) < 0.05
+
+
+def test_cells_cut_by_the_ends_of_the_arc_go_from_the_bodys_factor_to_the_absorbers(table):
+    """Turned off the sector lines of its mesh, a drum has cells with a share w of absorber, in zones of its body: their
+    factor is (1 - w^2) mu_body + w^2 mu_absorber. With the body's alone the 2-D HP-MR, 11 groups, was 66 pcm off 3
+    degrees away from a fitted angle, with this one 2."""
+    core = _core(90.0).turned(94.0)
+    zones = _zones(94.0, core)
+    share = core.absorber_share
+    cut = [c for c in range(len(zones.regions)) if core.cell_material[c] in share]
+    assert cut and all(0.0 < share[core.cell_material[c]] < 1.0 for c in cut)
+    materials, cells, *_ = table.at(94.0, core, zones)
+    mu = table.factors(94.0)[0]
+    absorber = {k[0]: mu[i] for i, k in enumerate(zones.keys) if k[1] == core.drums[0]["absorber_id"]}
+    for c in cut:
+        zone, w = zones.regions[c], share[core.cell_material[c]] ** 2
+        want = (1.0 - w) * mu[zone] + w * absorber[zones.keys[zone][0]]
+        np.testing.assert_allclose(materials[cells[c]].sigma_a, core.materials[core.cell_material[c]].sigma_a * want, rtol=1e-12)
+    assert not _core(90.0).absorber_share                                # its own angle cuts none

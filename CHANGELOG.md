@@ -442,6 +442,16 @@ The work plan and its rationale are in
 
 ### Changed
 
+- **SPH tables between the sector lines of the arc mesh:** a cell that an end of the arc cuts takes a factor between its drum body's
+  and the absorber's. A turn of the HP-MR's drums from 90 to 93 degrees is now 2 pcm off S_N instead of 66 (2-D, 11 groups).
+- **Recorded S_N sweeps on a GPU keep their scratch memory** (`_mesh_sweep.py`, `tri_sn.py`): it could be freed where memory ran short.
+- **Steady diffusion on meshes with upscatter takes the Wielandt-shifted solver** by default, and so do SPH and SPH-DF fits: 6 s
+  instead of 55 s on the 3-D HP-MR (269,040 cells, 11 groups, GH200). The same discrete solution (k to 1e-10).
+- **2D/1D on meshes no longer overflows** where the nodal axial solver gives no positive flux, and keeps the coupling's sign
+  where the axial drift exceeds the face's conductance, as the structured version does since 2026-12-28.
+- **SPH-DF fitted to a reference on another mesh, such as one with every pin resolved:** `garnet.ZoneReference` (zone-wise constants,
+  fluxes and leakage of an S_N or 2D/1D result; `refined()` adds the mesh refinement of 2-D solutions), `garnet.zones_at`, and
+  `ArcSphTable.add(constants=)`. `hpmr_problem(pins=True, mesh="conforming")` also takes `layers`.
 - **Faster eigenvalue and adjoint solves on skewed meshes.** With the non-orthogonal correction, `linear_solver="gmres"`
   (the default there) is now GMRES preconditioned by CG on the symmetric part (`garnet.linalg.split_solve`), for diffusion and 3-D
   SP_N; pass `garnet.linalg.gmres` itself for the plain one. HP-MR on the arc mesh: 2.5 to 5 times faster.

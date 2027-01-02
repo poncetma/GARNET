@@ -22,6 +22,9 @@ from .backend import asnumpy
 
 
 class LevelSweep:
+    #: replay the sweep of a group as a CUDA graph; False: separate launches
+    GRAPHS = True
+
     def __init__(self, solver, xp, graphs=True):
         s, self.s, self.xp = solver, solver, xp
         M, N, cell = s.M, s.N, s.cell
@@ -101,7 +104,7 @@ class LevelSweep:
             self.wall_dev = xp.asarray(self.wall)
             self.back = xp.asarray(s._ref_source * N * S + self.pad[s.bd_a[s._ref_link]])
         self.tables = [None] * s.G
-        self.graphs = {} if graphs and xp is not np else None
+        self.graphs = {} if graphs and self.GRAPHS and xp is not np else None
         self.graph_error = None
         self._current_maps = None
 
@@ -171,13 +174,17 @@ class LevelSweep:
         if g not in self.graphs:
             cuda.get_current_stream().synchronize()
             stream = cuda.Stream(non_blocking=True)
+            # What CuPy allocates inside (casts, reductions) belongs to the graph: from a pool of its own, which lives
+            # with it. In the default pool it was freed where memory ran short, and the replay read freed memory
+            # (S_N transient of the 3-D HP-MR, illegal address; 2027-01-02).
+            pool = cuda.MemoryPool()
             try:
-                with stream:
+                with cuda.using_allocator(pool.malloc), stream:
                     self._run(table)              # compiles, and fills the memory pool
                     stream.synchronize()
                     stream.begin_capture()
                     self._run(table)
-                    self.graphs[g] = stream.end_capture()
+                    self.graphs[g] = stream.end_capture(), pool
             except Exception as error:            # capture unsupported here
                 try:
                     stream.end_capture()
@@ -187,7 +194,7 @@ class LevelSweep:
                 self.graphs = None
                 self._run(table)
                 return
-        self.graphs[g].launch()
+        self.graphs[g][0].launch()
 
     def sweep(self, g, base, inflow, angular=None):
         """Angular flux (M, N S) for the source ``base`` per unknown and the

@@ -2711,6 +2711,7 @@ class MeshModel(_CoupledModel):
         material ``regions[c]``. A zone of one material takes a copy of it; with ``reference``, a
         result on this mesh, every zone takes its flux-weighted average, which a zone of several
         materials needs (a drum's absorber, cut by sector lines)."""
+        from .equivalence import ZoneReference
         regions = np.asarray(regions).reshape(-1)
         if regions.shape != (self.mesh.n_cells,) or regions.dtype.kind not in "iu" or regions.min() < 0:
             raise ValueError(f"regions must be {self.mesh.n_cells} non-negative zone numbers")
@@ -2720,7 +2721,11 @@ class MeshModel(_CoupledModel):
         if not np.array_equal(zones, np.arange(zones.size)):
             raise ValueError("zone numbers must run from 0 without gaps")
         own = self._cellmat[first]
-        if reference is not None:
+        if isinstance(reference, ZoneReference):             # zone by zone already, from any mesh
+            averages = reference.materials
+            if len(averages) != zones.size:
+                raise ValueError(f"the reference has {len(averages)} zones, regions {zones.size}")
+        elif reference is not None:
             averages = reference.homogenize(regions).materials
         elif np.any(own[regions] != self._cellmat):
             raise ValueError("a zone holds more than one material: pass reference=, a result on "
@@ -2822,6 +2827,14 @@ class MeshModel(_CoupledModel):
             res = solver.solve(tol_k=tol_k, tol_source=tol_source, adjoint=True, **solve_kw)
             return _keep(self._wrap_result(res, adjoint=True), solver, keep_solver,
                          solver_kwargs)
+        if self._takes_shift():
+            # upscatter: the framework solver with its Wielandt shift. 3-D HP-MR, 11 groups, 269,040 cells, GH200:
+            # 6 s against 55 s of the lagged solver below (2027-01-02); the same discrete solution
+            from .mesh import MeshDiffusionEigenSolver
+            _check_keywords(solve_kw, MeshDiffusionEigenSolver.solve, "steady()")
+            solver = self._eigen_solver("diffusion", device, solver_kwargs)
+            res = solver.solve(tol_k=tol_k, tol_source=tol_source, **solve_kw)
+            return _keep(self._wrap_result(res), solver, keep_solver, solver_kwargs)
         _check_keywords(solve_kw, UnstructuredDiffusionSolver.solve, "steady()")
         solver = self._forward_solver(device, solver_kwargs)
         res = solver.solve(tol_k=tol_k, tol_source=tol_source, **solve_kw)
@@ -2836,6 +2849,11 @@ class MeshModel(_CoupledModel):
         out.model = self
         out.raw = res
         return _keep(out, solver, keep_solver, solver_kwargs)
+
+    def _takes_shift(self) -> bool:
+        """Whether a forward solve is faster on the framework solver: with upscatter, which its Wielandt shift
+        resolves; without, both take about as long."""
+        return any(m.sigma_s is not None and bool(np.any(np.tril(np.asarray(m.sigma_s), -1))) for m in self._materials)
 
     def _forward_solver(self, device="auto", solver_kwargs=None):
         """The forward diffusion solver of :meth:`steady` (lagged non-orthogonal correction, CG)."""

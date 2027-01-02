@@ -571,28 +571,140 @@ def arc_drum_zones(problem, drums, pitch: float, *, body: int, n_sectors: int = 
     return ArcZones(regions, keys, follow, streaming, [i for i, k in enumerate(keys) if k[3]])
 
 
+_CONSTANTS = ("diffusion", "sigma_a", "nu_sigma_f", "sigma_s", "chi", "total", "kappa_fission")
+
+
+def zones_at(mesh, regions, points):
+    """The zone of every point (N, 2) of a 2-D ``mesh`` whose cells have the zones ``regions``: the zones of a
+    coarse core on the cells of a finer one, from their centroids."""
+    from scipy.spatial import cKDTree
+    coords, points = np.asarray(mesh.coords)[:, :2], np.asarray(points, dtype=float)[:, :2]
+    centre = np.asarray(mesh.centroid)[:, :2]
+    near = cKDTree(centre).query(points, k=min(96, len(centre)))[1]
+    cells = [coords[list(c)] for c in mesh.cells]
+    found = np.full(len(points), -1)
+    for column in near.reshape(len(points), -1).T:
+        for p in np.flatnonzero(found < 0):
+            v = cells[column[p]]
+            side = np.roll(v, -1, axis=0) - v
+            cross = side[:, 0] * (points[p, 1] - v[:, 1]) - side[:, 1] * (points[p, 0] - v[:, 0])
+            if cross.min() >= -1e-9 or cross.max() <= 1e-9:
+                found[p] = column[p]
+    if np.any(found < 0):
+        raise ValueError(f"{np.count_nonzero(found < 0)} points lie in no cell of the mesh")
+    return np.asarray(regions).reshape(-1)[found]
+
+
+@dataclass
+class ZoneReference:
+    """What an SPH-DF fit needs of its reference, zone by zone: takes the place of the reference result in
+    ``coarse.with_zones(regions, reference)`` and ``coarse.sph(reference, regions, boundary_regions=...)``, so that the
+    reference may have a mesh of its own (every pin resolved) or come from several solutions.
+
+    materials : flux-weighted constants per zone;  flux (Z, G) : average flux, for a total production of 1
+    volume (Z,);  current (Z, G) : outward current through the vacuum boundary;  k_eff."""
+    materials: list
+    flux: np.ndarray
+    volume: np.ndarray
+    current: np.ndarray
+    k_eff: float
+
+    @classmethod
+    def of(cls, result, regions) -> "ZoneReference":
+        """From an S_N or 2D/1D ``result`` on a mesh (``keep_solver=True``) and the zone of each of its cells."""
+        if result.solver is None or not result.converged:
+            raise ValueError("a converged result with its solver is needed: steady(..., keep_solver=True)")
+        regions = np.asarray(regions).reshape(-1)
+        hom = result.homogenize(regions)
+        current = np.zeros_like(hom.region_flux)
+        for zone, pair in result.solver.region_partial_currents(result.raw, regions)[1].items():
+            current[zone] = pair[:, 0] - pair[:, 1]
+        made = sum(v * float(np.dot(m.nu_sigma_f, f)) for m, f, v in zip(hom.materials, hom.region_flux, hom.region_volume))
+        return cls(list(hom.materials), hom.region_flux / made, np.asarray(hom.region_volume), current / made, float(result.k_eff))
+
+    @property
+    def balance_k(self) -> float:
+        """Production over absorption and leakage: ``k_eff`` itself for one solution, and the k a fit reproduces."""
+        made = lost = 0.0
+        for m, f, v in zip(self.materials, self.flux, self.volume):
+            made += v * float(np.dot(m.nu_sigma_f, f))
+            lost += v * float(np.dot(m.sigma_a, f))
+        return made / (lost + float(self.current.sum()))
+
+    def refined(self, coarse: "ZoneReference", fine: "ZoneReference", plane, core) -> "ZoneReference":
+        """This 3-D reference with the mesh correction of two 2-D ones, on its own plane mesh (``coarse``) and on a
+        fine one: constants, fluxes and side leakage of every zone times fine / coarse of its plane zone.
+
+        plane (Z,) : the zone of the plane each zone lies in;  core (Z,) : whether it lies within the fuel's height
+        or holds the same materials there (False, such as the reflector over a fuel assembly: unchanged). On the
+        HP-MR with its pins the step from refine 8 to 16 is 1,039 / 918 / 954 pcm of k in 3-D and 1,006 / 885 / 907
+        in 2-D."""
+        plane, core = np.asarray(plane), np.asarray(core, dtype=bool)
+
+        def ratio(a, b):
+            a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+            return np.divide(a, b, out=np.ones_like(a), where=np.abs(b) > 1e-14 * np.abs(b).max(initial=0.0))
+        materials, flux, current = list(self.materials), self.flux.copy(), self.current.copy()
+        for z in np.flatnonzero(core):
+            a, b = fine.materials[plane[z]], coarse.materials[plane[z]]
+            new = {n: np.asarray(getattr(materials[z], n)) * ratio(getattr(a, n), getattr(b, n)) for n in _CONSTANTS
+                   if all(getattr(m, n, None) is not None for m in (a, b, materials[z]))}
+            if "chi" in new and new["chi"].sum() > 0.0:
+                new["chi"] = new["chi"] / new["chi"].sum()
+            materials[z] = materials[z].replace(**new)
+            flux[z] = flux[z] * ratio(fine.flux[plane[z]], coarse.flux[plane[z]])
+            current[z] = current[z] * ratio(fine.current[plane[z]], coarse.current[plane[z]])
+        out = type(self)(materials, flux, self.volume, current, self.k_eff * fine.k_eff / coarse.k_eff)
+        made = sum(v * float(np.dot(m.nu_sigma_f, f)) for m, f, v in zip(out.materials, out.flux, out.volume))
+        out.flux, out.current = out.flux / made, out.current / made
+        return out
+
+    def save(self, path):
+        arrays = {n: np.array([np.asarray(getattr(m, n)) for m in self.materials]) for n in _CONSTANTS
+                  if all(getattr(m, n, None) is not None for m in self.materials)}
+        np.savez_compressed(path, flux=self.flux, volume=self.volume, current=self.current, k_eff=self.k_eff,
+                            names=np.array([m.name for m in self.materials]), **arrays)
+
+    @classmethod
+    def load(cls, path) -> "ZoneReference":
+        from .materials import Material
+        with np.load(path) as d:
+            given = [n for n in _CONSTANTS if n in d]
+            materials = [Material(name=str(name), **{n: d[n][i] for n in given}) for i, name in enumerate(d["names"])]
+            return cls(materials, d["flux"], d["volume"], d["current"], float(d["k_eff"]))
+
+
 class ArcSphTable:
     """SPH or SPH-DF factors of a core meshed along its drum arcs against the drum angle.
 
     From fits at ``angles`` whose zones have the same keys at every angle (``merge`` None or
     "rotation", and the same axial levels): :meth:`add` each ``(angle, zones, result)``, the result
     of ``coarse.sph(...)``. :meth:`at` gives the corrected core at any angle between them,
-    factors linear in angle, every cell keeping its own material, so the cells that the ends
-    of an arc cut stay mixed as they are. Measured on the 2-D HP-MR, 11 groups: 11 pcm and
+    factors linear in angle, every cell keeping its own material. The cells that the ends of an arc
+    cut stay mixed as they are, with a factor of their own (:attr:`CUT_POWER`). Measured on the 2-D HP-MR, 11 groups: 11 pcm and
     0.2 % of an assembly's power halfway through steps of 15 degrees, 17 pcm with 30.
 
     Per angle: ``mu`` (Z, G) factor of a zone's cross sections, ``diffusion`` (Z, G) that of its
     D (another one in a streaming gap), ``gamma`` (Z, G) of its boundary faces (1 inside), and
-    ``wall`` (G,) for the walls of a streaming channel, or None."""
+    ``wall`` (G,) for the walls of a streaming channel, or None.
+
+    ``constants`` of :meth:`add`: zones whose cells take the fitted reference's constants, interpolated too,
+    in place of the core's own material (fuel assemblies whose reference has its pins resolved)."""
+
+    #: HP-MR, 2-D, 11 groups, drums turned from 90 degrees by 1.5, 3, 4.5, 6 and 7.5: S_N 90 205 320 427 528 pcm; the
+    #: table with the square 92 204 334 447 537, with the body's factor in the cut cells 198 271 362 453 537
+    #: (2027-01-02; the last angle cuts no cell)
+    CUT_POWER = 2.0
 
     def __init__(self):
-        self.keys, self._rows = None, {}
+        self.keys, self._rows, self._own = None, {}, {}
 
     @property
     def angles(self) -> list:
         return sorted(self._rows)
 
-    def add(self, angle, zones: ArcZones, result) -> "ArcSphTable":
+    def add(self, angle, zones: ArcZones, result, constants=None) -> "ArcSphTable":
+        """``constants`` : {zone: Material}, the same zones at every angle."""
         if not result.converged:
             raise ValueError(f"the fit at {angle:g} degrees did not converge (residual {result.residual:.1e})")
         if self.keys is None:
@@ -606,12 +718,46 @@ class ArcSphTable:
         spread = mu if result.diffusion_factors is None else np.asarray(result.diffusion_factors, dtype=float)
         cavity = getattr(result.model, "cavity", None)
         wall = None if cavity is None else cavity.wall_factors
+        constants = constants or {}
+        if self._own and sorted(constants) != sorted(next(iter(self._own.values()))):
+            raise ValueError("constants= must name the same zones at every angle")
+        if self._rows and bool(self._own) != bool(constants):
+            raise ValueError("constants= at every angle or at none")
+        if constants:
+            self._own[float(angle)] = dict(constants)
         self._rows[float(angle)] = (mu, spread, gamma, wall)
         return self
+
+    def join(self, other: "ArcSphTable") -> "ArcSphTable":
+        """Take the angles of another table of the same zones."""
+        if self.keys is not None and (self.keys != other.keys or bool(self._own) != bool(other._own)):
+            raise ValueError("the tables have other zones")
+        self.keys = other.keys
+        self._rows.update(other._rows)
+        self._own.update(other._own)
+        return self
+
+    def _constants(self, angle) -> dict:
+        """{zone: Material} at ``angle``, linear between the table's."""
+        if not self._own:
+            return {}
+        low, high, w = self._between(angle)
+        out = {}
+        for zone, a in self._own[low].items():
+            b = self._own[high][zone]
+            out[zone] = a.replace(**{n: (1.0 - w) * np.asarray(getattr(a, n)) + w * np.asarray(getattr(b, n))
+                                     for n in _CONSTANTS if getattr(a, n, None) is not None})
+        return out
 
     def save(self, path):
         rows = [self._rows[a] for a in self.angles]
         walls = {} if rows[0][3] is None else {"wall": np.array([r[3] for r in rows])}
+        if self._own:
+            zones = sorted(self._own[self.angles[0]])
+            walls["own"] = np.array(zones)
+            for n in _CONSTANTS:
+                if all(getattr(self._own[a][z], n, None) is not None for a in self.angles for z in zones):
+                    walls["own_" + n] = np.array([[np.asarray(getattr(self._own[a][z], n)) for z in zones] for a in self.angles])
         np.savez_compressed(path, keys=np.array(self.keys), angles=self.angles, mu=np.array([r[0] for r in rows]),
                             diffusion=np.array([r[1] for r in rows]), gamma=np.array([r[2] for r in rows]), **walls)
 
@@ -623,18 +769,28 @@ class ArcSphTable:
             walls = d["wall"] if "wall" in d else [None] * len(d["angles"])
             out._rows = {float(a): (m, f, g, w) for a, m, f, g, w in
                          zip(d["angles"], d["mu"], d["diffusion"], d["gamma"], walls)}
+            if "own" in d:
+                from .materials import Material
+                given = [n for n in _CONSTANTS if "own_" + n in d]
+                arrays = {n: d["own_" + n] for n in given}
+                out._own = {float(a): {int(z): Material(name=f"zone {z}", **{n: arrays[n][i, j] for n in given})
+                                       for j, z in enumerate(d["own"])} for i, a in enumerate(d["angles"])}
         return out
 
     def factors(self, angle):
         """(mu, diffusion, gamma, wall) at ``angle``, which must lie within the table."""
+        low, high, w = self._between(angle)
+        return tuple(None if a is None else (1.0 - w) * np.asarray(a) + w * np.asarray(b)
+                     for a, b in zip(self._rows[low], self._rows[high]))
+
+    def _between(self, angle):
+        """The table's angles around ``angle`` and the weight of the upper one."""
         known, angle = self.angles, float(angle)
         if not known or not known[0] - 1e-9 <= angle <= known[-1] + 1e-9:
             raise ValueError(f"{angle:g} degrees is outside the table ({known})")
         i = min(max(int(np.searchsorted(known, angle, side="right")) - 1, 0), max(len(known) - 2, 0))
         low, high = known[i], known[min(i + 1, len(known) - 1)]
-        w = 0.0 if high == low else min(max((angle - low) / (high - low), 0.0), 1.0)
-        return tuple(None if a is None else (1.0 - w) * np.asarray(a) + w * np.asarray(b)
-                     for a, b in zip(self._rows[low], self._rows[high]))
+        return low, high, 0.0 if high == low else min(max((angle - low) / (high - low), 0.0), 1.0)
 
     def _pairs(self, zones, cells, per_zone):
         """Index of the corrected material of every cell: ``per_zone`` slots a zone, in the order of its materials."""
@@ -653,11 +809,23 @@ class ArcSphTable:
         if list(zones.keys) != self.keys:
             raise ValueError("these zones are not those of the table")
         mu, spread, gamma, _ = self.factors(angle)
+        constants = self._constants(angle)
         pairs, slot, cell = self._pairs(zones, problem.cell_material, per_zone)
         out = [None] * (len(self.keys) * per_zone)
+        share = getattr(problem, "absorber_share", None) or {}
+        dark = {}
+        if share:
+            absorber = problem.drums[0]["absorber_id"]
+            dark = {(k[0], *k[4:]): i for i, k in enumerate(self.keys) if k[1] == absorber}
         for (zone, own), s in zip(pairs, slot):
-            m = problem.materials[own]
-            out[s] = _scale_material(m, mu[zone]).replace(diffusion=np.asarray(m.diffusion) * spread[zone])
+            m, f, d = constants.get(int(zone), problem.materials[own]), mu[zone], spread[zone]
+            if own in share:
+                # a cell that an end of the arc cuts, in a zone of the drum's body: its factor goes from the body's
+                # to the absorber's (2 to 3 in the lower groups) with the square of the absorber's share
+                key, w = self.keys[zone], share[own] ** self.CUT_POWER
+                at = dark[(key[0], *key[4:])]
+                f, d = (1.0 - w) * f + w * mu[at], (1.0 - w) * d + w * spread[at]
+            out[s] = _scale_material(m, f).replace(diffusion=np.asarray(m.diffusion) * d)
         for zone in range(len(self.keys)):                    # unused slots repeat the zone's first
             row = out[zone * per_zone:(zone + 1) * per_zone]
             out[zone * per_zone:(zone + 1) * per_zone] = [row[0] if m is None else m for m in row]

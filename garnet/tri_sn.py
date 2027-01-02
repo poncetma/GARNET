@@ -2207,7 +2207,10 @@ class TriSNTransportSolver:
             self._sync_before_capture()
             try:
                 stream = xp.cuda.Stream(non_blocking=True)
-                with stream:
+                # a pool that lives with the graph: the default one frees its scratch blocks where memory runs
+                # short, and the replay then reads freed memory (garnet._mesh_sweep, 2027-01-02)
+                pool = xp.cuda.MemoryPool()
+                with xp.cuda.using_allocator(pool.malloc), stream:
                     # Warm-up: run once so the memory pool caches every scratch
                     # block and the kernels are compiled. Allocating from the
                     # pool (cudaMalloc) is illegal *during* capture, so the pool
@@ -2218,6 +2221,7 @@ class TriSNTransportSolver:
                     self._run_levels(g, iface)
                     graph = stream.end_capture()
                 self._graphs[key] = graph
+                self.__dict__.setdefault("_graph_pools", []).append(pool)
                 self.graphs_active = True
             except Exception as e:               # capture unsupported/failed
                 try:

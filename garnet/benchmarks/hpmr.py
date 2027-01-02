@@ -566,12 +566,12 @@ def hpmr_layer_heights(layers) -> np.ndarray:
 
 
 def _extruded_mesh_problem(plane: HpmrMeshProblem, layers, materials: list,
-                           geometry: str = DEFAULT_GEOMETRY, mesh=None) -> HpmrMeshProblem:
+                           geometry: str = DEFAULT_GEOMETRY, mesh=None, ends=None) -> HpmrMeshProblem:
     """The 2-D core ``plane`` in the ``layers`` of :func:`hpmr_layer_heights` over 200 cm, as :func:`_extruded_problem`:
     160 cm of fuel between 20 cm reflectors, drums and their arcs over the full height, vacuum
     outside. ``plane`` was built with the 3-D list ``materials``; the published core gets the
     axial diffusion limits of :func:`hpmr_axial_diffusion_limit`. ``mesh``: the extruded mesh, if
-    it is there already.
+    it is there already. ``ends``: the cells' materials below and above the fuel, where ``plane`` has pins.
     """
     from dataclasses import replace as replaced
 
@@ -589,9 +589,12 @@ def _extruded_mesh_problem(plane: HpmrMeshProblem, layers, materials: list,
     upper = middle > TOTAL_HEIGHT - AXIAL_REFLECTOR_HEIGHT
     limit = None
     if published:
-        cells[np.ix_(lower, fuel)] = AXIAL_REFLECTOR
-        cells[np.ix_(upper, fuel)] = UPPER_REFLECTOR
-        slot[UPPER_REFLECTOR] = AXIAL_REFLECTOR
+        if ends is None:
+            cells[np.ix_(lower, fuel)] = AXIAL_REFLECTOR
+            cells[np.ix_(upper, fuel)] = UPPER_REFLECTOR
+            slot[UPPER_REFLECTOR] = AXIAL_REFLECTOR
+        else:
+            cells[lower], cells[upper] = ends
         rims = [] if plane.drum_rims is None else list(plane.drum_rims.outside_share)
         centre = (stands_for == CENTRAL) & (np.hypot(*plane.mesh.centroid.T) < PITCH / math.sqrt(3.0))
         around = ((stands_for == CENTRAL) | np.isin(plane.cell_material, rims)) & ~centre
@@ -611,6 +614,35 @@ def _extruded_mesh_problem(plane: HpmrMeshProblem, layers, materials: list,
                     cell_material=cells.ravel(), mix_material=tile(plane.mix_material),
                     mix_weight=tile(plane.mix_weight), parent=tile(plane.parent), material_slot=slot,
                     axial_diffusion_limit=limit, layers=layers)
+
+
+def _stacked_pins(plane, stacked, layers, geometry, mesh, options) -> HpmrMeshProblem:
+    """The pin-resolved core on the mesh along the drum arcs, in layers: ``plane`` is the 2-D core on its raster,
+    ``stacked`` the same in ten layers, whose first and last hold the reflectors (heat pipes above the fuel)."""
+    from dataclasses import replace as replaced
+    if not _is_published(geometry):
+        raise ValueError("pins on the arc mesh in 3-D are for the published geometry")
+    if stacked.raster.material_map.shape != plane.raster.material_map.shape:
+        raise ValueError("the two cores differ")
+    flat = [_conforming_problem(core=replaced(plane, materials=stacked.materials, material_slot=stacked.material_slot,
+                                              material_map=stacked.material_map[..., k]), geometry=geometry, **options)
+            for k in (0, 5, 9)]
+    below, middle, above = flat
+    if not len(below.materials) == len(middle.materials) == len(above.materials):
+        raise RuntimeError("the planes have different material lists")
+    out = _extruded_mesh_problem(middle, layers, middle.materials, geometry, mesh,
+                                 ends=(below.cell_material, above.cell_material))
+    share = stacked.pipe_share or {}
+    from .hpmr_assembly import GRAPHITE, HEATPIPE
+    D, offset = np.array([m.diffusion for m in out.materials], dtype=float), len(MATERIAL_NAMES)
+    empty = D[offset + HEATPIPE]
+    held = np.minimum(np.maximum(PIPE_AXIAL_LIMIT, D[offset + GRAPHITE]), empty)
+    for material, part in share.items():
+        at = out.cell_material == material
+        if at.any():
+            out.axial_diffusion_limit[:, at] = (
+                1.0 / (1.0 / D[material] + part * (1.0 / held - 1.0 / empty)))[:, None]
+    return out
 
 
 def hpmr_drum_specs(drum_angle_deg, geometry: str = DEFAULT_GEOMETRY) -> list:

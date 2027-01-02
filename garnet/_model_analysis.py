@@ -9,6 +9,7 @@ state of the solve itself (S_N effective kinetics: ``keep_solver=True``).
 
 from __future__ import annotations
 
+import functools
 import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -347,6 +348,14 @@ def _sph_problem(coarse, reference, reference_regions):
     (homogenize and region_flux need every region on an active cell) and the
     homogenized constants, the coarse material's own where it is no region.
     """
+    from .equivalence import ZoneReference
+    if isinstance(reference, ZoneReference):
+        regions = np.asarray(coarse.material_map).reshape(-1)
+        zones = np.unique(regions)
+        if len(reference.materials) != len(coarse.materials) or not np.array_equal(zones, np.arange(len(reference.materials))):
+            raise ValueError("the coarse model needs one material per zone of the reference: with_zones(regions, reference)")
+        volume = np.bincount(regions, weights=np.asarray(coarse.grid.cell_volume).reshape(-1) * np.ones(regions.size))
+        return zones, regions, list(reference.materials), np.asarray(reference.flux), volume
     _forward_only(reference, "an SPH reference")
     _require_converged_reference(reference)
     shape = tuple(coarse.grid.shape)
@@ -563,8 +572,11 @@ def _walled_by(model, coarse, materials, region_flux):
 def _reference_boundary_current(reference, regions, boundary):
     """(B, G) outgoing current of ``reference`` through the vacuum boundary of
     each region in ``boundary``, in the normalization of ``reference.flux``."""
+    from .equivalence import ZoneReference
     from .model import MeshModel, TriReactor
     from .tri import TriDiffusionEigenSolver, tri_boundary_leakage
+    if isinstance(reference, ZoneReference):
+        return np.array([reference.current[b] for b in boundary])
     model = reference.model
     mesh = isinstance(model, MeshModel)
     if not mesh and (not isinstance(model, TriReactor) or model.is_3d):
@@ -653,7 +665,8 @@ def sph_df(coarse, reference, reference_regions, boundary_regions, method="diffu
 
     def solve_mesh(materials, gamma):
         model = _walled_by(coarse.with_materials(list(materials)), coarse, base, ref_flux)
-        solver = model._forward_solver(device, {"bcf": bcf_field(gamma)})
+        make = model._forward_solver if not model._takes_shift() else functools.partial(model._eigen_solver, "diffusion")
+        solver = make(device, {"bcf": bcf_field(gamma)})
         raw = solver.solve(tol_k=tol_k, tol_source=tol_source, **last)      # warm start
         result = model._wrap_result(raw)
         last.update(initial_flux=result.flux, k_guess=raw.k_eff)
