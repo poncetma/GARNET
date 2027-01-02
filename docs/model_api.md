@@ -602,17 +602,18 @@ and the result power/material edits follow the Cartesian API.
 
 `MeshModel` runs diffusion and SP_N/SDP_N (`method="sp1"`..`"sp7"`,
 `"sdp1"`..`"sdp3"`): `steady()` (with `adjoint=True` too) and
-`transient()`, with one boundary law on every boundary face. It has the
-entry points of the other models, so `hasattr(mm, "stepper")` is true, but
-these raise `garnet.Unsupported` with the registry's reason: `stepper`,
-`configure_thermal`, `coupled_steady`, `coupled_transient`,
-`reactivity_worth`, `sph` and `noise`; hybrid S_N and a per-face
-`set_boundary` likewise. On a 2-D mesh, or a 3-D one of whole layers,
+`transient()`, quasi-static runs included, with one boundary law on every
+boundary face; `stepper()`, `configure_thermal`, `coupled_steady`,
+`coupled_transient`, `reactivity_worth` and a result's `effective_kinetics`
+as on the other models. It has all their entry points, so
+`hasattr(mm, "sph")` is true, but these raise `garnet.Unsupported` with the
+registry's reason: `sph`, `noise`, `state_at`, quasi-static S_N, hybrid S_N
+and a per-face `set_boundary`. On a 2-D mesh, or a 3-D one of whole layers,
 `steady(method="sn", transport=SN(scheme="scb"))` runs S_N on the CPU or the GPU
 (`adjoint=True` and `transient` too), see
 [mesh S_N](mesh_solvers.md#mesh-s_n); in 3-D also `"sn-2d1d"`. Ask the
 registry instead of `hasattr`: `garnet.capability(mm, "diffusion",
-"stepper").supported` is `False`. The full list is the
+"sph").supported` is `False`. The full list is the
 [MeshModel table](_generated/capabilities.md#meshmodel). Face discontinuity
 factors are a solver-level API on
 `MeshGrid`; see [mesh_solvers.md](mesh_solvers.md).
@@ -999,8 +1000,7 @@ any transient that turns the drums.
 The refined band is a mesh for one set of drum angles, and the model-level
 drum workflows do not use it: `drum_worth`, `critical_angle`, `transient`
 and `stepper` of a `HexLattice`/`TriReactor` run on the raster of `build()`,
-so for them take refine ≥ 12 everywhere. A `MeshModel` has no `state_at`,
-stepper or thermal coupling, and `build_mesh` is 2-D and vacuum-bounded. On
+so for them take refine ≥ 12 everywhere. A `MeshModel` has no `state_at`, and `build_mesh` is 2-D and vacuum-bounded. On
 the band a worth curve takes one `build_mesh(...).to_model().steady()` per
 angle, and a drum transient a time-dependent volume mix: the low-level
 `TransientSolver` route [below](#drum-transients-with-tabulated-sph-df-on-the-drum-band-mesh)
@@ -1567,8 +1567,7 @@ holds the best factors found, for diagnosis.
 
 `model.stepper(t_end, dt, materials_at=..., method=...)` is `transient()` as
 a checkpointable, step-wise solver for every transient method (diffusion,
-SP_N/SDP_N with `sdp1`, S_N, `sn-2d1d`; not `hybrid-sn`, and
-`MeshModel.stepper` raises): `advance(width)`, `save_state()` /
+SP_N/SDP_N with `sdp1`, S_N, `sn-2d1d`; not `hybrid-sn`): `advance(width)`, `save_state()` /
 `restore_state()`, `state_to_bytes()` / `state_from_bytes()` (a restart into
 a fresh stepper), `restart()` before the step leaving a discontinuity,
 `result()`. Every stepper takes the schemes of `time=TimeControl(...)` and
@@ -1654,8 +1653,8 @@ except garnet.Unsupported as refusal:
 and returns the cell (`status`, `reason`, `docs`, `supported`);
 `garnet.capabilities.require` raises `Unsupported` on a `"no"` cell and
 returns the cell otherwise. Ask the registry rather than `hasattr`:
-`MeshModel`, for one, has the `stepper`, thermal-coupling and analysis
-entry points of the other models, and they raise. The
+`MeshModel`, for one, has the `sph` and `noise` entry points of the other
+models, and they raise. The
 [capability tables](_generated/capabilities.md) are generated from the
 registry by `tools/capability_tables.py` (one table per model kind, the
 reasons as notes, and what the matrix test runs per feature), and

@@ -1016,9 +1016,8 @@ def _coupled_quasistatic(
     amplitude = 1.0
     precursors = equilibrium_precursors(parameters, amplitude)
 
-    metric = getattr(ctx.grid, "cylindrical_metrics", lambda: None)()
-    volume_weight = (None if metric is None
-                     else xp.asarray(metric[0], dtype=ctx.dtype))
+    from .transient import _volume_weights
+    volume_weight = _volume_weights(ctx.grid, xp, ctx.dtype)      # r-z and meshes
 
     def normalized_neutron_shape(solver, flux):
         # a transport family may carry a shape object (garnet._qs_shapes.SNShape)
@@ -1092,7 +1091,7 @@ def _coupled_quasistatic(
             active=ctx.active, mask_bc=ctx.mask_bc,
             mix_material=ctx.mix_material, mix_weight=ctx.mix_weight,
             group_operator=ctx.group_operator, eig_solver=ctx.solver_cls,
-            device=ctx.device, dtype=ctx.dtype,
+            device=ctx.device, dtype=ctx.dtype, linear_solver=ctx.linear_solver,
             precond_degree=iqs_precond_degree,
             xs_update_at=local_feedback, **ctx.limit_kwargs)
         options = {}

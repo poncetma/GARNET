@@ -36,6 +36,7 @@ from .backend import asnumpy, device_name, get_backend, synchronize
 from .blend import MaterialBlend
 from .grid import Grid
 from .linalg import get_linear_solver, neumann_preconditioner
+from .mesh import MeshGrid, MeshGroupOperator
 from .stencil import BC_REFLECTIVE, BC_ZERO_FLUX, GroupOperator, face_alpha, normalize_bc
 from .tri import TriGrid, TriGroupOperator
 
@@ -154,24 +155,52 @@ def _thermal_bc(spec):
     return alpha
 
 
+def _mesh_surfaces(grid, bc, mask_bc):
+    """One law per boundary face of a MeshGrid: ``bc``'s z pair on the horizontal faces of
+    a 3-D mesh, ``mask_bc`` on the others, as the two laws of a TriGrid."""
+    lower, upper = normalize_bc(bc)[2]
+    faces = len(grid.mesh.bfaces)
+    if isinstance(mask_bc, (tuple, list)):
+        if len(mask_bc) != faces or normalize_bc(bc) != normalize_bc(BC_REFLECTIVE):
+            raise ValueError(f"a mask_bc per face of a mesh needs one law for each of its {faces} "
+                             "boundary faces (mesh.bfaces order), and no bc beside it")
+        return list(mask_bc)
+    laws = [mask_bc] * faces
+    if grid.centroid.shape[1] != 3:
+        if normalize_bc(bc) != normalize_bc(BC_REFLECTIVE):
+            raise ValueError("a 2-D mesh loses heat through its sides only: give mask_bc "
+                             "(thermal_mask_bc), not bc")
+        return laws
+    normal = grid.mesh.bface_normal
+    if normal is None:
+        raise ValueError("conduction on a 3-D mesh needs its face normals (an assembled Mesh)")
+    for i, n in enumerate(np.asarray(normal, float).reshape(faces, 3)):
+        if abs(n[2]) > 1.0 - 1e-9:
+            laws[i] = upper if n[2] > 0.0 else lower
+    return laws
+
+
 class ConductionSolver:
     """Steady conduction on the neutronics mesh.
 
-    grid              : ``Grid`` (Cartesian or cylindrical r-z) or ``TriGrid``;
-                        any other grid (a ``MeshGrid``, a ``HexGrid``) is
+    grid              : ``Grid`` (Cartesian or cylindrical r-z), ``TriGrid`` or
+                        :class:`~garnet.mesh.MeshGrid`; any other grid is
                         refused, as is an ``op_cls`` that is not the grid's
-                        own operator (``GroupOperator`` / ``TriGroupOperator``
-                        or a subclass). A ``MeshGroupOperator`` already carries
-                        the cell volume as its ``rhs_weight``, so the
-                        ``cell_volume`` and energy balance here would count it
-                        twice; mesh conduction is not implemented yet.
+                        own operator (``GroupOperator`` / ``TriGroupOperator`` /
+                        ``MeshGroupOperator`` or a subclass). On a mesh the
+                        non-orthogonal correction is the neutronics' (the grid's),
+                        and GMRES replaces the default CG where it makes the
+                        operator nonsymmetric.
     thermal_materials : list of :class:`ThermalMaterial`, indexed by
                         ``material_map`` -- the SAME map the neutronics uses.
     bc                : outer box faces. Thermal names ('adiabatic',
                         'isothermal') or a numeric heat-transfer coefficient,
                         per-face like the neutronics bc. NOTE a ``TriGrid``
                         reads this for its z faces only; the in-plane core
-                        surface is governed by ``mask_bc``.
+                        surface is governed by ``mask_bc``. So does a mesh: ``bc``
+                        for the horizontal faces of a 3-D one, ``mask_bc`` for the
+                        others (a 2-D mesh refuses a ``bc`` other than adiabatic), or a
+                        list with one law per boundary face in ``mask_bc``.
     mask_bc           : the law on faces where an active cell meets an excised
                         one -- the real core surface for a body-fitted mesh.
     ambient_temperature : T_inf, K, seen by every Robin surface.
@@ -191,22 +220,24 @@ class ConductionSolver:
                  bc="adiabatic", active=None, mask_bc="adiabatic",
                  ambient_temperature=300.0, mix_material=None, mix_weight=None,
                  op_cls=None, device="auto", dtype=np.float64,
-                 linear_solver="cg", time_step=None, precond_degree=0):
+                 linear_solver=None, time_step=None, precond_degree=0):
         # The volume convention below (grid.cell_volume times the operator's
-        # rhs_weight, plus the r-z 2 pi / dy) holds for the structured
-        # stencils only. A MeshGrid's operator already weights rows by the
-        # cell volume, so it built here with a SQUARED cell volume (1e4 for
-        # 100 cm^2 cells) and wrong watts; a mismatched op_cls failed later on
-        # a missing attribute.
+        # rhs_weight, plus the r-z 2 pi / dy) is the structured stencils'. A
+        # MeshGrid's operator already weights rows by the cell volume: there the
+        # bare volume is 1 (``_bare_volume``).
         if isinstance(grid, TriGrid):
             native_op = TriGroupOperator
         elif isinstance(grid, Grid):
             native_op = GroupOperator
+        elif isinstance(grid, MeshGrid):
+            native_op = MeshGroupOperator
         else:
             raise TypeError(
-                f"ConductionSolver supports a Grid (Cartesian or r-z) or a "
-                f"TriGrid, not a {type(grid).__name__}: conduction on that "
-                f"grid is not implemented")
+                f"ConductionSolver supports a Grid (Cartesian or r-z), a "
+                f"TriGrid or a MeshGrid, not a {type(grid).__name__}: conduction "
+                f"on that grid is not implemented")
+        mesh = native_op is MeshGroupOperator
+        self._bare_volume = 1.0 if mesh else grid.cell_volume
         if op_cls is None:
             op_cls = native_op
         elif not (isinstance(op_cls, type) and issubclass(op_cls, native_op)):
@@ -219,7 +250,6 @@ class ConductionSolver:
         self.device = device_name(xp)
         self.dtype = np.dtype(dtype)
         self.ambient_temperature = float(ambient_temperature)
-        self._linsolve = get_linear_solver(linear_solver)
         self.precond_degree = int(precond_degree)
         if self.precond_degree < 0:
             raise ValueError("precond_degree must be non-negative")
@@ -277,8 +307,17 @@ class ConductionSolver:
 
         bc = _thermal_bc(bc)
         mask_bc = _thermal_bc(mask_bc)
+        if mesh:
+            bc, mask_bc = _mesh_surfaces(grid, bc, mask_bc), None
         self.op = op_cls(xp, grid, k, removal, bc=bc, active=self.active,
                          mask_bc=mask_bc)
+        nonsymmetric = mesh and not self.op.symmetric
+        if linear_solver is None:
+            linear_solver = "gmres" if nonsymmetric else "cg"
+        elif nonsymmetric and linear_solver == "cg":
+            raise ValueError("CG cannot solve conduction with the non-orthogonal correction; use "
+                             "gmres or bicgstab, or a MeshGrid without the correction")
+        self._linsolve = get_linear_solver(linear_solver)
         self._precond = neumann_preconditioner(
             self.op.apply, self.op.inv_diag, self.precond_degree)
         # Discontinuity factors make the two sides of a face carry different
@@ -346,12 +385,12 @@ class ConductionSolver:
     def cell_volume(self):
         """True per-cell volume in cm^3.
 
-        Scalar on Cartesian and triangular meshes; on r-z it is the annulus
+        Scalar on Cartesian and triangular grids, per cell on a mesh; on r-z it is the annulus
         ``2 pi r dr dz``, per cell. Pass this to
         :func:`garnet.power.power_density` so the rated wattage is divided by a
         physical volume.
         """
-        return self.grid.cell_volume * self._rhs_weight * self._physical_volume_scale
+        return self._bare_volume * self._rhs_weight * self._physical_volume_scale
 
     def step(self, power_density, temperature, rtol=1e-12, maxiter=20000,
              check_every=1, diagnostics=True,
@@ -444,13 +483,20 @@ class ConductionSolver:
         xp = self.xp
         T = xp.asarray(temperature, dtype=self.dtype)
         q = xp.asarray(power_density, dtype=self.dtype)
-        dV = self.grid.cell_volume * self._physical_volume_scale
+        dV = self._bare_volume * self._physical_volume_scale
         vol = dV * self._rhs_weight
         source = float(xp.sum(vol * q))
         sink = float(xp.sum(vol * (self.h * T - self.h_t_sink)))
         # _boundary_leakage already carries the operator's metric weight, so it
         # pairs with the bare cell volume.
-        leak = float(xp.sum(dV * self._boundary_leakage * (T - self.ambient_temperature)))
+        excess = T - self.ambient_temperature
+        if getattr(self.op, "symmetric", True):
+            leak = float(xp.sum(dV * self._boundary_leakage * excess))
+        else:
+            # the non-orthogonal correction: a face's loss depends on the neighbours too, and
+            # the sum over the rows still leaves the surface terms alone
+            leak = float(xp.sum(dV * (self.op.apply(excess)
+                                      - self._removal * self._rhs_weight * excess)))
         # Transient: what did not leave went into raising the temperature.
         storage = 0.0
         if previous is not None and self.time_step is not None:

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .backend import asnumpy
 from .capabilities import Unsupported, refuse
 
 
@@ -158,7 +159,10 @@ def _check_pair(forward, adjoint, model):
 
 def _boundary_key(model):
     """Everything that fixes the boundary of a model's problem."""
+    from .model import MeshModel
     from .stencil import normalize_bc, normalize_tri_bc
+    if isinstance(model, MeshModel):
+        return model.grid.boundary_conditions
     if hasattr(model, "mask_bc"):                       # TriReactor: its law may be "periodic"
         return (normalize_tri_bc(model.bc), model.mask_bc, model.active.tobytes())
     return normalize_bc(model._full_bc())
@@ -167,7 +171,8 @@ def _boundary_key(model):
 def _same_problem_shape(model, other):
     if type(other) is not type(model):
         raise TypeError(f"the perturbed model must be a {type(model).__name__}")
-    if other.grid != model.grid:
+    if getattr(model, "mesh", None) is not getattr(other, "mesh", None) or (
+            getattr(model, "mesh", None) is None and other.grid != model.grid):
         raise ValueError("the perturbed model must be on the same grid")
     if _boundary_key(model) != _boundary_key(other):
         raise ValueError("the perturbed model must keep the boundary conditions")
@@ -234,7 +239,10 @@ def effective_kinetics(forward, adjoint, kinetics=None):
     # the operator of the solves, their options included (review 2.2)
     solver = model._eigen_solver("diffusion", _device_of(forward.raw),
                                  _solve_options(forward) or None)
-    return project_effective_kinetics(solver, forward.raw, adjoint.raw, kinetics)
+    # the fluxes with k: the forward solver of a mesh returns no solver.Result, and its flux on
+    # the host where the adjoint's is on the device
+    flux, importance = (solver.xp.asarray(asnumpy(r.raw.flux)) for r in (forward, adjoint))
+    return project_effective_kinetics(solver, flux, importance, kinetics, k0=forward.k_eff)
 
 
 def _forward_only(result, what):
@@ -414,8 +422,11 @@ def _exposed_regions(coarse):
     operator's own boundary term (:func:`garnet.tri.tri_boundary_leakage` at
     unit flux). ``None`` where it does not apply: not a 2-D TriReactor, or a
     periodic lattice (no boundary leakage on wrap faces)."""
-    from .model import TriReactor
+    from .model import MeshModel, TriReactor
     from .tri import tri_boundary_leakage
+    if isinstance(coarse, MeshModel):
+        grid = coarse.grid
+        return np.unique(coarse.material_map[grid.boundary_owner[grid.boundary_alpha > 0.0]]).tolist()
     if not isinstance(coarse, TriReactor) or coarse.is_3d:
         return None
     solver = coarse._eigen_solver("diffusion", "cpu", None)
@@ -434,16 +445,22 @@ def _default_boundary_regions(coarse, reference):
     boundary regions -- returned here -- and ``None`` (plain SPH,
     normalization="none" with k_ref the reference k) everywhere else,
     including references SPH-DF cannot read boundary currents from."""
-    from .model import TriReactor
+    from .model import MeshModel, TriReactor
+    if isinstance(coarse, MeshModel) and coarse.mesh.centroid.shape[1] == 3:
+        # every zone that reaches an end face needs an inner and an outer part, which a
+        # 3-D core's zones seldom have: SPH-DF then has no solution
+        return None
     exposed = _exposed_regions(coarse)
     if not exposed:
         return None
     model = reference.model
-    if not isinstance(model, TriReactor) or model.is_3d:
+    if isinstance(coarse, MeshModel) != isinstance(model, MeshModel):
+        return None
+    if not isinstance(model, MeshModel) and (not isinstance(model, TriReactor) or model.is_3d):
         return None
     if reference.method == "sn" and reference.solver is None:
-        raise ValueError("the default SPH on a 2-D TriReactor with a vacuum or albedo edge is "
-                         "SPH-DF, which reads the boundary currents of an S_N reference from "
+        raise ValueError("the default SPH on a 2-D TriReactor or a MeshModel with a vacuum or albedo "
+                         "edge is SPH-DF, which reads the boundary currents of an S_N reference from "
                          "its solver: solve it with steady('sn', keep_solver=True), or choose "
                          "plain SPH with normalization='none' (k_ref = the reference k) or "
                          "'flux-volume'")
@@ -472,7 +489,7 @@ def sph(coarse, reference, reference_regions, method="diffusion", device="auto",
     with a vacuum edge: no correction -103 pcm, flux-volume SPH +237 pcm,
     SPH-DF 0.0000 pcm):
 
-    * a 2-D TriReactor whose edge leaks (vacuum or albedo) -- SPH-DF
+    * a 2-D TriReactor or MeshModel whose edge leaks (vacuum or albedo) -- SPH-DF
       (:func:`sph_df`), the boundary regions being the regions that own an
       exposed face; it needs a diffusion reference or an S_N one solved with
       ``keep_solver=True``;
@@ -509,9 +526,14 @@ def sph(coarse, reference, reference_regions, method="diffusion", device="auto",
     filled, regions, materials, ref_flux, volume = _sph_problem(coarse, reference,
                                                                 reference_regions)
 
+    from .model import MeshModel
+    last = dict(initial_flux=None, k_guess=1.0) if isinstance(coarse, MeshModel) else {}
+
     def solve(materials):
         r = coarse.with_materials(list(materials)).steady(method, device, tol_k=tol_k,
-                                                          tol_source=tol_source)
+                                                          tol_source=tol_source, **last)
+        if last:                                                          # warm start
+            last.update(initial_flux=r.flux, k_guess=r.k_eff)
         flux = np.zeros(ref_flux.shape)
         flux[filled] = region_flux(r, regions)
         return flux, r.k_eff
@@ -526,11 +548,12 @@ def sph(coarse, reference, reference_regions, method="diffusion", device="auto",
 def _reference_boundary_current(reference, regions, boundary):
     """(B, G) outgoing current of ``reference`` through the vacuum boundary of
     each region in ``boundary``, in the normalization of ``reference.flux``."""
-    from .model import TriReactor
+    from .model import MeshModel, TriReactor
     from .tri import TriDiffusionEigenSolver, tri_boundary_leakage
     model = reference.model
-    if not isinstance(model, TriReactor) or model.is_3d:
-        raise Unsupported("SPH-DF boundary currents need a 2-D TriReactor reference")
+    mesh = isinstance(model, MeshModel)
+    if not mesh and (not isinstance(model, TriReactor) or model.is_3d):
+        raise Unsupported("SPH-DF boundary currents need a 2-D TriReactor or a MeshModel reference")
     regions = np.asarray(regions).reshape(model.grid.shape)
     if reference.method == "sn":
         if reference.solver is None:
@@ -542,6 +565,12 @@ def _reference_boundary_current(reference, regions, boundary):
     if reference.method != "diffusion":
         raise Unsupported("SPH-DF boundary currents are available for diffusion and S_N "
                           f"references, not {reference.method!r}")
+    if mesh:
+        solved = model.with_materials(list(reference._materials))
+        solver = solved._forward_solver("cpu", _solve_options(reference) or None)
+        count = int(regions.max()) + 1
+        return np.array([solver.boundary_leakage(g, reference.flux[g], regions, count)[boundary]
+                         for g in range(reference.n_groups)]).T
     # the operators of the solved state (the result's frozen copies, its
     # solver_kwargs: a bcf or df reference leaks through its own boundary
     # law, review 2.2), not of a model edited since
@@ -561,7 +590,7 @@ def _reference_boundary_current(reference, regions, boundary):
 def sph_df(coarse, reference, reference_regions, boundary_regions, method="diffusion",
            device="auto", tol_k=1e-9, tol_source=1e-8, **options):
     """SPH factors plus boundary discontinuity factors (Laboure et al. 2019,
-    :func:`garnet.sph.sph_bcf_correct`) for a 2-D TriReactor coarse model.
+    :func:`garnet.sph.sph_bcf_correct`) for a 2-D TriReactor or a MeshModel coarse model.
     Regions as in :func:`sph` (a material that fills no active cell is none);
     ``boundary_regions`` are coarse material indices. Factors that miss the
     tolerance raise a RuntimeWarning and ``out.model`` raises
@@ -569,12 +598,13 @@ def sph_df(coarse, reference, reference_regions, boundary_regions, method="diffu
     factors only; ``out.model`` carries them (``out.solver_kwargs`` records
     them as ``{"bcf": out.bcf_field}``), so ``out.model.steady()`` applies
     them."""
-    from .model import TriReactor
+    from .model import MeshModel, TriReactor
     from .sph import sph_bcf_correct
     from .tri import tri_boundary_leakage
-    if not isinstance(coarse, TriReactor) or coarse.is_3d:
+    mesh = isinstance(coarse, MeshModel)
+    if not mesh and (not isinstance(coarse, TriReactor) or coarse.is_3d):
         refuse(coarse, "diffusion", "sph_df",
-               otherwise="SPH-DF needs a 2-D TriReactor coarse model (the boundary factor law "
+               otherwise="SPH-DF needs a 2-D TriReactor or a MeshModel coarse model (the boundary factor law "
                          "of the triangular diffusion operator)")
     if method != "diffusion":
         refuse(coarse, method, "sph_df",
@@ -597,6 +627,20 @@ def sph_df(coarse, reference, reference_regions, boundary_regions, method="diffu
             field[:, regions == region] = np.asarray(gamma[b], float)[:, None]
         return field
 
+    last = dict(initial_flux=None, k_guess=1.0)
+
+    def solve_mesh(materials, gamma):
+        model = coarse.with_materials(list(materials))
+        solver = model._forward_solver(device, {"bcf": bcf_field(gamma)})
+        raw = solver.solve(tol_k=tol_k, tol_source=tol_source, **last)      # warm start
+        result = model._wrap_result(raw)
+        last.update(initial_flux=result.flux, k_guess=raw.k_eff)
+        leak = np.array([solver.boundary_leakage(g, result.flux[g], regions, count)[boundary]
+                         for g in range(groups)]).T
+        flux = np.zeros(ref_flux.shape)
+        flux[filled] = region_flux(result, compact)
+        return flux, raw.k_eff, leak
+
     def solve(materials, gamma):
         model = coarse.with_materials(list(materials))
         solver = model._eigen_solver("diffusion", device, {"bcf": bcf_field(gamma)})
@@ -608,7 +652,8 @@ def sph_df(coarse, reference, reference_regions, boundary_regions, method="diffu
         flux[filled] = region_flux(result, compact)
         return flux, result.k_eff, leak
 
-    out = sph_bcf_correct(materials, ref_flux, j_ref, solve, region_volume=volume, **options)
+    out = sph_bcf_correct(materials, ref_flux, j_ref, solve_mesh if mesh else solve,
+                          region_volume=volume, **options)
     out.model = coarse.with_materials(list(out.corrected_materials))
     out.boundary_regions = boundary
     out.bcf_field = bcf_field(out.bcf)

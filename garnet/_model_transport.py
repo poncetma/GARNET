@@ -280,7 +280,7 @@ def mesh_solver(model, device, adjoint, transport, solver_kwargs, method="sn"):
     return cls(model.mesh, model._materials, model._cellmat, **options)
 
 
-def mesh_transient_solver(model, at, device, transport, solver_kwargs, method="sn"):
+def mesh_transient_solver(model, at, device, transport, solver_kwargs, method="sn", kinetics=None):
     """TransientMeshSNSolver, or TransientMeshSN2D1DSolver, for a MeshModel; materials, map and volume
     blend come from ``at`` at every step."""
     from .mesh import MeshGrid
@@ -292,7 +292,7 @@ def mesh_transient_solver(model, at, device, transport, solver_kwargs, method="s
     _no_overlap(kw, solver_kwargs)
     kw.update(_axial_limit(model, method))
     cls = TransientMeshSN2D1DSolver if method == SN2D1D_METHOD else TransientMeshSNSolver
-    return cls(MeshGrid(model.mesh, law), at, model._kinetics,
+    return cls(MeshGrid(model.mesh, law), at, model._kinetics if kinetics is None else kinetics,
                **solver_options(kw, solver_kwargs))
 
 
@@ -439,6 +439,11 @@ def transient_solver(model, method, problem_at, kinetics, device, transport, sol
     from ._model_support import solver_options
     from .tri import TriGrid
 
+    from .mesh import MeshGrid
+    mesh = isinstance(model.grid, MeshGrid)
+    if mesh and method in ("sn", SN2D1D_METHOD):
+        return mesh_transient_solver(model, problem_at, device, transport, solver_kwargs, method,
+                                     kinetics)
     if method in SPN_TRANSIENTS:
         if transport is not None:
             refuse(model, method, "anisotropic_transient")
@@ -451,6 +456,8 @@ def transient_solver(model, method, problem_at, kinetics, device, transport, sol
                 kw["axial_diffusion_limit"] = model.axial_diffusion_limit
             if model.cavity is not None:
                 kw["cavity"] = model.cavity
+        elif mesh:
+            kw = dict(device=device, **model._diffusion_kwargs())
         else:
             kw = dict(bc=model._full_bc(), device=device)
         name, order = SPN_TRANSIENTS[method]

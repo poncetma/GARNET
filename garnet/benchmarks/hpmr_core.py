@@ -126,6 +126,7 @@ def _problem(refine, layers, drums, *, data, pins, mesh, absorber, geometry, sam
             problem.mesh = same_mesh
     problem.kinetics, problem.pins = _kinetics(problem.materials), layout
     if mesh != "uniform":
+        problem.geometry = geometry
         problem.rebuild = lambda angles, same: _problem(
             refine, layers, angles, data=data, pins=pins, mesh=mesh, absorber=absorber,
             geometry=geometry, same_mesh=same, **options)

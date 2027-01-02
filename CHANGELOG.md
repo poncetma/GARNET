@@ -8,6 +8,11 @@ The work plan and its rationale are in
 
 ### Added
 
+- **Unstructured meshes run what the other models run:** `MeshModel` (a core meshed along its drums, a refined drum band,
+  a Gmsh mesh) now has quasi-static marching with diffusion, SP_N and SDP_N shapes, `coupled_steady` and
+  `coupled_transient` with conduction on the same mesh, `stepper()` for every transient method, `effective_kinetics` and
+  `reactivity_worth` (diffusion). `build_hpmr_coupling` takes the HP-MR meshes, with drums that turn. Still refused:
+  S_N quasi-static runs, SPH and noise.
 - **`garnet.EigenControl`,** the eigenvalue iteration's settings as `steady(eigen=EigenControl(shift=,
   shift_mode=, anderson_depth=, cmfd=, dtype=))` on every model class.
 - **Every steady result has the same attributes,** whatever the method and geometry: `active`, `materials`,

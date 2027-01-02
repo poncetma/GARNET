@@ -1121,7 +1121,7 @@ def _fixed_k_anderson(prob, x0, phi0, k0, ln_ref, k_ref, tol, max_iter, depth,
 
 def sph_bcf_correct(homogenized_materials, reference_region_flux,
                     reference_boundary_current, solve, *, region_volume,
-                    sph_regions=None, reference_interface_current=None, tol=1e-7,
+                    sph_regions=None, reference_interface_current=None, follow=None, tol=1e-7,
                     max_iter=300, depth=5, relax=1.0, verbose=False) -> SphResult:
     """SPH factors plus boundary discontinuity factors, flux-volume normalized.
 
@@ -1161,6 +1161,11 @@ def sph_bcf_correct(homogenized_materials, reference_region_flux,
     leakage still short marks an infeasible condition, while gamma of 1e-6
     and below is legitimate for a boundary zone shadowed by an absorber.
 
+    follow : {region: leader} of regions that take the factor of another region and have no
+        rate condition, such as air gaps: with hardly any reactions their flux follows from the
+        neighbours', so a factor of their own (which would act on D alone) has no solution. They keep
+        the gauge above and may own a vacuum boundary.
+
     Interface discontinuity factors: ``reference_interface_current`` (I, G),
     the reference net current through I surfaces between regions, adds one
     unknown per surface and group, the ratio f_a / f_b of the factors on its
@@ -1196,7 +1201,12 @@ def sph_bcf_correct(homogenized_materials, reference_region_flux,
         live = np.zeros(R * G, bool)
     else:
         live = _sph_live_set(ref, sph_regions)
+    follow = {int(a): int(b) for a, b in (follow or {}).items()}
+    if any(b in follow or not (0 <= a < R and 0 <= b < R) for a, b in follow.items()):
+        raise ValueError("follow maps regions to leaders that follow no other region")
     live2 = live.reshape(R, G)
+    live2[list(follow)] = False
+    live = live2.reshape(-1)
     blive = (Jref > np.abs(Jref).max() * 1e-12).reshape(-1)
     nl, nb = int(live.sum()), int(blive.sum())
     ln_ref = np.log(ref.reshape(-1)[live])
@@ -1213,6 +1223,8 @@ def sph_bcf_correct(homogenized_materials, reference_region_flux,
         mu = np.ones(R * G)
         mu[live] = np.exp(x[:nl])
         mu = mu.reshape(R, G)
+        for region, leader in follow.items():
+            mu[region] = mu[leader]
         gam = np.ones(B * G)
         gam[blive] = np.exp(x[nl:nl + nb])
         gam = gam.reshape(B, G)
@@ -1261,6 +1273,11 @@ def sph_bcf_correct(homogenized_materials, reference_region_flux,
     X, F = [], []
     for _ in range(max_iter):
         out = evaluate(x)
+        for _ in range(6):                  # a flux or leakage below zero: half the step
+            if out is not None or not X:
+                break
+            x = 0.5 * (x + X[-1])
+            out = evaluate(x)
         if out is None:
             break
         f, res = out

@@ -257,11 +257,10 @@ def test_criticality_search_keeps_a_sign_changing_bracket(monkeypatch):
 
 
 def test_conduction_refuses_grids_and_operators_it_does_not_support():
-    """A MeshGroupOperator already weights each row by the cell volume, so a
-    ConductionSolver on a MeshGrid built and reported cell_volume = 1e4 for
-    100 cm^2 cells; a mismatched op_cls failed later on a missing attribute.
-    Both are refused up front; the supported pairings still build with the
-    physical cell volume.
+    """A mismatched op_cls failed later on a missing attribute: it is refused
+    up front; the supported pairings build with the physical cell volume. A
+    MeshGroupOperator already weights each row by it, so a MeshGrid once
+    reported 1e4 for 100 cm^2 cells and was refused (until 2027-01-01).
 
     Breaks checked on 2026-12-15: BREAKS_GRID
     """
@@ -271,13 +270,15 @@ def test_conduction_refuses_grids_and_operators_it_does_not_support():
                     boundary_conditions="reflective")
     plane = Grid(shape=(2, 2, 1), size=(20.0, 20.0, 1.0))
     tri = TriGrid(shape=(2, 2, 2), side=10.0)
-    for grid, op_cls, match in ((mesh, MeshGroupOperator, "MeshGrid"),
-                                (mesh, None, "MeshGrid"),
+    for grid, op_cls, match in ((mesh, GroupOperator, "needs MeshGroupOperator"),
+                                (object(), None, "not a object"),
                                 (plane, TriGroupOperator, "needs GroupOperator"),
                                 (tri, GroupOperator, "needs TriGroupOperator")):
         with pytest.raises(TypeError, match=match):
-            ConductionSolver(grid, [FUEL_TH], np.zeros(grid.shape, int),
+            ConductionSolver(grid, [FUEL_TH], np.zeros(getattr(grid, "shape", 1), int),
                              op_cls=op_cls, device="cpu")
     assert ConductionSolver(plane, FUEL_TH, device="cpu").cell_volume == 100.0
+    for op_cls in (None, MeshGroupOperator):
+        np.testing.assert_allclose(ConductionSolver(mesh, FUEL_TH, op_cls=op_cls, device="cpu").cell_volume, 100.0)
     assert ConductionSolver(tri, FUEL_TH, device="cpu").cell_volume == \
         pytest.approx(np.sqrt(3.0) / 4.0 * 100.0)

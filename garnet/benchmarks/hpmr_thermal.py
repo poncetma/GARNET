@@ -126,6 +126,14 @@ def sink_coefficient(power_w: float = RATED_POWER_W,
     return mean_power_density(power_w, **kw) / film_drop_k
 
 
+def _is_3d(problem):
+    """Whether an HP-MR problem, on prisms or on a mesh, has layers."""
+    from .hpmr import HpmrMeshProblem
+    if isinstance(problem, HpmrMeshProblem):
+        return problem.layers is not None
+    return len(problem.grid.shape) == 4
+
+
 def hpmr_thermal_materials(three_d: bool = False, power_w: float = RATED_POWER_W,
                            film_drop_k: float = DESIGN_FILM_DROP_K,
                            sink_temperature: float = SINK_TEMPERATURE_K,
@@ -141,7 +149,7 @@ def hpmr_thermal_materials(three_d: bool = False, power_w: float = RATED_POWER_W
     have materials of their own, which get the drum's thermal constants).
     """
     if problem is not None:
-        three_d, geometry = len(problem.grid.shape) == 4, problem.geometry
+        three_d, geometry = _is_3d(problem), problem.geometry
         listed = hpmr_thermal_materials(True, power_w, film_drop_k, sink_temperature,
                                         geometry=geometry)
         n = len(problem.materials)
@@ -688,7 +696,10 @@ def build_hpmr_coupling(problem, *, power_w: float = RATED_POWER_W,
                         feedback=None, target_pcm_per_K: float = -2.5,
                         device: str = "cpu", warm_start: bool = True,
                         eigen_kwargs=None):
-    """A :class:`garnet.coupling.CouplingContext` for an ``HpmrProblem``.
+    """A :class:`garnet.coupling.CouplingContext` for an ``HpmrProblem``, or an
+    ``HpmrMeshProblem`` (``mesh="local"`` or ``"conforming"`` of
+    :func:`~garnet.benchmarks.hpmr_problem`; drums that turn: its
+    :func:`hpmr_drum_ramp` as ``problem_at``).
 
     Carries the neutronics problem across unchanged -- same mesh, same material
     map, same drum-arc volume mixing -- and attaches the thermal materials and
@@ -702,8 +713,9 @@ def build_hpmr_coupling(problem, *, power_w: float = RATED_POWER_W,
     zero-power case come out at ambient with the heat pipes switched off.)
     """
     from ..coupling import CouplingContext
+    from .hpmr import HpmrMeshProblem
 
-    three_d = len(problem.grid.shape) == 4
+    three_d, mesh = _is_3d(problem), isinstance(problem, HpmrMeshProblem)
     n_mats = len(problem.materials)
     n_groups = problem.materials[1].n_groups
     # The 2D model is a SLICE of the core, of thickness grid.height (1 cm by
@@ -711,12 +723,19 @@ def build_hpmr_coupling(problem, *, power_w: float = RATED_POWER_W,
     # power, not all of it. Skipping this puts 160x the heat into a
     # 1 cm slab and the fuel comes out at 11,000 K. The 3D grid spans the full
     # 200 cm (160 fueled + 2 x 20 reflector) and takes the rated power as is.
-    slice_power = power_w if three_d else power_w * problem.grid.height / CORE_HEIGHT
+    slice_power = power_w if three_d else power_w * (1.0 if mesh else problem.grid.height) / CORE_HEIGHT
+    # Drums meshed along the arc have up to three materials of their own each (shielded ends,
+    # corrected absorber), others at every angle: drum parts all, without feedback
+    extra = 3 * len(problem.drum_angle_deg) if mesh else 0
+    if mesh:                                   # the core's edge is the mesh's boundary: vacuum
+        place = dict(grid=problem.to_model().grid, material_map=problem.cell_material)
+    else:
+        place = dict(grid=problem.grid, material_map=problem.material_map, active=problem.active,
+                     mask_bc=problem.mask_bc, bc=problem.bc)
     return CouplingContext(
         axial_diffusion_limit=getattr(problem, "axial_diffusion_limit", None),
         cavity=getattr(problem, "cavity", None),
-        grid=problem.grid, materials=problem.materials,
-        material_map=problem.material_map,
+        **place, materials=problem.materials,
         thermal_materials=hpmr_thermal_materials(power_w=design_power_w,
                                                  problem=problem),
         # Default to the library's own temperature branches when the extract
@@ -724,12 +743,11 @@ def build_hpmr_coupling(problem, *, power_w: float = RATED_POWER_W,
         # the 2-group placeholder set, which has no branches to interpolate.
         feedback=(feedback if feedback is not None
                   else (hpmr_tabulated_feedback(strict=False) if n_groups > 2
-                        else None) or hpmr_feedback(n_mats, target_pcm_per_K)),
+                        else None) or hpmr_feedback(n_mats + extra, target_pcm_per_K)),
         # The problem's kinetics are the 2-group placeholder; a wider group set
         # needs velocities to match or the transient refuses to start.
         total_power=slice_power,
         kinetics=(problem.kinetics if n_groups == 2 else hpmr_kinetics_11g()),
-        active=problem.active, mask_bc=problem.mask_bc, bc=problem.bc,
         mix_material=problem.mix_material, mix_weight=problem.mix_weight,
         thermal_bc=("adiabatic", "adiabatic", VESSEL_HTC) if three_d else "adiabatic",
         thermal_mask_bc=VESSEL_HTC, ambient_temperature=AMBIENT_K,

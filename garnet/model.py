@@ -1312,6 +1312,9 @@ class _CoupledModel:
             _transport.refuse_periodic(self, "diffusion")
         geometry = self._coupling_geometry()
         eig_solver = geometry.pop("solver_cls", TriDiffusionEigenSolver)
+        own_solver = geometry.pop("linear_solver", "cg")         # a mesh: GMRES
+        if linear_solver == "cg":
+            linear_solver = own_solver
         constructor_options = dict(geometry, device=device, eig_solver=eig_solver,
                                    precond_degree=precond_degree, precond_dtype=precond_dtype,
                                    linear_solver=linear_solver)
@@ -1466,16 +1469,18 @@ class _CoupledModel:
                     solve_kwargs["initial_steady"], start, method=method)
             solver = _transport.transient_solver(self, method, problem_at, kinetics_data,
                                                  device, transport, dict(solver_kwargs or {}))
-            if method == _transport.SN2D1D_METHOD:
+            if method == _transport.SN2D1D_METHOD and hasattr(type(solver), "stepper"):
                 # the 2D/1D transient's own stepper: its fields in the grid
                 # layout the coupling maps index (sn2d1d_stepper.SN2D1DTransientStepper)
                 _check_keywords(solve_kwargs, type(solver).stepper, "stepper()")
                 stepper = solver.stepper(**solve_kwargs)
             else:
                 _check_keywords(solve_kwargs, type(solver).solve, "stepper()")
-                if method == "sn":
+                if method in ("sn", _transport.SN2D1D_METHOD):
+                    # a mesh has a stepper of its own, with fields per cell
                     from .sn_stepper import SNTransientStepper
-                    stepper = SNTransientStepper(solver, **solve_kwargs)
+                    stepper = (type(solver)._stepper_cls or SNTransientStepper)(
+                        solver, **solve_kwargs)
                 else:                                   # SP_N / SDP_N, sdp1 included
                     from .spn_stepper import SDPNTransientStepper
                     stepper = SDPNTransientStepper(solver, **solve_kwargs)
@@ -1580,7 +1585,7 @@ class _CoupledModel:
         from .quasistatic import quasistatic_coupled_transient
 
         shapes = None
-        if method == _transport.SN2D1D_METHOD:
+        if method == _transport.SN2D1D_METHOD or (method == "sn" and isinstance(self, MeshModel)):
             refuse(self, method, "quasistatic")
         if method == "sn":
             # S_N shapes (garnet._qs_shapes.SNShapeFamily): angular adjoint
@@ -1919,15 +1924,21 @@ class _CoupledModel:
         given (measured 2026-12-16 on a 2-ring hex lattice with a vacuum edge:
         no correction -103 pcm, flux-volume SPH +237 pcm, SPH-DF 0.0000 pcm):
 
-        * a 2-D :class:`TriReactor` whose edge leaks (vacuum or albedo):
+        * a 2-D :class:`TriReactor`, or a 2-D :class:`MeshModel` with a reference on a mesh
+          (its own or another), whose edge leaks (vacuum or albedo):
           SPH-DF (Laboure et al. 2019, :func:`garnet.sph.sph_bcf_correct`),
           the boundary regions being the regions that own an exposed face. It
           reproduces k as well as the region rates and boundary leakages, and
           needs a diffusion reference (its boundary currents use its own
           ``solver_kwargs``) or an S_N one solved with ``keep_solver=True``;
-        * everywhere else (other models, reflective or periodic lattices, an
+        * everywhere else (other models, 3-D meshes, reflective or periodic lattices, an
           SP_N/SDP_N reference): plain SPH with ``normalization="none"`` and
           ``k_ref`` the reference k (:func:`garnet.sph.sph_correct`).
+
+        A core meshed along its drums' absorber (HP-MR) needs factors for its fuel only:
+        ``sph_regions`` = the fuel regions (one per assembly) with ``normalization="none"``.
+        They exist at every drum angle and interpolate on a table of 30 degrees; factors for the
+        drums too, or boundary factors, had no solution with the drums in (2027-01-01).
 
         ``normalization="flux-volume"`` or ``"none"`` asks for plain SPH
         explicitly (``k_ref`` defaults to the reference k for ``"none"``);
@@ -2470,7 +2481,7 @@ class CylindricalModel(Model):
 # ---------------------------------------------------------------------------
 # Unstructured mesh model
 # ---------------------------------------------------------------------------
-class MeshModel:
+class MeshModel(_CoupledModel):
     """An unstructured-mesh reactor: assign materials to the cells of a Gmsh mesh.
 
     mesh : a path to a Gmsh ``.msh`` file, or an assembled :class:`~garnet.Mesh`
@@ -2507,6 +2518,8 @@ class MeshModel:
         self.axial_diffusion_limit = None       # as TriReactor's
         self._drum_rims = None                  # garnet.drum_mesh.DrumRims, if any
         self.cavity, self._cavity_own = None, False     # :meth:`set_cavity`
+        self._thermal_config = None
+        self._grid_cache = None                 # (boundary laws, MeshGrid)
 
     def set_cavity(self, where, *, absorption=None) -> "MeshModel":
         """As :meth:`TriReactor.set_cavity`, on an extruded mesh of equal layers (a refined 3-D
@@ -2728,6 +2741,7 @@ class MeshModel:
             raise TypeError("MeshModel.steady takes the method first: "
                             "steady(method, device=...)")
         method = _mesh_method(self, method, "steady")
+        solver_kwargs = self._sph_options(method, solver_kwargs)
         solver_kwargs, solve_kw = _eigen_options(eigen, method, solver_kwargs, solve_kw)
         if method in ("sn", _transport.SN2D1D_METHOD):
             if not self._materials:
@@ -2782,18 +2796,7 @@ class MeshModel:
             return _keep(self._wrap_result(res, adjoint=True), solver, keep_solver,
                          solver_kwargs)
         _check_keywords(solve_kw, UnstructuredDiffusionSolver.solve, "steady()")
-        groups = self._materials[0].n_groups
-        if any(m.n_groups != groups for m in self._materials):
-            raise ValueError("all materials must have the same number of groups")
-        if self._mix_material is None:
-            solve_materials, solve_map = self._materials, self._cellmat
-        else:
-            from .blend import per_cell_blended_materials
-            solve_materials, solve_map = per_cell_blended_materials(
-                self._materials, self._cellmat, self._mix_material, self._mix_weight)
-        solver = UnstructuredDiffusionSolver(self.mesh, solve_materials, solve_map,
-            **solver_options(dict(alpha_boundary=self._boundary_law(), device=device,
-                                  **self._diffusion_kwargs()), solver_kwargs))
+        solver = self._forward_solver(device, solver_kwargs)
         res = solver.solve(tol_k=tol_k, tol_source=tol_source, **solve_kw)
         out = ReactorResult(
             k_eff=res.k_eff, converged=res.converged, outer_iterations=res.outer_iterations,
@@ -2806,6 +2809,22 @@ class MeshModel:
         out.model = self
         out.raw = res
         return _keep(out, solver, keep_solver, solver_kwargs)
+
+    def _forward_solver(self, device="auto", solver_kwargs=None):
+        """The forward diffusion solver of :meth:`steady` (lagged non-orthogonal correction, CG)."""
+        groups = self._materials[0].n_groups
+        if any(m.n_groups != groups for m in self._materials):
+            raise ValueError("all materials must have the same number of groups")
+        if self._mix_material is None:
+            solve_materials, solve_map = self._materials, self._cellmat
+        else:
+            from .blend import per_cell_blended_materials
+            solve_materials, solve_map = per_cell_blended_materials(
+                self._materials, self._cellmat, self._mix_material, self._mix_weight)
+        return UnstructuredDiffusionSolver(
+            self.mesh, solve_materials, solve_map,
+            **solver_options(dict(alpha_boundary=self._boundary_law(), device=device,
+                                  **self._diffusion_kwargs()), solver_kwargs))
 
     # ---- kinetics (model-API P4) -----------------------------------------
     @property
@@ -2864,8 +2883,8 @@ class MeshModel:
         :meth:`steady`, or ``"sn-2d1d"`` on the latter (finite-difference axial
         diffusion only); ``linear_solver`` defaults to GMRES for diffusion and to
         the solver's own choice for SP_N/SDP_N. ``state_at`` (cached models),
-        quasi-static marching (``TimeControl.quasistatic``) and, except with S_N,
-        ``transport`` and ``initial_steady`` raise
+        quasi-static marching (``TimeControl.quasistatic``) with S_N or 2D/1D and, except with
+        S_N, ``transport`` and ``initial_steady`` raise
         :class:`~garnet.capabilities.Unsupported` (the capability registry's
         MeshModel cells).
 
@@ -2882,18 +2901,32 @@ class MeshModel:
         from . import transient as _tr
 
         method = _mesh_method(self, method, "transient")
+        self._sph_method(method, "transient")
         sn = method in ("sn", _transport.SN2D1D_METHOD)
         moments = method != "diffusion"
         _Transient = (_tr.TransientSNSolver if sn else
                       getattr(_tr, _transport.SPN_TRANSIENTS[method][0]) if moments
                       else _tr.TransientSolver)
-        if getattr(time, "quasistatic", None) is not None:
-            refuse(self, method, "quasistatic")
+        qs = _quasistatic_choice("transient", time, False, None, "iqs")
         if state_at is not None:
             refuse(self, method, "state_at")
         if transport is not None and not sn:
             refuse(self, method, "anisotropic_transient")
-        solve_kwargs = _time_options("MeshModel", time, solve_kwargs)
+        solve_kwargs = _time_options("MeshModel", time, solve_kwargs, quasistatic_ok=True)
+        if qs is not None:
+            if sn:
+                refuse(self, method, "quasistatic")
+            if solve_kwargs.get("initial_steady") is not None:
+                refuse(self, method, "quasistatic_initial_steady")
+            if self._kinetics is None:
+                raise ValueError("no kinetics: call set_kinetics() first")
+            problem_at = self._transient_problem(materials_at, None, at)
+            writer, problem_at = _field_writer(self, on_step, solver_kwargs, problem_at, t_end,
+                                               method)
+            return self._neutron_quasistatic(
+                t_end, dt, method, self._kinetics, problem_at, device, transport, event_times,
+                on_step, 0, None, linear_solver or "cg", solver_kwargs, qs.shape_dt, qs.method,
+                solve_kwargs)
         if sn and any(k in solve_kwargs for k in ("adaptive_ftm", "ftm_kwargs")):
             refuse(self, method, "adaptive_ftm")
         _check_keywords(solve_kwargs, _Transient.solve, "transient()")
@@ -2916,6 +2949,8 @@ class MeshModel:
                 return cache[key], self._cellmat, self._mix_material, self._mix_weight
         elif not callable(at):
             raise TypeError("at must be callable")
+        if self._sph_bcf is not None:                # SPH-DF: the steps' boundary factors
+            at = self._transient_problem(at=at)
         writer, at = _field_writer(self, on_step, solver_kwargs, at, t_end, method)
         grid, options = self._mesh_grid(_with_on_step(solver_kwargs, on_step))
         if sn:
@@ -2951,39 +2986,61 @@ class MeshModel:
                                     method=method, problem_at=at)
         return view if writer is None else writer._finish(view)
 
-    # ---- what the structured and triangular models have, refused on meshes
-    # (garnet.capabilities, the MeshModel cells): each raises
-    # garnet.capabilities.Unsupported with the registry's reason
-    def stepper(self, *args, **kwargs):
-        """Not available on meshes (no coupling-host stepper): raises."""
-        refuse(self, "diffusion", "stepper")
+    # ---- what the shared runs (_CoupledModel) need of a mesh ------------------
+    @property
+    def grid(self):
+        """The mesh with its boundary laws as the solvers' geometry (:class:`~garnet.mesh.MeshGrid`)."""
+        laws = self._bc if self._face_bc is None else tuple(self._face_bc)
+        if self._grid_cache is None or self._grid_cache[0] != laws:
+            self._grid_cache = (laws, self._mesh_grid()[0])
+        return self._grid_cache[1]
 
-    def configure_thermal(self, *args, **kwargs):
-        """Not available on meshes (no thermal coupling): raises."""
-        refuse(self, "diffusion", "coupled_steady")
+    def _coupling_geometry(self):
+        from .mesh import MeshDiffusionEigenSolver, MeshGroupOperator
+        solver_cls = (MeshDiffusionEigenSolver if self._sph_bcf is None else
+                      functools.partial(MeshDiffusionEigenSolver, bcf=self._sph_bcf))
+        return dict(grid=self.grid, material_map=self._cellmat, bc=None, mask_bc=None,
+                    mix_material=self._mix_material, mix_weight=self._mix_weight,
+                    solver_cls=solver_cls, group_operator=MeshGroupOperator,
+                    linear_solver="gmres", **self._diffusion_kwargs())
 
-    def coupled_steady(self, *args, **kwargs):
-        """Not available on meshes (no thermal coupling): raises."""
-        refuse(self, "diffusion", "coupled_steady")
+    def _eigen_solver(self, method="diffusion", device="auto", solver_kwargs=None):
+        """The diffusion eigen solver of the shared framework (implicit non-orthogonal
+        correction): the operator of the worths and effective kinetics."""
+        from .mesh import MeshDiffusionEigenSolver
+        if method != "diffusion":
+            raise ValueError("MeshModel._eigen_solver is diffusion only")
+        grid, options = self._mesh_grid(solver_kwargs)
+        if grid.nonorthogonal and str(options.get("linear_solver")).lower() == "cg":
+            options["linear_solver"] = "gmres"      # as steady(adjoint=True)
+        return MeshDiffusionEigenSolver(
+            grid, self._materials, self._cellmat,
+            **solver_options(dict(mix_material=self._mix_material, mix_weight=self._mix_weight,
+                                  device=device, linear_solver="gmres",
+                                  **self._diffusion_kwargs()), options))
 
-    def coupled_transient(self, *args, **kwargs):
-        """Not available on meshes (no thermal coupling): raises."""
-        refuse(self, "diffusion", "coupled_transient")
+    def _state_problem(self, state):
+        refuse(self, "diffusion", "state_at")
 
-    def _no_coupling(self, *args, **kwargs):
-        """Not available on meshes (no thermal coupling): raises."""
-        refuse(self, "diffusion", "coupled_steady")
+    def stepper(self, t_end, dt, materials_at=None, at=None, device="auto", *,
+                method="diffusion", state_at=None, **options):
+        """As :meth:`Model.stepper`: the transient of :meth:`transient` step by step, for a
+        coupling host. Diffusion, SP_N, SDP_N and, on the meshes :meth:`transient` takes them on,
+        S_N and 2D/1D. ``state_at`` and ``precursor_flow`` raise
+        :class:`~garnet.capabilities.Unsupported`, as does ``initial_steady`` except with S_N."""
+        method = _mesh_method(self, method, "transient")
+        if state_at is not None:
+            refuse(self, method, "state_at")
+        if (options.get("precursor_flow") is not None
+                or (options.get("solver_kwargs") or {}).get("precursor_flow") is not None):
+            refuse(self, method, "precursor_flow")
+        if options.get("initial_steady") is not None:
+            refuse(self, method, "initial_steady")
+        return super().stepper(t_end, dt, materials_at, at, device, method=method, **options)
 
-    coupling_context = field_map = face_geometry = _no_coupling
-    precice_participant = moose_app = _no_coupling
-
-    def reactivity_worth(self, *args, **kwargs):
-        """Not available on meshes: raises."""
-        refuse(self, "diffusion", "reactivity_worth")
-
-    def sph(self, *args, **kwargs):
-        """Not available on meshes: raises."""
-        refuse(self, "diffusion", "sph")
+    def face_geometry(self):
+        """Not available on meshes (no coupled velocity field): raises."""
+        refuse(self, "diffusion", "precursor_flow")
 
     def noise(self, *args, **kwargs):
         """Not available on meshes: raises."""

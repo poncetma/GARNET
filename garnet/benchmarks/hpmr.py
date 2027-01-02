@@ -528,6 +528,7 @@ class HpmrMeshProblem(TriMeshProblem):
     #: drum angles -> the problem with them, set by :func:`~garnet.benchmarks.hpmr_problem`
     rebuild: object = None
     cavity: object = None                # :func:`hpmr_cavity`, with ``central="streaming"``
+    geometry: str = DEFAULT_GEOMETRY     # of :data:`GEOMETRIES`
 
     def turned(self, drums) -> "HpmrMeshProblem":
         """This core with the drums at other angles (degrees), on the same mesh object.

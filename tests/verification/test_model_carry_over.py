@@ -117,9 +117,11 @@ def test_the_models_share_their_read_only_members(core):
     assert core.boundary_conditions == core.steady(device="cpu", tol_k=1e-3,
                                                    tol_source=1e-2).boundary_conditions
     assert len(mesh.boundary_conditions) == len(mesh.mesh.bfaces)
-    for name in ("coupling_context", "field_map", "face_geometry", "precice_participant", "moose_app"):
-        with pytest.raises(Unsupported):
-            getattr(mesh, name)()
+    assert len(mesh.field_map().coords) == mesh.mesh.n_cells            # a mesh couples too (2027-01-01)
+    with pytest.raises(ValueError, match="configure_thermal"):
+        mesh.coupling_context()
+    with pytest.raises(Unsupported):                                    # but has no velocity hand-shake
+        mesh.face_geometry()
 
 
 def test_a_lattice_points_to_the_built_reactor():

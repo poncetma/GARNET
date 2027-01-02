@@ -34,10 +34,12 @@ a temperature input through `materials_at(t, inputs)`, and
 `ConductionTransientStepper` (transient) or `ConductionStepper` (steady,
 with `EigenStepper` on the neutron side) solves the conduction, both under
 the same `PreciceAdapter`, `MooseExternalApp` or `RollbackController`
-(section 8). `MeshModel` has neither route: its `stepper`,
-`configure_thermal` and `coupled_*` methods raise `garnet.Unsupported`.
+(section 8). On a `MeshModel` the conduction runs on the neutronics mesh too
+(`ConductionSolver` on a `MeshGrid`): `thermal_mask_bc` is the law of its side
+surface, or a list with one law per boundary face, and `thermal_bc` that of the
+horizontal faces of a 3-D mesh.
 
-`Model`, `CylindricalModel` and `TriReactor` (and so a built `HexLattice`)
+`Model`, `CylindricalModel`, `TriReactor` (and so a built `HexLattice`) and `MeshModel`
 expose the internal coupling directly:
 
 - `configure_thermal(thermal_materials, *, total_power, feedback=None, ...)`
@@ -1090,11 +1092,10 @@ host-serialized bytes).
   scale. A `kappa * Sigma_f`-weighted, volume-normalized power density
   (section 2) on the S_N cell layout is the next output to add.
 - **Unstructured meshes.** Every transient method of the structured and
-  triangular models is `Steppable` (section "Diffusion and SPN transients";
-  from a model: `stepper()`, `"sdp1"` and `"sn-2d1d"` included), but
-  `MeshModel` has no stepper (`MeshModel.stepper()` raises
-  `garnet.Unsupported`) and `ConductionSolver` does not run on a
-  `MeshGrid`. The protocol is solver-agnostic.
+  triangular models, and of `MeshModel`, is `Steppable` (section "Diffusion and
+  SPN transients"; from a model: `stepper()`, `"sdp1"` and `"sn-2d1d"` included).
+  A mesh has no velocity hand-shake (`face_geometry`), and its preCICE and MOOSE
+  adapters have not been run yet.
 - **Checkpoint cost.** The angular flux psi (groups x directions x cells
   or SCB corners, 8 B each) dominates. Measured (arrays shared between the
   iterate and the scheme history counted once,

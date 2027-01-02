@@ -148,6 +148,9 @@ class CouplingContext:
     #: Within-group operator matching solver_cls; only the transient needs it
     #: explicitly (the eigen solvers pick their own). None => infer from grid.
     group_operator: object = None
+    #: Linear solver of the transient; None: GMRES on a mesh, whose operator may be
+    #: nonsymmetric, else CG.
+    linear_solver: object = None
     #: Largest axial D of the neutronics (garnet.tri.TriDiffusionEigenSolver).
     axial_diffusion_limit: object = None
     #: garnet.cavity.StreamingCavity of the diffusion solvers.
@@ -176,12 +179,19 @@ class CouplingContext:
                                                 ("cavity", self.cavity)) if value is not None}
 
     def __post_init__(self):
+        from .mesh import MeshDiffusionEigenSolver, MeshGrid, MeshGroupOperator
+        mesh = isinstance(self.grid, MeshGrid)
+        if mesh:                              # its boundary laws are the grid's
+            self.bc = self.mask_bc = None
+            if self.solver_cls is TriDiffusionEigenSolver:
+                self.solver_cls = MeshDiffusionEigenSolver
+        if self.linear_solver is None:
+            self.linear_solver = "gmres" if mesh else "cg"
         if self.group_operator is None:
             from .stencil import GroupOperator
             from .tri import TriGrid, TriGroupOperator
-            self.group_operator = (TriGroupOperator
-                                   if isinstance(self.grid, TriGrid)
-                                   else GroupOperator)
+            self.group_operator = (MeshGroupOperator if mesh else TriGroupOperator
+                                   if isinstance(self.grid, TriGrid) else GroupOperator)
         if self.thermal_materials is not None:
             _require_sink_temperatures(self.thermal_materials)
 
@@ -835,7 +845,7 @@ def coupled_transient(ctx: CouplingContext, t_end, dt, *, problem_at=None,
         group_operator=ctx.group_operator, eig_solver=ctx.solver_cls,
         device=ctx.device, dtype=ctx.dtype,
         precond_degree=precond_degree,
-        precond_dtype=precond_dtype,
+        precond_dtype=precond_dtype, linear_solver=ctx.linear_solver,
         xs_update_at=xs_update_at, on_step=advance_step, **ctx.limit_kwargs,
         phase_context=(profiler.region if profile else None))
 
@@ -1030,6 +1040,9 @@ def cell_centroids(grid, raster=None) -> np.ndarray:
         return np.ascontiguousarray(np.stack([gx.reshape(-1), gy.reshape(-1),
                                               gz.reshape(-1)], axis=1))
 
+    from .mesh import MeshGrid
+    if isinstance(grid, MeshGrid):
+        return np.ascontiguousarray(grid.centroid)
     raise TypeError(f"no centroid rule for {type(grid).__name__}")
 
 

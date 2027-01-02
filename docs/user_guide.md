@@ -564,8 +564,8 @@ physics silently: a material with `sink_coeff > 0` needs a positive
 `sink_temperature` (the 0.0 default would pull it toward 0 K), and in a
 coupled transient every power-producing material needs a positive
 `heat_capacity` (with 0.0 the cell would follow the steady balance, with no
-thermal inertia). Thermal physics needs a `Model`, `CylindricalModel` or
-`TriReactor`: `MeshModel.configure_thermal` raises `garnet.Unsupported`.
+thermal inertia). On a `MeshModel` `thermal_mask_bc` is the side surface and
+`thermal_bc` the horizontal faces of a 3-D mesh.
 
 `total_power` is the power represented by the modeled domain. For a full 3-D
 core, use the core power. For a 2-D model, use the power assigned to its modeled
@@ -633,7 +633,7 @@ The same quasi-static method runs without thermal physics as a standalone
 neutron transient: `transient(t_end, dt, materials_at=...,
 time=TimeControl(quasistatic=QuasiStatic(shape_dt=...)))` (no
 `configure_thermal()` needed; diffusion, SP_N/SDP_N or S_N shapes, not
-`"sn-2d1d"` or `MeshModel`; `QuasiStatic(method="iqs")` or `"adiabatic"`;
+`"sn-2d1d"`, nor S_N on a `MeshModel`; `QuasiStatic(method="iqs")` or `"adiabatic"`;
 one fixed `dt`, no `event_times`). The result and its `steady` carry the
 method solved, and every quasi-static result records `time_scheme`,
 `time_orders`, `step_iterations` and `step_widths`. See
