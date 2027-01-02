@@ -658,7 +658,9 @@ class MeshSNTransportSolver:
         if self._dsa[g] is None:
             weight = self._diffusion_weight(g)
             A = self._cell_matrix(g, weight, np.zeros_like(weight), self._vacuum_weight(g))
-            self._dsa[g] = diffusion_accelerator(A, self.dsa_solver, fixed=True)
+            plane = self.mesh.centroid.shape[1] == 2
+            self._dsa[g] = diffusion_accelerator(A, self.dsa_solver, fixed=True,
+                                                 ordering="COLAMD" if plane else "MMD_AT_PLUS_A")
         return self._dsa[g]
 
     def _cmfd_matrix(self, g, phi, J, Jb, sign=1.0):

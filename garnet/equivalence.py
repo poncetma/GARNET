@@ -681,7 +681,7 @@ class ArcSphTable:
     "rotation", and the same axial levels): :meth:`add` each ``(angle, zones, result)``, the result
     of ``coarse.sph(...)``. :meth:`at` gives the corrected core at any angle between them,
     factors linear in angle, every cell keeping its own material. The cells that the ends of an arc
-    cut stay mixed as they are, with a factor of their own (:attr:`CUT_POWER`). Measured on the 2-D HP-MR, 11 groups: 11 pcm and
+    cut stay mixed as they are (:attr:`CUT_POWER`). Measured on the 2-D HP-MR, 11 groups: 11 pcm and
     0.2 % of an assembly's power halfway through steps of 15 degrees, 17 pcm with 30.
 
     Per angle: ``mu`` (Z, G) factor of a zone's cross sections, ``diffusion`` (Z, G) that of its
@@ -691,10 +691,11 @@ class ArcSphTable:
     ``constants`` of :meth:`add`: zones whose cells take the fitted reference's constants, interpolated too,
     in place of the core's own material (fuel assemblies whose reference has its pins resolved)."""
 
-    #: HP-MR, 2-D, 11 groups, drums turned from 90 degrees by 1.5, 3, 4.5, 6 and 7.5: S_N 90 205 320 427 528 pcm; the
-    #: table with the square 92 204 334 447 537, with the body's factor in the cut cells 198 271 362 453 537
-    #: (2027-01-02; the last angle cuts no cell)
-    CUT_POWER = 2.0
+    #: The cells an end of the arc cuts take the factor of the drum's body (None), or (1 - w^p) body + w^p absorber with
+    #: p this number and w their share of absorber. An experiment: no choice holds everywhere. HP-MR, 2-D, 11 groups,
+    #: a turn of 3 degrees from 90 / from 45: S_N 205 / 204 pcm; None 271 / not run; p = 2, chosen on the first, 204 / 138;
+    #: diffusion without factors 175 / 147 (2027-01-02). Between its angles a table of SPH-DF is no better than that.
+    CUT_POWER = None
 
     def __init__(self):
         self.keys, self._rows, self._own = None, {}, {}
@@ -819,7 +820,7 @@ class ArcSphTable:
             dark = {(k[0], *k[4:]): i for i, k in enumerate(self.keys) if k[1] == absorber}
         for (zone, own), s in zip(pairs, slot):
             m, f, d = constants.get(int(zone), problem.materials[own]), mu[zone], spread[zone]
-            if own in share:
+            if own in share and self.CUT_POWER is not None:
                 # a cell that an end of the arc cuts, in a zone of the drum's body: its factor goes from the body's
                 # to the absorber's (2 to 3 in the lower groups) with the square of the absorber's share
                 key, w = self.keys[zone], share[own] ** self.CUT_POWER

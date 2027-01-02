@@ -616,7 +616,7 @@ def _extruded_mesh_problem(plane: HpmrMeshProblem, layers, materials: list,
                     axial_diffusion_limit=limit, layers=layers)
 
 
-def _stacked_pins(plane, stacked, layers, geometry, mesh, options) -> HpmrMeshProblem:
+def _stacked_pins(plane, stacked, layers, geometry, mesh, options, pin_mesh=None) -> HpmrMeshProblem:
     """The pin-resolved core on the mesh along the drum arcs, in layers: ``plane`` is the 2-D core on its raster,
     ``stacked`` the same in ten layers, whose first and last hold the reflectors (heat pipes above the fuel)."""
     from dataclasses import replace as replaced
@@ -625,15 +625,17 @@ def _stacked_pins(plane, stacked, layers, geometry, mesh, options) -> HpmrMeshPr
     if stacked.raster.material_map.shape != plane.raster.material_map.shape:
         raise ValueError("the two cores differ")
     flat = [_conforming_problem(core=replaced(plane, materials=stacked.materials, material_slot=stacked.material_slot,
-                                              material_map=stacked.material_map[..., k]), geometry=geometry, **options)
-            for k in (0, 5, 9)]
+                                              material_map=stacked.material_map[..., k]), geometry=geometry, pin_mesh=pin_mesh,
+                                level=level, **options)
+            for k, level in ((0, "below"), (5, "fuel"), (9, "above"))]
     below, middle, above = flat
     if not len(below.materials) == len(middle.materials) == len(above.materials):
         raise RuntimeError("the planes have different material lists")
     out = _extruded_mesh_problem(middle, layers, middle.materials, geometry, mesh,
                                  ends=(below.cell_material, above.cell_material))
-    share = stacked.pipe_share or {}
+    share = dict(stacked.pipe_share or {})
     from .hpmr_assembly import GRAPHITE, HEATPIPE
+    share[len(MATERIAL_NAMES) + HEATPIPE] = 1.0
     D, offset = np.array([m.diffusion for m in out.materials], dtype=float), len(MATERIAL_NAMES)
     empty = D[offset + HEATPIPE]
     held = np.minimum(np.maximum(PIPE_AXIAL_LIMIT, D[offset + GRAPHITE]), empty)
@@ -691,7 +693,7 @@ def _local_problem(refine: int = 3, drum_angle_deg=0.0, levels: int = 1,
 
 def _conforming_problem(refine: int = 8, drum_angle_deg=0.0, materials=None,
                             core=None, geometry: str = DEFAULT_GEOMETRY,
-                            corrected: bool = True,
+                            corrected: bool = True, pin_mesh=None, level: str = "fuel",
                             **drum_mesh) -> HpmrMeshProblem:
     """2-D HP-MR whose drum hexagons are meshed along the B4C arc: only the cells at the
     arc's ends are mixed, none at angles on sector lines (:func:`garnet.drum_mesh.conform_drums`,
@@ -706,10 +708,17 @@ def _conforming_problem(refine: int = 8, drum_angle_deg=0.0, materials=None,
         whose cells outside the drums, materials and angles are used; ``refine`` and
         ``materials`` then come from it. Default: the homogenized assemblies.
     geometry : :data:`GEOMETRIES`, the core's own where one is given.
+    pin_mesh : (layout, sectors, core_rings, outer_rings): the fuel hexagons of ``core`` along their pins
+        (:mod:`garnet.pin_mesh`). ``level``: "fuel", "below" it or "above", with the heat pipes alone.
     """
     from dataclasses import replace
 
     from ..drum_mesh import conform_drums
+    if pin_mesh is not None:
+        from .hpmr_core_pins import pin_hexagons
+        if core is None:
+            raise ValueError("pin_mesh needs the pin-resolved core")
+        drum_mesh = dict(drum_mesh, insert=pin_hexagons(*pin_mesh, level=level))
     if core is not None:
         if materials is not None:
             raise ValueError("materials come with core")

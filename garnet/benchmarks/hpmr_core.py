@@ -24,6 +24,7 @@ from .hpmr_core_pins import _extruded_pins, _plane_pins
 DATA = ("endfb8", "placeholder")
 MESHES = ("uniform", "local", "conforming")
 _PIN_OPTIONS = ("pin_materials", "core_materials", "mixing", "transport_correction", "absorption")
+_PIN_MESH_OPTIONS = ("pin_sectors", "pin_rings")       # with pins on the conforming mesh
 _MESH_OPTIONS = {"uniform": (), "local": ("levels", "band_margin"),
                  "conforming": ("sectors", "absorber_rings", "gap_rings", "size", "blend",
                                 "corrected")}
@@ -72,7 +73,8 @@ def _problem(refine, layers, drums, *, data, pins, mesh, absorber, geometry, sam
     if named and data not in DATA:
         raise ValueError(f"data must be one of {DATA} or a list of materials, got {data!r}")
     _is_published(geometry)                                # refuses an unknown name
-    allowed = (_PIN_OPTIONS if pins else ()) + _MESH_OPTIONS[mesh]
+    allowed = (_PIN_OPTIONS if pins else ()) + _MESH_OPTIONS[mesh] + (
+        _PIN_MESH_OPTIONS if pins and mesh == "conforming" else ())
     unknown = sorted(set(options) - set(allowed))
     if unknown:
         raise TypeError(f"hpmr_core(pins={pins}, mesh={mesh!r}) takes no {', '.join(unknown)}; "
@@ -88,7 +90,10 @@ def _problem(refine, layers, drums, *, data, pins, mesh, absorber, geometry, sam
         raise ValueError(f"absorber must be one of {kinds} here, got {absorber!r}")
 
     pin_options = {k: v for k, v in options.items() if k in _PIN_OPTIONS}
-    mesh_options = {k: v for k, v in options.items() if k not in _PIN_OPTIONS}
+    mesh_options = {k: v for k, v in options.items() if k not in _PIN_OPTIONS + _PIN_MESH_OPTIONS}
+    sectors, rings = options.get("pin_sectors"), options.get("pin_rings", (1, 1))
+    if sectors is None and "pin_rings" in options:
+        raise ValueError("pin_rings needs pin_sectors")
     layout = None
     if pins:
         if not named:
@@ -102,9 +107,11 @@ def _problem(refine, layers, drums, *, data, pins, mesh, absorber, geometry, sam
                                 **pin_options)
         if on_mesh:
             stacked = _extruded_pins(refine=refine, nz=10, drum_angle_deg=drums, geometry=geometry, **pin_options)[0]
-            problem = _stacked_pins(problem, stacked, layers, geometry, same_mesh, mesh_options)
+            problem = _stacked_pins(problem, stacked, layers, geometry, same_mesh, mesh_options,
+                                    None if sectors is None else (layout, sectors, *rings))
         elif mesh == "conforming":
-            problem = _conforming_problem(core=problem, geometry=geometry, **mesh_options)
+            problem = _conforming_problem(core=problem, geometry=geometry, **mesh_options,
+                                          pin_mesh=None if sectors is None else (layout, sectors, *rings))
             if same_mesh is not None:
                 problem.mesh = same_mesh
     else:
@@ -165,6 +172,9 @@ def hpmr_core(refine=4, layers=None, drums=0.0, *, data="endfb8", pins=False, me
         (``sectors``, ``absorber_rings``, ``gap_rings``, ``size``), at any drum angle, with the
         materials of :func:`garnet.drum_mesh.correct_absorber` (``corrected=False``: plain ones).
         For drum worths and small rotations. With ``layers`` both are extruded.
+        With ``pins``, ``pin_sectors`` (6, 12, 24) also meshes the fuel hexagons along their pins and heat pipes, with
+        ``pin_rings`` = (rings inside a pin's first circle, rings between its last and its cell's edge), default
+        (1, 1) (:mod:`garnet.pin_mesh`); ``refine`` is then that of the reflector alone.
     absorber : "polar" (default), the arc's exact area in every cell. "raster"
         (uniform) and "centroid" (local) paint whole cells, which loses worth and moves in
         steps; "smeared" (uniform) mixes the arc into the whole hexagon.

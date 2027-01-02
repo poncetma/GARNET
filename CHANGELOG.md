@@ -442,8 +442,9 @@ The work plan and its rationale are in
 
 ### Changed
 
-- **SPH tables between the sector lines of the arc mesh:** a cell that an end of the arc cuts takes a factor between its drum body's
-  and the absorber's. A turn of the HP-MR's drums from 90 to 93 degrees is now 2 pcm off S_N instead of 66 (2-D, 11 groups).
+- **A mesh along the pins and heat pipes of the HP-MR:** `hpmr_problem(pins=True, mesh="conforming", pin_sectors=6)` (or 12, 24;
+  `pin_rings`), 2-D and in layers (`garnet.pin_mesh`). No cell is blended, all areas are exact. One assembly: 65 pcm from the
+  converged k with 2,106 cells, 10 pcm with 3,996; the raster of triangles takes 6,144 cells for 65.
 - **Recorded S_N sweeps on a GPU keep their scratch memory** (`_mesh_sweep.py`, `tri_sn.py`): it could be freed where memory ran short.
 - **Steady diffusion on meshes with upscatter takes the Wielandt-shifted solver** by default, and so do SPH and SPH-DF fits: 6 s
   instead of 55 s on the 3-D HP-MR (269,040 cells, 11 groups, GH200). The same discrete solution (k to 1e-10).

@@ -99,10 +99,10 @@ def test_a_drum_transient_with_the_table(table):
     assert 0.0 < rho < 0.5 * beta and abs(np.asarray(moved.power)[-1] / jump - 1) < 0.05
 
 
-def test_cells_cut_by_the_ends_of_the_arc_go_from_the_bodys_factor_to_the_absorbers(table):
+def test_cells_cut_by_the_ends_of_the_arc_can_go_from_the_bodys_factor_to_the_absorbers(table, monkeypatch):
     """Turned off the sector lines of its mesh, a drum has cells with a share w of absorber, in zones of its body: their
-    factor is (1 - w^2) mu_body + w^2 mu_absorber. With the body's alone the 2-D HP-MR, 11 groups, was 66 pcm off 3
-    degrees away from a fitted angle, with this one 2."""
+    factor is the body's, or with CUT_POWER = 2 (1 - w^2) mu_body + w^2 mu_absorber."""
+    monkeypatch.setattr(ArcSphTable, "CUT_POWER", 2.0)
     core = _core(90.0).turned(94.0)
     zones = _zones(94.0, core)
     share = core.absorber_share

@@ -1651,7 +1651,7 @@ def checked_dsa_solver(name):
     return name
 
 
-def diffusion_accelerator(A, method="auto", *, three_d=False, cells=None, fixed=False):
+def diffusion_accelerator(A, method="auto", *, three_d=False, cells=None, fixed=False, ordering="MMD_AT_PLUS_A"):
     """b -> x for a symmetric diffusion operator on the host that accelerates a transport
     iteration: it changes the cost of a solve, not its answer.
 
@@ -1662,7 +1662,8 @@ def diffusion_accelerator(A, method="auto", *, three_d=False, cells=None, fixed=
     sweeps of the exact solve. Two fixed cycles cost as much and took 6 % more sweeps on 13,200 cells
     and 37 % more on 105,600 (2D/1D, HP-MR; 2027-01-01). ``"auto"``: amg for 3-D operators on more than
     :data:`DSA_AMG_CELLS` ``cells``, else lu. ``fixed``: two cycles all the same, a linear operator for
-    plain GMRES."""
+    plain GMRES. ``ordering``: SuperLU's, for lu. The minimum-degree one did not end in 4 minutes on a 2-D mesh
+    along the pins of the HP-MR (122,280 cells with up to 10 neighbours), COLAMD takes 0.4 s there."""
     from importlib.util import find_spec
 
     from scipy.sparse.linalg import splu
@@ -1676,8 +1677,8 @@ def diffusion_accelerator(A, method="auto", *, three_d=False, cells=None, fixed=
         cycle, inverse = amg_cycles(A, cycles=1), 1.0 / A.diagonal()
         return lambda b: pcg(A.__matmul__, b, np.zeros_like(b), inverse, np, rtol=1e-2, maxiter=60,
                              precond=cycle, raise_on_fail=False)[0]
-    return splu(A.tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0,
-                options=dict(SymmetricMode=True)).solve
+    return splu(A.tocsc(), permc_spec=ordering, diag_pivot_thresh=0.0,
+                options=dict(SymmetricMode=ordering == "MMD_AT_PLUS_A")).solve
 
 
 def amg_cycles(A, cycles=2, damping=0.7):

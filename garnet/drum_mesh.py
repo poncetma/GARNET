@@ -378,7 +378,7 @@ def _drum_rings(inner, outer, size, absorber_rings):
 def conform_drums(raster, materials, drums, pitch: float, sectors: int = 96,
                   absorber_rings: int = 6, gap_rings: int = 2,
                   size: float | None = None, refine: int | None = None,
-                  blend: bool = False) -> TriMeshProblem:
+                  blend: bool = False, insert=None) -> TriMeshProblem:
     """The raster with every drum hexagon replaced by a polar mesh whose rings follow
     the faces of the absorber. Every cell is pure absorber or pure drum body, except
     those that an end of the arc crosses: they are volume-mixed, at their exact share.
@@ -397,6 +397,9 @@ def conform_drums(raster, materials, drums, pitch: float, sectors: int = 96,
                 rim and the hexagon.
     size      : largest ring thickness in the drum body (default: the raster's
                 triangle side).
+
+    insert    : {site: [(vertices, material), ...]}, hexagons with cells of their own in place of the
+                raster's (:func:`garnet.pin_mesh.pin_cells`).
 
     The circles are polygons scaled to the area of the circle, so the absorber's
     area is exact. The drum meets the raster along the hexagon's straight sides
@@ -444,12 +447,16 @@ def conform_drums(raster, materials, drums, pitch: float, sectors: int = 96,
     cells, cmat, parent = [], [], []
     share = {}                              # cell: (absorber material, area share)
     for a, b, t in np.argwhere(mm > 0):
-        if (int(R[a, b, t]), int(C[a, b, t])) in body:
+        if (int(R[a, b, t]), int(C[a, b, t])) in body or (int(R[a, b, t]), int(C[a, b, t])) in (insert or {}):
             continue
         cells.append(tuple(node(p) for p in raster.cell_vertices(a, b, t)))
         cmat.append(int(mm[a, b, t]))
         parent.append(int((a * mm.shape[1] + b) * 2 + t))
     kept = len(cells)
+    for polygons in (insert or {}).values():
+        for corners, material in polygons:
+            cells.append(tuple(node(p) for p in corners))
+            cmat.append(int(material))
 
     for d in drums:
         x0, y0 = d["centre"]

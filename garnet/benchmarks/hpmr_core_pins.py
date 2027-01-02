@@ -516,6 +516,35 @@ def _paint_heat_pipes(raster, pins, plane, materials, pin_materials, pipe_share)
         plane[tuple(cells[j])] = blends[key]
 
 
+def pin_hexagons(layout, sectors=12, core_rings=1, outer_rings=1, level="fuel"):
+    """{site: [(vertices, material), ...]} of the fuel hexagons meshed along their pins, for
+    :func:`garnet.drum_mesh.conform_drums`. ``level`` "below" the fuel: beryllium; "above": beryllium
+    with the heat pipes and their walls."""
+    from ..hexraster import point_sites
+    from ..pin_mesh import pin_cells
+    from .hpmr import BE_REFLECTOR, PITCH
+    if level not in ("below", "fuel", "above"):
+        raise ValueError(f"level must be 'below', 'fuel' or 'above', got {level!r}")
+    xy, kinds = np.asarray(layout.xy, dtype=float), np.asarray(layout.kind)
+    sites = np.column_stack(point_sites(xy, PITCH))
+    out, pattern, same = {}, None, None
+    for site in np.unique(sites, axis=0):
+        own = (sites == site).all(axis=1)
+        centre, kind = xy[own].mean(axis=0), kinds[own]
+        if pattern is None or not np.allclose(xy[own] - centre, same[0], atol=1e-6):        # one pattern serves all
+            pattern = pin_cells(xy[own] - centre, [[r for r, _ in _PIN_LAYERS[k]] for k in kind], (0.0, 0.0), PITCH,
+                                sectors, core_rings, outer_rings)
+            same = (xy[own] - centre,)
+        cells = []
+        for corners, p, region in pattern:
+            held = GRAPHITE if region < 0 else _PIN_LAYERS[kind[p]][region][1]
+            pipe = kind[p] == "hp" and region >= 0
+            material = PIN_OFFSET + held if level == "fuel" or (level == "above" and pipe) else BE_REFLECTOR
+            cells.append((corners + centre, material))
+        out[tuple(int(v) for v in site)] = cells
+    return out
+
+
 def _extruded_pins(refine: int = 8, nz: int = 20, drum_angle_deg=0.0, **kwargs):
     """The pin-resolved core of :func:`build_hpmr2d_pins` extruded to 200 cm.
 
