@@ -174,7 +174,8 @@ class MeshSN2D1DSolver(MeshSNTransportSolver):
         ends = (np.where(self._end_rise > 0, high[:, c], low[:, c])
                 * grid.boundary_measure[self._ends])
         self._axial = [operator, closure, inner, ends, np.zeros_like(inner), np.zeros_like(ends)]
-        self._conductance = inner                           # without the one-sided faces of _renew_drift
+        # both without the one-sided faces of _renew_drift
+        self._conductance, self._two_sided = inner, np.zeros_like(inner)
         return self._axial
 
     def _leakage_matrix(self, g):
@@ -303,7 +304,10 @@ class MeshSN2D1DSolver(MeshSNTransportSolver):
         end = flux[:, c, np.where(i > 0, i - 1, 0)]
         new_end = per(excess[:, c, i] * self._end_rise * grid.boundary_measure[self._ends], end)
         relax = self._relax if len(self._k_seen) > 1 else 1.0
-        drift, weight = old[0] + relax * (new - old[0]), self._conductance
+        # relaxed in the two-sided form: a one-sided face's entry is not its drift (mixing with that one ended
+        # at another solution, k off by 3e-7 on a small core; 2027-01-02)
+        drift, weight = self._two_sided + relax * (new - self._two_sided), self._conductance
+        self._two_sided = drift
         # a drift above the conductance leaves the coupling to one of the two cells with the wrong sign, and the
         # iteration may diverge (pin-resolved HP-MR, nodal SP3, 20 layers; 2027-01-02): such a face takes the
         # one-sided form of the same current, as in garnet.axial_nodal.drift_bands

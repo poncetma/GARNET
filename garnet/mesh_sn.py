@@ -692,8 +692,9 @@ class MeshSNTransportSolver:
             low, high = (n, high) if blocks(n).max() < limit else (low, n)
         return blocks(low)
 
-    #: the CMFD's own error over that of the outer iterate it corrects
-    CMFD_SHARE = 1e-3
+    #: the CMFD's own error over that of the outer iterate it corrects. 1e-3 leaves the outers of the HP-MR with pins
+    #: as they are, 3e-3 costs 3 of 17 and 1e-2 5 of 13; to 1e-9 every time it took 2 to 4 times as long (2027-01-02)
+    CMFD_SHARE = 3e-4
 
     def _cmfd(self, swept, currents, k, order, signs=None, tol=1e-9):
         """The CMFD eigenproblem of the swept cell fluxes and face currents:

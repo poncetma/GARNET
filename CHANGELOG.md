@@ -442,6 +442,10 @@ The work plan and its rationale are in
 
 ### Changed
 
+- **The S_N sweep of unstructured meshes on a GPU is one kernel** (`LevelSweep.MODE`), without work arrays: about 200 bytes of GPU
+  memory an (ordinate, cell) pair instead of 1,350. Its CMFD is solved as far as the outer iteration needs.
+- **2D/1D on meshes:** faces with a one-sided axial drift mixed two forms of it under relaxation, which ended at a slightly
+  different k or did not end. Not in any release.
 - **A mesh along the pins and heat pipes of the HP-MR:** `hpmr_problem(pins=True, mesh="conforming", pin_sectors=6)` (or 12, 24;
   `pin_rings`), 2-D and in layers (`garnet.pin_mesh`). No cell is blended, all areas are exact. One assembly: 65 pcm from the
   converged k with 2,106 cells, 10 pcm with 3,996; the raster of triangles takes 6,144 cells for 65.

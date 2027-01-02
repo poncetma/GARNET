@@ -140,13 +140,14 @@ class LevelSweep:
         # same weights of their inflow, so they (and the inverses of every group) are
         # stored once per kind. The kinds are found by a hash of the entries rounded
         # to 1e-11 of the largest.
-        links = [self._links(m) for m in range(M)]
-        self.width = width = max([1] + [int(slot.max()) + 1 for *_, slot, _ in links if slot.size])
+        # most inflows of a corner: no more than the faces it has
+        self.width = width = max(1, int(np.bincount(np.concatenate([s.up_a, s.up_b]), minlength=1).max()))
         kinds, seen = [], {}
         self.kind, upwind = np.empty(M * N, np.int64), np.full((M * N, S, width), -1, np.int32)
         mix = np.random.default_rng(1).integers(1, 2**62, S * S + S + S * width) * 2 + 1
         padding = np.eye(S) * (np.arange(S) >= count[:, None])[:, :, None]
-        for m, (row, col, val, slot, own) in enumerate(links):
+        for m in range(M):                              # one at a time: all of them are 90 GB on a large core
+            row, col, val, slot, own = self._links(m)
             blocks, weight = padding.copy(), np.zeros((N * S, width))
             blocks[cell[own.row], local[own.row], local[own.col]] += own.data
             weight[self.pad[row], slot] = val
@@ -167,7 +168,6 @@ class LevelSweep:
                     kinds.append((blocks[f], volume[f], weight[f]))
                 number[i] = seen[m, c]
             self.kind[rows] = number[back]
-            links[m] = None
         self.kinds = [np.stack(x) for x in zip(*kinds)]     # blocks, corner volumes, weights
         self.volume = xp.asarray(volume)
         self.w = xp.asarray(s.w)
