@@ -87,7 +87,9 @@ def test_the_model_carries_everything():
 
 
 @pytest.mark.parametrize("kw, error, match", [
-    (dict(layers=10, mesh="conforming", pins=True), ValueError, "homogenized"),
+    (dict(pins=True, mesh="conforming", pin_rings=(2, 1)), ValueError, "pin_sectors"),
+    (dict(pins=True, pin_sectors=6), TypeError, "pin_sectors"),
+    (dict(mesh="conforming", pin_sectors=6), TypeError, "pin_sectors"),
     (dict(layers=12, mesh="conforming"), ValueError, "multiple of 10"),
     (dict(pins=True, mesh="local"), ValueError, "homogenized"),
     (dict(pins=True, absorber="raster"), ValueError, "absorber"),

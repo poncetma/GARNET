@@ -798,7 +798,7 @@ class _GroupedBasis:
 
 def gmres(apply_A, b, x0, inv_diag, xp, rtol=1e-6, atol=0.0, maxiter=5000,
           precond=None, restart=30, raise_on_fail=True, check_every=1,
-          workspace=None):
+          workspace=None, confirm=True):
     """Solve A x = b with restarted, right-preconditioned GMRES(m).
 
     Same interface, warm start and stopping rule as :func:`pcg` (true
@@ -827,6 +827,9 @@ def gmres(apply_A, b, x0, inv_diag, xp, rtol=1e-6, atol=0.0, maxiter=5000,
                Arnoldi residual estimate is a host scalar at every step anyway,
                and the basis is allocated per restart cycle (use
                :func:`fgmres` for a persistent workspace).
+
+    confirm : False: stop on the Arnoldi residual, without the operator application that
+               checks it (S_N, where that is a sweep and the next outer checks anyway).
 
     Returns (x, n_iterations) where an iteration is one operator apply.
     """
@@ -893,6 +896,8 @@ def gmres(apply_A, b, x0, inv_diag, xp, rtol=1e-6, atol=0.0, maxiter=5000,
             for j in range(1, basis_size):
                 basis_correction += float(y[j]) * V[j]
         x += M(basis_correction)                              # M linear: M(V y) = (M V) y
+        if not confirm and abs(g[basis_size]) <= residual_tolerance:
+            return x, iteration_count
         r = b - apply_A(x)
         residual_norm = norm(r)
         if residual_norm <= residual_tolerance:
@@ -1651,7 +1656,8 @@ def checked_dsa_solver(name):
     return name
 
 
-def diffusion_accelerator(A, method="auto", *, three_d=False, cells=None, fixed=False, ordering="MMD_AT_PLUS_A"):
+def diffusion_accelerator(A, method="auto", *, three_d=False, cells=None, fixed=False, ordering="MMD_AT_PLUS_A",
+                          xp=np):
     """b -> x for a symmetric diffusion operator on the host that accelerates a transport
     iteration: it changes the cost of a solve, not its answer.
 
@@ -1663,7 +1669,8 @@ def diffusion_accelerator(A, method="auto", *, three_d=False, cells=None, fixed=
     and 37 % more on 105,600 (2D/1D, HP-MR; 2027-01-01). ``"auto"``: amg for 3-D operators on more than
     :data:`DSA_AMG_CELLS` ``cells``, else lu. ``fixed``: two cycles all the same, a linear operator for
     plain GMRES. ``ordering``: SuperLU's, for lu. The minimum-degree one did not end in 4 minutes on a 2-D mesh
-    along the pins of the HP-MR (122,280 cells with up to 10 neighbours), COLAMD takes 0.4 s there."""
+    along the pins of the HP-MR (122,280 cells with up to 10 neighbours), COLAMD takes 0.4 s there.
+    ``xp``: where b and x live; the fixed cycles run there, lu stays on the host."""
     from importlib.util import find_spec
 
     from scipy.sparse.linalg import splu
@@ -1673,22 +1680,29 @@ def diffusion_accelerator(A, method="auto", *, three_d=False, cells=None, fixed=
     if method == "amg":
         A = A.tocsr()
         if fixed:
-            return amg_cycles(A)
+            return amg_cycles(A, xp=xp)
         cycle, inverse = amg_cycles(A, cycles=1), 1.0 / A.diagonal()
         return lambda b: pcg(A.__matmul__, b, np.zeros_like(b), inverse, np, rtol=1e-2, maxiter=60,
                              precond=cycle, raise_on_fail=False)[0]
-    return splu(A.tocsc(), permc_spec=ordering, diag_pivot_thresh=0.0,
-                options=dict(SymmetricMode=ordering == "MMD_AT_PLUS_A")).solve
+    solve = splu(A.tocsc(), permc_spec=ordering, diag_pivot_thresh=0.0,
+                 options=dict(SymmetricMode=ordering == "MMD_AT_PLUS_A")).solve
+    return solve if xp is np else lambda b: xp.asarray(solve(asnumpy(b)))
 
 
-def amg_cycles(A, cycles=2, damping=0.7):
+def amg_cycles(A, cycles=2, damping=0.7, xp=np):
     """b -> x, ``cycles`` V-cycles for the symmetric positive definite CSR matrix
     ``A`` (host): smoothed aggregation, damped Jacobi, the coarsest level by its
-    inverse. A fixed linear operator, so a preconditioner for plain GMRES."""
+    inverse. A fixed linear operator, so a preconditioner for plain GMRES. ``xp``: where
+    the cycles run (the hierarchy is built on the host)."""
     hierarchy = seeded_sa_solver(A, max_coarse=300).levels
     levels = [(L.A.tocsr(), damping / L.A.diagonal(), L.P.tocsr(), L.P.T.tocsr())
               for L in hierarchy[:-1]]
     coarse = np.linalg.inv(hierarchy[-1].A.toarray())
+    if xp is not np:
+        from cupyx.scipy.sparse import csr_matrix
+        levels = [(csr_matrix(M), xp.asarray(D), csr_matrix(P), csr_matrix(R)) for M, D, P, R in levels]
+        coarse = xp.asarray(coarse)
+        A = levels[0][0] if levels else csr_matrix(A)
 
     def cycle(b, i=0):
         if i == len(levels):

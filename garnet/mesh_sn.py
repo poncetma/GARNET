@@ -41,7 +41,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import scipy.sparse as sp
-from scipy.sparse.linalg import LinearOperator, gmres, splu
+from scipy.sparse.linalg import splu
 
 from ._coarse_cmfd import HOST_MAX_CELLS, CoarseOuterMixer
 from ._arguments import renamed_argument
@@ -50,7 +50,7 @@ from ._eigen_driver import (EigenDriver, EigenEngine, InnerTolerance, SourceAnde
 from ._mesh_layers import LayeredMesh
 from ._mesh_sweep import LevelSweep
 from .backend import asnumpy, get_backend, resolve_device
-from .linalg import AMG_CELLS, checked_dsa_solver, diffusion_accelerator
+from .linalg import AMG_CELLS, checked_dsa_solver, diffusion_accelerator, gmres as krylov
 from .materials import Material
 from .mesh import Mesh, MeshGrid
 from .sn import (DEFAULT_N_POLAR, DEFAULT_N_POLAR_PRISMS, SNResult, _cmfd_power,
@@ -87,30 +87,36 @@ class _MeshSNEngine(EigenEngine):
     per point (cell, or corner), integrals with the point volumes."""
 
     def __init__(self, solver, phi, mixed):
-        s, home = solver, solver.home
-        self.solver, self.phi, self.before, self.groups = s, phi, phi, range(s.G)
-        self.volume, self.measure = s.point_volume, s.point_volume.sum()
-        self.nsf, self.chi = ([x.reshape(-1)[home] for x in field] for field in (s.nsf, s.chi))
-        self.scatter = [[None if x is None else x.reshape(-1)[home] for x in row]
-                        for row in s.scatter]
+        s, xp, home = solver, solver.xp, solver.home
+        self.solver, self.groups, self.xp = s, range(s.G), xp
+        self.phi = self.before = [xp.asarray(p) for p in phi]
+        self.volume, self.measure = s._maps(xp).point_volume, s.point_volume.sum()
+        # per point on the host; per cell on a GPU, where the points take them in every use (a third of the memory)
+        self.home = None if xp is np else s._maps(xp).home
+        here = lambda x: x.reshape(-1)[home] if xp is np else xp.asarray(x.reshape(-1))
+        self.nsf, self.chi = ([here(x) for x in field] for field in (s.nsf, s.chi))
+        self.scatter = [[None if x is None else here(x) for x in row] for row in s.scatter]
         self.order = list(self.groups)[::-1] if s.adjoint else list(self.groups)
         self.has_coarse = s.outer_acceleration == "cmfd"
-        self.mixer = CoarseOuterMixer([x * self.volume for x in self.nsf]) if mixed else None
+        self.mixer = CoarseOuterMixer([self._at(x) * self.volume for x in self.nsf], xp) if mixed else None
+
+    def _at(self, x):
+        return x if self.home is None else x[self.home]
 
     def integral(self, field):
         return field @ self.volume
 
     def source(self):
-        return sum(self.nsf[g] * self.phi[g] for g in self.groups)
+        return sum(self._at(self.nsf[g]) * self.phi[g] for g in self.groups)
 
     def scale(self, factor):
         self.phi = [p * factor for p in self.phi]
 
     def external(self, g):
-        q = self.chi[g] * self.fission
+        q = self._at(self.chi[g]) * self.fission
         for gf in self.groups:
             if gf != g and self.scatter[gf][g] is not None:
-                q = q + self.scatter[gf][g] * self.phi[gf]
+                q = q + self._at(self.scatter[gf][g]) * self.phi[gf]
         return q
 
     def sweep(self, source, k, tol):
@@ -130,7 +136,7 @@ class _MeshSNEngine(EigenEngine):
             p, _, J, Jb = s._sweep(g, q, s._incoming[g], currents=True)
             swept.append(p)
             currents.append((J, Jb))
-        found = s._positive([s._cell_average(p) for p in swept])
+        found = s._positive([asnumpy(s._cell_average(p)) for p in swept])
         if found is None:
             return None
         average, signs = found
@@ -140,15 +146,16 @@ class _MeshSNEngine(EigenEngine):
         if not ok:
             return None
         # the corners keep their shape within a cell
-        self.phi = [p * (c / a)[s.home] for p, c, a in zip(swept, new, average)]
+        home = s._maps(self.xp).home
+        self.phi = [p * self.xp.asarray(c / a)[home] for p, c, a in zip(swept, new, average)]
         return self.source(), k
 
     def change(self, factor):
         """Largest change of a group flux over the largest flux of the group."""
-        out = 0.0
+        out, xp = 0.0, self.xp
         for new, old in zip(self.phi, self.before):
             new = new * factor
-            out = max(out, np.max(np.abs(new - old)) / max(np.max(np.abs(new)), 1e-30))
+            out = max(out, float(xp.max(xp.abs(new - old))) / max(float(xp.max(xp.abs(new))), 1e-30))
         return out
 
     def mix_coarse(self, source, error):
@@ -251,7 +258,10 @@ class MeshSNTransportSolver:
             raise ValueError("mesh S_N boundary faces are 'vacuum' or 'reflective', not "
                              + ", ".join(unknown))
         if checked_dsa_solver(dsa_solver) == "auto":
-            large = grid.centroid.shape[1] == 3 and grid.n_cells > AMG_CELLS
+            # a plane: equal at 70,476 cells, 53 ms (lu) to 29 ms (amg) at 127,176 (HP-MR along its pins, 2027-01-02)
+            # on the host; on a GPU the cycles run there and lu does not
+            large = grid.n_cells > (AMG_CELLS if grid.centroid.shape[1] == 3 or resolve_device(
+                device, cpu_only=engine == "lu") == "gpu" else 100_000)
             dsa_solver = "amg" if large and find_spec("pyamg") else "lu"
         self.dsa_solver = dsa_solver
         if engine not in (None, "lu", "levels"):
@@ -285,7 +295,7 @@ class MeshSNTransportSolver:
         self.home = self.cell if corner else np.arange(self.N)       # their cells
         self.point_volume = self.volume if corner else grid.cell_volume
         self._build_reflection()
-        self._order = self._sweep_orders()
+        self._level, self._orders, self._stream = self._sweep_levels_of_cells(), None, None
         self._clear()
         self._levels = LevelSweep(self, self.xp, graphs) if self.engine == "levels" else None
         self._block = self._cmfd_blocks(cmfd_cells)
@@ -307,6 +317,7 @@ class MeshSNTransportSolver:
         self._dsa = [None] * self.G
         self._incoming = [np.zeros(self._ref_link.size) for _ in range(self.G)]
         self._sweep_count = 0
+        self._on_device = {}                    # per group: fields on the GPU
 
     def _sibling(self, time_source=False):
         out = copy.copy(self)
@@ -452,53 +463,71 @@ class MeshSNTransportSolver:
         """The interior faces a sweep crosses: all of them."""
         return slice(None)
 
-    def _sweep_orders(self):
-        """Per ordinate, the unknowns in an upwind-to-downwind cell order."""
+    @property
+    def _order(self):
+        """Per ordinate, the unknowns in an upwind-to-downwind cell order (for LU)."""
+        if self._orders is None:
+            self._orders = [np.lexsort([self.cell, lv[self.cell]]) for lv in self._level]
+        return self._orders
+
+    def _sweep_levels_of_cells(self):
+        """Per ordinate and cell, one more than the level of the deepest cell upwind."""
         grid, crossed = self.grid, self._lateral_faces()
         a, b = grid.face_owner[crossed], grid.face_neighbor[crossed]
         v = grid.face_normal[crossed]
         flow = self._omega @ v.T
         ahead = flow > 0.0
-        level = _topological_sweep_levels(
+        return _topological_sweep_levels(
             [[np.where(s, a, b)] for s in ahead], [[np.where(s, b, a)] for s in ahead],
             self.active.reshape(-1), keys=[s.tobytes() for s in ahead])
-        self._level = level
-        return [np.lexsort([self.cell, lv[self.cell]]) for lv in level]
 
     # ---- the sweep -----------------------------------------------------------
-    def _streaming(self, m):
-        """Omega . grad of ordinate m (CSR), without the incoming boundary flux."""
-        f = self.up_v @ self._omega[m]
-        out, inc = np.maximum(f, 0.0), np.minimum(f, 0.0)
-        c = self.in_v @ self._omega[m]
-        a, b, i, j, n = self.up_a, self.up_b, self.in_a, self.in_b, self.cell.size
-        rows = [a, b, b, a, self.bd_a]
-        cols = [a, a, b, b, self.bd_a]
-        vals = [out, -out, -inc, inc, np.maximum(self.bd_v @ self._omega[m], 0.0)]
+    def _stream_maps(self, xp):
+        """What :meth:`_stream_values` needs on ``xp``, and the (row, column) of every value."""
+        a, b, i, j, d = self.up_a, self.up_b, self.in_a, self.in_b, self.bd_a
         ring = self.ring
         corners = np.bincount(ring)[ring]
         mean = (corners[i] == 3) & (ring[i] == ring[j]) & (not self.tri_engine_scb)
-        half, i2, j2 = 0.5 * c[~mean], i[~mean], j[~mean]
-        rows += [i2, i2, j2, j2]
-        cols += [i2, j2, j2, i2]
-        vals += [half, half, -half, -half]
-        net = np.bincount(i[mean], weights=c[mean], minlength=n)
-        net = net - np.bincount(j[mean], weights=c[mean], minlength=n)
-        k = np.flatnonzero(corners == 3)               # the mean of a triangle's corners
-        if mean.any():
-            first = np.searchsorted(ring, ring[k])
-            if self.adjoint:                           # its outflow: our inflow
-                rows.append(k)
-                cols.append(k)
-                vals.append(net[k])
+        half, i2, j2 = np.flatnonzero(~mean), i[~mean], j[~mean]
+        rows, cols = [a, b, b, a, d, i2, i2, j2, j2], [a, a, b, b, d, i2, j2, j2, i2]
+        k = np.flatnonzero(corners == 3) if mean.any() else np.zeros(0, int)   # the mean of a triangle's corners
+        first = np.searchsorted(ring, ring[k])
+        if k.size and self.adjoint:                            # its outflow: our inflow
+            rows.append(k)
+            cols.append(k)
+        if k.size:
             for step in range(3):
                 rows.append(k)
                 cols.append(first + step)
+        mean = np.flatnonzero(mean)
+        put = lambda x: xp.asarray(x)
+        return SimpleNamespace(rows=np.concatenate(rows), cols=np.concatenate(cols), xp=xp, k=put(k), first=put(first),
+                               half=put(half), mean=put(mean), i=put(i[mean]), j=put(j[mean]),
+                               up_v=put(self.up_v), in_v=put(self.in_v), bd_v=put(self.bd_v))
+
+    def _stream_values(self, m, s):
+        """The values of Omega . grad of ordinate m at the places of ``s``, :meth:`_stream_maps`."""
+        xp, n = s.xp, self.cell.size
+        omega = xp.asarray(self._omega[m])
+        f, c = s.up_v @ omega, s.in_v @ omega
+        out, inc, half = xp.maximum(f, 0.0), xp.minimum(f, 0.0), 0.5 * c[s.half]
+        vals = [out, -out, -inc, inc, xp.maximum(s.bd_v @ omega, 0.0), half, half, -half, -half]
+        if s.k.size:
+            net = xp.bincount(s.i, weights=c[s.mean], minlength=n) - xp.bincount(s.j, weights=c[s.mean], minlength=n)
+            if self.adjoint:
+                vals.append(net[s.k])
+            for step in range(3):
                 # the mean is not symmetric: the adjoint takes the transpose of
                 # the reversed direction's block, so that its k is the forward one
-                vals.append(-net[first + step] / 3.0 if self.adjoint else net[k] / 3.0)
-        return sp.csr_matrix((np.concatenate(vals),
-                              (np.concatenate(rows), np.concatenate(cols))), shape=(n, n))
+                vals.append(-net[s.first + step] / 3.0 if self.adjoint else net[s.k] / 3.0)
+        return xp.concatenate(vals)
+
+    def _streaming(self, m):
+        """Omega . grad of ordinate m (CSR), without the incoming boundary flux."""
+        if self._stream is None:
+            self._stream = self._stream_maps(np)
+        s, n = self._stream, self.cell.size
+        return sp.csr_matrix((self._stream_values(m, s), (s.rows, s.cols)), shape=(n, n))
 
     def _factors(self, g):
         if self._lu[g] is None:
@@ -517,9 +546,9 @@ class MeshSNTransportSolver:
         and unknown (:meth:`angular_layout`); ``keep_psi``: the angular flux too,
         last."""
         self._sweep_count += 1
-        base = q[self.point] * self.volume
         if self.engine == "levels":
-            return self._sweep_levels(g, base, incoming, currents, angular, keep_psi)
+            return self._sweep_levels(g, q, incoming, currents, angular, keep_psi)
+        base = q[self.point] * self.volume
         lus = self._factors(g)
         phi = np.zeros(self.home.size)
         back = np.empty_like(incoming)
@@ -554,20 +583,49 @@ class MeshSNTransportSolver:
         phi /= self.point_volume
         return ((phi, back) + ((J, Jb) if currents else ()) + ((kept,) if keep_psi else ()))
 
-    def _sweep_levels(self, g, base, incoming, currents, angular, keep_psi):
-        """``_sweep`` on the level engine."""
-        levels, nb = self._levels, len(self.mesh.bfaces)
-        gain = self._ref_gain / self.w[self._ref_m] * incoming
-        psi = levels.sweep(g, base, gain, angular)
-        phi = np.bincount(self.point, weights=levels.scalar(psi) * self.volume,
-                          minlength=self.home.size) / self.point_volume
+    def _maps(self, xp):
+        """The index and volume arrays of the points on ``xp`` (kept)."""
+        maps = self.__dict__.setdefault("_point_maps", {})
+        if xp not in maps:
+            wall = self.cell[self.bd_a[self._ref_link]]
+            maps[xp] = SimpleNamespace(**{k: xp.asarray(v) for k, v in dict(
+                home=self.home, point=self.point, volume=self.volume, point_volume=self.point_volume,
+                cell_volume=self.grid.cell_volume, wall=wall, gain=self._ref_gain,
+                inflow=self._ref_gain / self.w[self._ref_m]).items()},
+                corner=self.home.size == self.cell.size and self.home.size != self.N)
+        return maps[xp]
+
+    def _sum_points(self, xp, x):
+        """The sum of ``x`` over the points of every cell."""
+        if xp is np:
+            return np.bincount(self.home, weights=x, minlength=self.N)
+        if x.size == self.N:
+            return x
+        padded = xp.zeros(self.N * self._levels.S)
+        padded[self._levels.pad_dev] = x
+        return padded.reshape(self.N, -1).sum(axis=1)
+
+    def _sweep_levels(self, g, q, incoming, currents, angular, keep_psi):
+        """``_sweep`` on the level engine, on its backend; the flux and the outgoing flux
+        on the host where ``q`` is, the currents always."""
+        levels, xp, nb = self._levels, self.xp, len(self.mesh.bfaces)
+        maps, host = self._maps(xp), isinstance(q, np.ndarray)
+        base = xp.asarray(q)[maps.point] * maps.volume
+        psi = levels.sweep(g, base, maps.inflow * xp.asarray(incoming), angular)
+        phi = levels.scalar(psi)
+        if not maps.corner:
+            padded = xp.zeros(self.N * levels.S)
+            padded[levels.pad_dev] = phi * maps.volume
+            phi = padded.reshape(self.N, -1).sum(axis=1) / maps.point_volume
         back = levels.outgoing(psi)
+        if host:
+            phi, back = asnumpy(phi), asnumpy(back)
         kept = (psi.copy(),) if keep_psi else ()
         if not currents:
             return (phi, back) + kept
         J, out = levels.currents(psi)
         Jb = np.bincount(self.bd_face, weights=out, minlength=nb)
-        Jb -= np.bincount(self.bd_face[self._ref_link], weights=self._ref_gain * incoming,
+        Jb -= np.bincount(self.bd_face[self._ref_link], weights=self._ref_gain * asnumpy(incoming),
                           minlength=nb)
         J = np.bincount(self.up_face, weights=J, minlength=len(self.mesh.faces))
         return (phi, back, J, Jb) + kept
@@ -661,7 +719,7 @@ class MeshSNTransportSolver:
             A = self._cell_matrix(g, weight, np.zeros_like(weight), self._vacuum_weight(g))
             plane = self.mesh.centroid.shape[1] == 2
             self._dsa[g] = diffusion_accelerator(A, self.dsa_solver, fixed=True,
-                                                 ordering="COLAMD" if plane else "MMD_AT_PLUS_A")
+                                                 ordering="COLAMD" if plane else "MMD_AT_PLUS_A", xp=self.xp)
         return self._dsa[g]
 
     def _cmfd_matrix(self, g, phi, J, Jb, sign=1.0):
@@ -693,8 +751,9 @@ class MeshSNTransportSolver:
         return blocks(low)
 
     #: the CMFD's own error over that of the outer iterate it corrects. 1e-3 leaves the outers of the HP-MR with pins
-    #: as they are, 3e-3 costs 3 of 17 and 1e-2 5 of 13; to 1e-9 every time it took 2 to 4 times as long (2027-01-02)
-    CMFD_SHARE = 3e-4
+    #: as they are, 3e-3 costs 3 of 17 and 1e-2 5 of 13; to 1e-9 every time it took 2 to 4 times as long. On 6 x 6 cells
+    #: of tau = 20 the outers scatter from 178 to 360 with any share, 188 with none (2027-01-02)
+    CMFD_SHARE = 1e-4
 
     def _cmfd(self, swept, currents, k, order, signs=None, tol=1e-9):
         """The CMFD eigenproblem of the swept cell fluxes and face currents:
@@ -777,63 +836,71 @@ class MeshSNTransportSolver:
         """The within-group error of an iterate whose residual is ``r`` (flux,
         then the reflective faces' incoming flux): r itself plus the diffusion
         flux of the scattering source and of the inflow it stands for."""
-        P, wall = self.home.size, self.cell[self.bd_a[self._ref_link]]
-        gain = np.bincount(self.home, weights=self._within(g, r[:P]) * self.point_volume,
-                           minlength=self.N)
-        gain = gain + np.bincount(wall, weights=self._ref_gain * r[P:], minlength=self.N)
+        P, xp = self.home.size, self.xp
+        maps = self._maps(xp)
+        gain = self._sum_points(xp, self._within(g, r[:P]) * maps.point_volume)
+        if maps.wall.size:
+            gain = gain + xp.bincount(maps.wall, weights=maps.gain * r[P:], minlength=self.N)
         phi = self._dsa_solver(g)(gain)
-        out = np.array(r, float)
-        out[:P] += phi[self.home]
-        out[P:] += phi[wall]
+        out = xp.array(r, dtype=float)
+        out[:P] += phi[maps.home]
+        out[P:] += phi[maps.wall]
         return out
 
     def _within(self, g, x):
         """The source that the flux ``x`` of the points makes in its own group:
         scattering, and in 2D/1D minus the axial leakage."""
-        return self.ss_self[g].reshape(-1)[self.home] * x
+        field = self.ss_self[g].reshape(-1)
+        if isinstance(x, np.ndarray):
+            return field[self.home] * x
+        key = "self scattering", g
+        if key not in self._on_device:
+            self._on_device[key] = self.xp.asarray(field)
+        return self._on_device[key][self._maps(self.xp).home] * x
 
     def _solve_group(self, g, q, phi0, tol, angular=None, keep_psi=False):
         """Scalar flux of group g for the external source ``q``: GMRES on
         the flux and the reflective faces' incoming flux together. ``angular``:
         a source per ordinate besides (:meth:`_sweep`). ``keep_psi``: (flux,
-        angular flux), by one more sweep where GMRES ran."""
-        P = self.home.size
-        size = P + self._ref_link.size
+        angular flux), by one more sweep where GMRES ran. All of it runs on the
+        solver's backend; the flux comes back to where ``phi0`` is."""
+        P, xp, host = self.home.size, self.xp, isinstance(phi0, np.ndarray)
+        q = xp.asarray(q)
+        norm = lambda x: float(xp.sqrt(xp.sum(x * x)))
 
-        def response(x, source=0.0):
-            return np.concatenate(self._sweep(g, self._within(g, x[:P]) + source, x[P:]))
+        def response(x):
+            return xp.concatenate(self._sweep(g, self._within(g, x[:P]), x[P:]))
 
         def full(x):
             return self._sweep(g, self._within(g, x[:P]) + q, x[P:], angular=angular, keep_psi=keep_psi)
-        x0 = np.concatenate([phi0, self._incoming[g]])
+        x0 = xp.concatenate([xp.asarray(phi0), xp.asarray(self._incoming[g])])
         phi, back, *psi = full(x0)
-        residual = np.concatenate([phi, back]) - x0
+        residual = xp.concatenate([phi, back]) - x0
         # tol bounds the error, not the residual: with little absorption and
         # leakage (small reflected cells) the error is far larger
-        norm = np.linalg.norm(residual)
-        error = np.linalg.norm(self._error_estimate(g, residual))
-        target = (min(tol, 1e-4) * np.linalg.norm(x0 + residual)
-                  / max(1.0, error / max(norm, 1e-300)))
-        if norm <= target:
+        size = norm(residual)
+        error = norm(self._error_estimate(g, residual))
+        target = min(tol, 1e-4) * norm(x0 + residual) / max(1.0, error / max(size, 1e-300))
+        if size <= target:
             x = x0 + residual
         else:
-            M = None
-            if self.acceleration == "dsa-gmres":
-                M = LinearOperator((size, size), dtype=float,
-                                   matvec=lambda r: self._error_estimate(g, r))
-            A = LinearOperator((size, size), matvec=lambda x: x - response(x), dtype=float)
-            dx, info = gmres(A, residual, M=M, rtol=0.0, atol=target, restart=40, maxiter=20)
-            self._stalled = self._stalled or info != 0
+            precond = (lambda r: r) if self.acceleration != "dsa-gmres" else (
+                lambda r: self._error_estimate(g, r))
+            dx, steps = krylov(lambda x: x - response(x), residual, None, None, xp, rtol=0.0, atol=target,
+                               precond=precond, restart=40, maxiter=800, raise_on_fail=False, confirm=False)
+            self._stalled = self._stalled or steps >= 800
             x = x0 + dx
             if keep_psi:
                 phi, back, *psi = full(x)
-                x = np.concatenate([phi, back])
-        self._incoming[g] = x[P:]
-        return (x[:P], psi[0]) if keep_psi else x[:P]
+                x = xp.concatenate([phi, back])
+        self._incoming[g] = asnumpy(x[P:]) if host else x[P:]
+        phi = asnumpy(x[:P]) if host else x[:P]
+        return (phi, psi[0]) if keep_psi else phi
 
     def _cell_average(self, phi):
-        return np.bincount(self.home, weights=phi * self.point_volume,
-                           minlength=self.N) / self.grid.cell_volume
+        xp = np if isinstance(phi, np.ndarray) else self.xp
+        maps = self._maps(xp)
+        return self._sum_points(xp, phi * maps.point_volume) / maps.cell_volume
 
     def _start(self):
         """(point fluxes, k) of the first outer without a starting flux."""
@@ -873,16 +940,17 @@ class MeshSNTransportSolver:
         engine = _MeshSNEngine(self, phi, mixed)
         floor, resolvable = inner_floor(None, tol_k, 1e-10)
         out = EigenDriver(
-            engine, np,
+            engine, self.xp,
             tolerance=InnerTolerance(share=0.005 if mixed else 0.05,
                                      floor=floor, with_k=True),
             stopping=StoppingTest(tol_k, tol_source,
                                   inner_limit=np.nextafter(max(1e-8, tol_k), 0.0),
                                   resolvable=resolvable),
-            mixing=SourceAnderson(6, np, weights=self.point_volume),
+            mixing=SourceAnderson(6, self.xp, weights=engine.volume),
             max_outer=max_outer, verbose=verbose).solve(engine.source(), k)
-        self.point_flux = np.stack(engine.phi)
-        flux = np.stack([self._cell_average(p) for p in engine.phi])
+        self.point_flux = np.stack([asnumpy(p) for p in engine.phi])
+        self._incoming = [asnumpy(x) for x in self._incoming]
+        flux = np.stack([self._cell_average(p) for p in self.point_flux])
         return SNResult(
             k_eff=float(out.k), flux=flux, converged=out.converged and not self._stalled,
             outer_iterations=out.outers, solve_seconds=time.perf_counter() - t0,

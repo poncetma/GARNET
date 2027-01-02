@@ -28,6 +28,7 @@ import copy
 
 import numpy as np
 
+from ._cmfd_2d1d import _scatter_add
 from .backend import asnumpy
 
 _KERNEL = r"""
@@ -101,8 +102,10 @@ _modules = {}                   # compiled kernels by (S, W, WALLS)
 
 
 class LevelSweep:
-    #: how a GPU keeps the order of the levels: "blocks" or "launches" (see the module)
-    MODE = "blocks"
+    #: how a GPU keeps the order of the levels: "blocks" or "launches" (see the module); "auto": launches from
+    #: WIDE pairs a level and block on. HP-MR, GH200: 134 pairs 6.7 ms (blocks) to 10.5, 667 pairs 50 to 25 ms
+    MODE = "auto"
+    WIDE = 350
     #: launches: replay the sweep of a group as a CUDA graph; False: launch every time
     GRAPHS = True
     #: threads of a block
@@ -135,6 +138,7 @@ class LevelSweep:
         np.maximum.at(self.depth, block, level + 1)
         row_of = np.empty(M * N, np.int64)
         row_of[order] = np.arange(M * N)
+        row_of = xp.asarray(row_of)
         self.pairs, self.cells = order, order % N
         # Corner blocks by kind: cells of the same shape have the same one, and the
         # same weights of their inflow, so they (and the inverses of every group) are
@@ -142,46 +146,86 @@ class LevelSweep:
         # to 1e-11 of the largest.
         # most inflows of a corner: no more than the faces it has
         self.width = width = max(1, int(np.bincount(np.concatenate([s.up_a, s.up_b]), minlength=1).max()))
-        kinds, seen = [], {}
-        self.kind, upwind = np.empty(M * N, np.int64), np.full((M * N, S, width), -1, np.int32)
-        mix = np.random.default_rng(1).integers(1, 2**62, S * S + S + S * width) * 2 + 1
-        padding = np.eye(S) * (np.arange(S) >= count[:, None])[:, :, None]
-        for m in range(M):                              # one at a time: all of them are 90 GB on a large core
-            row, col, val, slot, own = self._links(m)
-            blocks, weight = padding.copy(), np.zeros((N * S, width))
-            blocks[cell[own.row], local[own.row], local[own.col]] += own.data
-            weight[self.pad[row], slot] = val
+        #
+        # The places of the matrix' values are the same for every ordinate: they are sorted once, and the rest is
+        # array work on ``xp``. (A sparse matrix per ordinate on the host: 198 s before a 3-D S_N solve
+        # of 673 s on a GPU, 563,808 cells, 2027-01-02.)
+        stream = s._stream_maps(xp)
+        rows, cols = stream.rows, stream.cols
+        inside = np.flatnonzero(cell[rows] == cell[cols])
+        inside = inside[np.argsort(cell[rows[inside]], kind="stable")]
+        block_cell, block_place = cell[rows[inside]], local[rows[inside]] * S + local[cols[inside]]
+        # between cells: a place of every link among the inflows of its unknown
+        across = np.flatnonzero(cell[rows] != cell[cols])
+        across = across[np.lexsort([cols[across], rows[across]])]
+        row, col = rows[across], cols[across]
+        new = np.concatenate([[True], (row[1:] != row[:-1]) | (col[1:] != col[:-1])]) if row.size else np.zeros(0, bool)
+        link = np.cumsum(new) - 1                                   # two faces between the same corners: one link
+        row, col = row[new], col[new]
+        slot = np.arange(row.size) - np.searchsorted(row, row)
+        place = self.pad[row] * width + slot
+        mix = xp.asarray(np.random.default_rng(1).integers(1, 2**62, S * S + S + S * width) * 2 + 1)
+        edge = xp.asarray(np.searchsorted(block_cell, np.arange(N + 1)))
+        several = xp.asarray(np.flatnonzero(~new)) if not new.all() else None
+        inside, across, link, place, source, block_cell, block_place, corners = (xp.asarray(x) for x in (
+            inside, across, link, place, self.pad[col], block_cell, block_place, count))
+        first_link = xp.asarray(np.flatnonzero(new))
+        volumes = xp.asarray(volume)
+        of_volume = (xp.rint(volumes * (1e11 / volume.max())).astype(np.int64) * mix[S * S:S * S + S]).sum(axis=1)
+        from_ = xp.full(N * S * width, -1, np.int32)
+        from_[place] = source.astype(np.int32)
+        from_ = from_.reshape(N * S, width)
+        every = xp.arange(N * S)[:, None]
+        self.kind, self.upwind = xp.empty(M * N, np.int32), xp.empty((M * N, S, width), np.int32)
+        kinds, number = [], 0
+        for m in range(M):
+            values = s._stream_values(m, stream)
+            own, inflow = values[inside], -values[across]
+            if several is not None:
+                total = xp.zeros(row.size)
+                _scatter_add(xp, total, link, inflow)
+                inflow = total
+            largest = float(xp.max(xp.abs(own)))
+            weight = xp.zeros(N * S * width)
+            weight[place] = inflow
+            weight = weight.reshape(N * S, width)
+            up = xp.where(weight != 0.0, from_, -1)
+            if width > 1:                            # by weight: the same for cells of one shape
+                by = xp.argsort(weight, axis=1)
+                weight, up = weight[every, by], up[every, by]
             weight = weight.reshape(N, S, width)
-            from_ = np.full((N * S, width), -1, np.int32)
-            from_[self.pad[row], slot] = self.pad[col]
-            rows = row_of[m * N:(m + 1) * N]
-            upwind[rows] = from_.reshape(N, S, width)
-            largest = np.abs(blocks).max()
-            entries = np.concatenate([blocks.reshape(N, -1) / largest, volume / volume.max(),
-                                      weight.reshape(N, -1) / largest], axis=1)
-            code = (np.rint(entries * 1e11).astype(np.int64) * mix).sum(axis=1)     # wraps
-            code, first, back = np.unique(code, return_index=True, return_inverse=True)
-            number = np.empty(code.size, np.int64)
-            for i, (c, f) in enumerate(zip(code.tolist(), first)):
-                if (m, c) not in seen:
-                    seen[m, c] = len(kinds)
-                    kinds.append((blocks[f], volume[f], weight[f]))
-                number[i] = seen[m, c]
-            self.kind[rows] = number[back]
-        self.kinds = [np.stack(x) for x in zip(*kinds)]     # blocks, corner volumes, weights
+            at = row_of[m * N:(m + 1) * N]
+            self.upwind[at] = up.reshape(N, S, width)
+            # a hash of every cell's entries (wraps)
+            part = xp.rint(own * (1e11 / largest)).astype(np.int64) * mix[block_place]
+            total = xp.concatenate([xp.zeros(1, np.int64), xp.cumsum(part)])
+            code = of_volume + total[edge[1:]] - total[edge[:-1]] + (
+                xp.rint(weight * (1e11 / largest)).astype(np.int64).reshape(N, -1) * mix[S * S + S:]).sum(axis=1)
+            _, first, back = xp.unique(code, return_index=True, return_inverse=True)
+            self.kind[at] = (number + back.reshape(-1)).astype(np.int32)
+            size = int(first.size)
+            number += size
+            # the blocks of one cell of every kind
+            chosen = xp.full(N, -1)
+            chosen[first] = xp.arange(size)
+            blocks = (xp.eye(S) * (xp.arange(S) >= corners[first][:, None])[:, :, None]).reshape(-1)     # the padding
+            k = xp.flatnonzero(chosen[block_cell] >= 0)
+            _scatter_add(xp, blocks, chosen[block_cell[k]] * S * S + block_place[k], own[k])
+            kinds.append((blocks.reshape(size, S, S), volumes[first], weight[first]))
+        self.kinds = [xp.concatenate(x) for x in zip(*kinds)]     # blocks, corner volumes, weights
         self.volume = xp.asarray(volume)
         self.w = xp.asarray(s.w)
         self.omega = xp.asarray(s._omega)
-        self.upwind = xp.asarray(upwind)
         if xp is not np:
             self.start_dev, self.depth_dev, self.pairs_dev, self.corners = (
                 xp.asarray(x.astype(np.int32)) for x in (self.start, self.depth, order, count))
         self.psi, self.source = xp.zeros(M * N * S), xp.zeros((N, S))
+        self.pad_dev = xp.asarray(self.pad)
         # reflective faces: their inflow enters (ordinate, unknown) sources;
         # a corner between two of them takes both
         place = s._ref_m * N * S + self.pad[s.bd_a[s._ref_link]]
         self.wall, where = np.unique(place, return_inverse=True)
-        self.wall_of = where
+        self.wall_of = xp.asarray(where.reshape(-1))
         self.walls, self.time_source = None, False
         if self.wall.size:
             self.walls = xp.zeros((M * N, S))
@@ -192,6 +236,12 @@ class LevelSweep:
         self.graph_error = None
         self._current_maps = None
 
+    @property
+    def mode(self):
+        if self.MODE != "auto":
+            return self.MODE
+        return "launches" if self.pairs.size > self.WIDE * (self.start.size - 1) else "blocks"
+
     def _regions(self):
         """The region of every cell: no swept face joins two regions."""
         from scipy.sparse import coo_matrix
@@ -201,21 +251,6 @@ class LevelSweep:
         a, b = s.grid.face_owner[crossed], s.grid.face_neighbor[crossed]
         return connected_components(coo_matrix((np.ones(a.size), (a, b)), shape=(s.N, s.N)),
                                     directed=False)[1]
-
-    def _links(self, m):
-        """Ordinate m's inflow: (unknown, upwind unknown, weight, its number among the
-        unknown's), and the entries inside the cells."""
-        cell, A = self.s.cell, self.s._streaming(m).tocsr()
-        A.sum_duplicates()
-        A = A.tocoo()
-        inside = cell[A.row] == cell[A.col]
-        keep = ~inside & (A.data != 0.0)
-        row, col, val = A.row[keep], A.col[keep], -A.data[keep]
-        order = np.lexsort([val, row])                  # by weight: the same for cells of one shape
-        row, col, val = row[order], col[order], val[order]
-        slot = np.arange(row.size) - np.searchsorted(row, row)
-        own = type(A)((A.data[inside], (A.row[inside], A.col[inside])), shape=A.shape)
-        return row, col, val, slot, own
 
     def share(self, solver, time_source=False):
         """This sweep for another solver of the same mesh and ordinates (its own
@@ -228,24 +263,27 @@ class LevelSweep:
             out.walls = self.xp.zeros((solver.M * solver.N, self.S))
         return out
 
+    def _cells_of_pairs(self):
+        return self.cells if self.xp is np else self.pairs_dev % self.s.N
+
     def _table(self, g):
         """Group g's inverse corner blocks and inflow weights, one per (kind, Sigma_t),
         and every pair's index into them."""
         if self.tables[g] is None:
             xp, S = self.xp, self.S
             values, which = np.unique(self.s.st[g].reshape(-1), return_inverse=True)
-            number, index = np.unique(self.kind * values.size + which.reshape(-1)[self.cells],
-                                      return_inverse=True)
-            kind, sigma = number // values.size, values[number % values.size]
+            number, index = xp.unique(self.kind.astype(np.int64) * values.size
+                                      + xp.asarray(which.reshape(-1))[self._cells_of_pairs()], return_inverse=True)
+            index = index.reshape(-1).astype(np.int32)
+            kind, sigma = number // values.size, xp.asarray(values)[number % values.size]
             table, eye = xp.empty((number.size, S, S)), xp.arange(S)
             chunk = max(1, int(2.5e7) // S**2)
             for a in range(0, number.size, chunk):
                 k = kind[a:a + chunk]
-                B = xp.asarray(self.kinds[0][k])
-                B[:, eye, eye] += xp.asarray(sigma[a:a + chunk, None] * self.kinds[1][k])
+                B = self.kinds[0][k]
+                B[:, eye, eye] += sigma[a:a + chunk, None] * self.kinds[1][k]
                 table[a:a + chunk] = xp.linalg.inv(B)
-            self.tables[g] = (table, xp.asarray(self.kinds[2][kind]),
-                              xp.asarray(index.reshape(-1).astype(np.int32)))
+            self.tables[g] = table, self.kinds[2][kind], index
         return self.tables[g]
 
     def _run_arrays(self, table):
@@ -278,7 +316,7 @@ class LevelSweep:
         inverse, weight, index = table
         args = (self.pairs_dev, index, self.upwind, self.corners, inverse, weight, self.source,
                 self.source if self.walls is None else self.walls, self.psi, np.int32(self.s.N))
-        if self.MODE == "blocks":
+        if self.mode == "blocks":
             kernel = self._kernel("sweep_blocks")
             threads = max(32, min(self.THREADS, int(kernel.max_threads_per_block)) // 32 * 32)
             kernel((self.blocks,), (threads,), (self.start_dev, self.depth_dev,
@@ -294,7 +332,7 @@ class LevelSweep:
         graph (launching them for good if the capture fails). The kernels allocate
         nothing, so the graph holds only arrays of this object."""
         table = self._table(g)
-        if self.graphs is None or self.MODE != "launches":
+        if self.graphs is None or self.mode != "launches":
             self._run(table)
             return
         cuda = self.xp.cuda
@@ -321,28 +359,27 @@ class LevelSweep:
     def sweep(self, g, base, inflow, angular=None):
         """Angular flux (M, N S) for the source ``base`` per unknown and the
         ``inflow`` of the reflective (ordinate, link) pairs, both integrated,
-        and ``angular`` (M, N S), a source per ordinate. A reused buffer."""
-        xp, s = self.xp, self.s
-        source = np.zeros(s.N * self.S)
-        source[self.pad] = base
-        self.source[...] = xp.asarray(source.reshape(s.N, self.S))
+        and ``angular`` (M, N S), a source per ordinate; on the solver's
+        backend. A reused buffer."""
+        xp = self.xp
+        self.source.reshape(-1)[self.pad_dev] = base
         if self.time_source:
-            self.walls[...] = 0.0 if angular is None else angular.reshape(self.walls.shape)
+            self.walls[...] = 0.0 if angular is None else xp.asarray(angular).reshape(self.walls.shape)
         if self.wall.size:
-            into = xp.asarray(np.bincount(self.wall_of, weights=inflow, minlength=self.wall.size))
+            into = xp.bincount(self.wall_of, weights=inflow, minlength=self.wall.size)
             if self.time_source:
                 into = into + self.walls.reshape(-1)[self.wall_dev]
             self.walls.reshape(-1)[self.wall_dev] = into
         self._execute(g)
-        return self.psi.reshape(s.M, -1)
+        return self.psi.reshape(self.s.M, -1)
 
     def scalar(self, psi):
-        """sum_m w_m psi_m per unknown, on the host."""
-        return asnumpy(self.w @ psi)[self.pad]
+        """sum_m w_m psi_m per unknown."""
+        return (self.w @ psi)[self.pad_dev]
 
     def outgoing(self, psi):
-        """The angular flux that each reflective pair sends back (host)."""
-        return np.zeros(0) if not self.wall.size else asnumpy(psi.reshape(-1)[self.back])
+        """The angular flux that each reflective pair sends back."""
+        return self.xp.zeros(0) if not self.wall.size else psi.reshape(-1)[self.back]
 
     def currents(self, psi):
         """Per upwind link the net current, per boundary link the outgoing one."""

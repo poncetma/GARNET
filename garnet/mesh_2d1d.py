@@ -205,7 +205,49 @@ class MeshSN2D1DSolver(MeshSNTransportSolver):
         return self._leakage[g]
 
     def _within(self, g, x):
-        return super()._within(g, x) - self._leakage_matrix(g) @ x
+        if isinstance(x, np.ndarray):
+            return super()._within(g, x) - self._leakage_matrix(g) @ x
+        return super()._within(g, x) - self._leakage_of(g, x, self.xp)
+
+    def _axial_links(self):
+        """The links across horizontal faces and the axial ends: (face among ``_up``, share of it,
+        point a, point b) and (end, share, point)."""
+        grid = self.grid
+        place = np.full(len(grid.face_owner), -1)
+        place[self._up] = np.arange(self._up.size)
+        link = np.flatnonzero(place[self.up_face] >= 0)
+        f = place[self.up_face[link]]
+        inner = (f, np.abs(self.up_v[link, 2]) / grid.face_measure[self._up[f]],
+                 self.point[self.up_a[link]], self.point[self.up_b[link]])
+        place = np.full(len(grid.boundary_owner), -1)
+        place[self._ends] = np.arange(self._ends.size)
+        link = np.flatnonzero(place[self.bd_face] >= 0)
+        f = place[self.bd_face[link]]
+        return inner, (f, np.abs(self.bd_v[link, 2]) / grid.boundary_measure[self._ends[f]],
+                       self.point[self.bd_a[link]])
+
+    def _leakage_of(self, g, x, xp):
+        """:meth:`_leakage_matrix` times ``x`` on ``xp``, without the matrix: assembled for every
+        group in every outer, it was most of the host's work there."""
+        from ._cmfd_2d1d import _scatter_add
+        maps = self._maps(xp)
+        if not hasattr(maps, "axial"):
+            maps.axial = [[xp.asarray(v) for v in part] for part in self._axial_links()]
+        (f, share, a, b), (e, end_share, c) = maps.axial
+        _, _, inner, ends, drift, end_drift = self._axial_data()
+        key = "leakage", g
+        kept = self._on_device.get(key)
+        if kept is None or kept[0] is not drift or kept[1] is not end_drift:
+            kept = drift, end_drift, [xp.asarray(v) for v in (
+                inner[g] + drift[g], drift[g] - inner[g], ends[g] + end_drift[g])]
+            self._on_device[key] = kept
+        out, inc, end = kept[2]
+        flow = share * (out[f] * x[a] + inc[f] * x[b])
+        y = xp.zeros_like(x)
+        _scatter_add(xp, y, a, flow)
+        _scatter_add(xp, y, b, -flow)
+        _scatter_add(xp, y, c, end[e] * end_share * x[c])
+        return y / maps.point_volume
 
     # ---- diffusion operators ---------------------------------------------------------
     def _diffusion_weight(self, g, thick=False):

@@ -444,6 +444,8 @@ The work plan and its rationale are in
 
 - **The S_N sweep of unstructured meshes on a GPU is one kernel** (`LevelSweep.MODE`), without work arrays: about 200 bytes of GPU
   memory an (ordinate, cell) pair instead of 1,350. Its CMFD is solved as far as the outer iteration needs.
+  Group solves, DSA (multigrid), outer iterations and the sweep's tables are on the GPU as well. 2-D HP-MR along its pins, 12 rays,
+  127,176 cells, GH200: 85 s before, 15 s now.
 - **2D/1D on meshes:** faces with a one-sided axial drift mixed two forms of it under relaxation, which ended at a slightly
   different k or did not end. Not in any release.
 - **A mesh along the pins and heat pipes of the HP-MR:** `hpmr_problem(pins=True, mesh="conforming", pin_sectors=6)` (or 12, 24;

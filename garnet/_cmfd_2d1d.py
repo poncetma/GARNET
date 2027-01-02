@@ -51,8 +51,7 @@ def _scatter_add(xp, out, index, values):
     if xp is np:
         np.add.at(out, index, values)
     else:
-        import cupyx
-        cupyx.scatter_add(out, index, values)
+        xp.add.at(out, index, values)
 
 
 class StackedCMFD:
