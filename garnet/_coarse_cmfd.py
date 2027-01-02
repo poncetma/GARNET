@@ -68,8 +68,12 @@ from .backend import asnumpy
 #: the device.
 HOST_MAX_CELLS = 5_000
 
-#: Largest block size "auto" picks (b x b cells or rhombi).
-AUTO_MAX_BLOCK = 16
+#: ... and blocks (:class:`CoarseMeshCMFD`, :class:`AggregatedCMFD`) up to twice as many: HP-MR with its
+#: pins at refine 8, 40 planes, 8080 blocks: 2D/1D 297 s host / 467 s device, S_N 248 / 400 s (2027-01-02).
+HOST_BLOCKS = 2
+
+#: Largest block size "auto" picks (b x b cells or rhombi), and above LARGE_MESH cells.
+AUTO_MAX_BLOCK, AUTO_MAX_BLOCK_LARGE = 16, 32
 
 
 #: ... and the fewest blocks per layer an "auto" CMFD keeps: with fewer, the
@@ -78,25 +82,46 @@ AUTO_MAX_BLOCK = 16
 #: refine 1 with 8 x 8 blocks 160 outers against 10).
 AUTO_MIN_BLOCKS = 100
 
+#: Above this many cells a CMFD without blocks is most of the memory and of the time, and half as many blocks per
+#: layer are still better than none: HP-MR with its pins at refine 8, 40 planes (844,800 cells), 2D/1D: none 336 s and
+#: 39 GB, 202 blocks per layer 297 s and 26 GB, 59 blocks 170 s and 25 GB.
+LARGE_MESH = 500_000
+
 
 def auto_block(fine, coarse, per_layer=None, otherwise_largest=False):
     """The "auto" block size of a coarse CMFD: 1 while the ``fine`` unknowns
     fit the direct host solve (:data:`HOST_MAX_CELLS`), else the smallest
     b = 2, 4, ... :data:`AUTO_MAX_BLOCK` for which ``coarse(b)`` do. A larger
     b only costs outers. With ``per_layer(b)``, the blocks per layer, b stops
-    before they fall below :data:`AUTO_MIN_BLOCKS`. When no such b fits: 1
-    (blocks that still need the device solve cost outers and save nothing:
-    HP-MR refine 2 with 40 layers, 2D/1D on a GPU, 13,200 blocks of 52,800
+    before they fall below :data:`AUTO_MIN_BLOCKS`.
+
+    When no such b fits: on a mesh of more than :data:`LARGE_MESH` cells the smallest b up to
+    :data:`AUTO_MAX_BLOCK_LARGE` that does with half as many blocks per layer, then one with up to
+    :data:`HOST_BLOCKS` times the unknowns (until 2027-01-02 no blocks: the largest cores ran out of
+    memory). On a smaller one 1 (blocks that still need the device solve cost outers and save
+    nothing: HP-MR refine 2 with 40 layers, 2D/1D on a GPU, 13,200 blocks of 52,800
     cells: 39 outers and 255 s against 17 and 50 s, 2026-12-28), or with
     ``otherwise_largest`` the last b tried (the step's two-grid cycle, whose
     alternative is one LU per group on the cells)."""
-    b = 1
-    while fine > HOST_MAX_CELLS and b < AUTO_MAX_BLOCK:
-        if per_layer is not None and per_layer(2 * b) < AUTO_MIN_BLOCKS:
-            break
-        b *= 2
-        fine = coarse(b)
-    return b if fine <= HOST_MAX_CELLS or otherwise_largest else 1
+    if fine <= HOST_MAX_CELLS:
+        return 1
+
+    def smallest(most, fewest, largest):
+        b = 1
+        while 2 * b <= largest and (per_layer is None or per_layer(2 * b) >= fewest):
+            b *= 2
+            if coarse(b) <= most:
+                return b, True
+        return b, False
+    b, fits = smallest(HOST_MAX_CELLS, AUTO_MIN_BLOCKS, AUTO_MAX_BLOCK)
+    if fits or otherwise_largest:
+        return b
+    if fine > LARGE_MESH:
+        for most in (HOST_MAX_CELLS, HOST_BLOCKS * HOST_MAX_CELLS):
+            b, fits = smallest(most, AUTO_MIN_BLOCKS // 2, AUTO_MAX_BLOCK_LARGE)
+            if fits:
+                return b
+    return 1
 
 
 def block_count(active, b):
@@ -196,7 +221,7 @@ class CoarseMeshCMFD:
     (:class:`StackedCMFD` 8-tuples), in the order of the current arrays the
     solver passes to :meth:`update`. ``axial``: None, or a callable g -> the
     coarse axial matrix (2D/1D), called after the coarse mesh is set up.
-    ``backend``: "auto" (host up to :data:`HOST_MAX_CELLS` coarse
+    ``backend``: "auto" (host up to :data:`HOST_BLOCKS` x :data:`HOST_MAX_CELLS` coarse
     cells, else the solver's), "host" or "device"."""
 
     def __init__(self, s, p, fmap, families, backend="auto", axial=None):
@@ -216,7 +241,7 @@ class CoarseMeshCMFD:
         fmap[act] = inv
         Nc = self.Nc = int(inv.max()) + 1
         host = (backend == "host" or p.xp is np
-                or (backend == "auto" and Nc <= HOST_MAX_CELLS))
+                or (backend == "auto" and Nc <= HOST_BLOCKS * HOST_MAX_CELLS))
         self.xp = np if host else p.xp
         self.host = host
         self.fmap = fmap

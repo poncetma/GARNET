@@ -71,7 +71,7 @@ def limit(monkeypatch):
 def test_the_rule():
     """Smallest power of two that fits, 1 at the limit, 16 at most; 1 when
     none fits (such blocks cost outers and save nothing), except where the
-    alternative is worse (the step's two-grid cycle)."""
+    alternative is worse (the step's two-grid cycle) and on large meshes."""
     per_block = {b: 80_000 // (2 * b * b) for b in (2, 4, 8, 16)}      # 10000, 2500, ...
     assert auto_block(80_000, per_block.get) == 4
     assert auto_block(5_000, per_block.get) == 1
@@ -83,6 +83,20 @@ def test_the_rule():
     assert auto_block(80_000, per_block.get, {2: 400, 4: 100}.get) == 4
     assert auto_block(80_000, per_block.get, {2: 400, 4: 99}.get) == 1
     assert auto_block(80_000, per_block.get, {2: 400, 4: 99}.get, otherwise_largest=True) == 2
+
+
+def test_large_meshes_always_get_blocks():
+    """The cases that ran without blocks, or out of memory, until 2027-01-02: (cells, {b: blocks}, {b: blocks per layer})
+    of the HP-MR with its pins at refine 8 x 40, 16 x 40 and 24 x 20. A mesh just below LARGE_MESH keeps the former rule."""
+    r8x40 = {2: 110_000, 4: 29_320, 8: 8_080, 16: 2_360, 32: 840}
+    r16x40 = {2: 430_000, 4: 111_400, 8: 29_320, 16: 8_080, 32: 2_360}
+    r24x20 = {2: 480_000, 4: 123_140, 8: 31_880, 16: 8_540, 32: 2_440}
+    for cells, blocks, layers, want in ((844_800, r8x40, 40, 16), (3_379_200, r16x40, 40, 32), (3_801_600, r24x20, 20, 32)):
+        assert auto_block(cells, blocks.get, lambda b: blocks[b] / layers) == want
+    few = {2: 20_000, 4: 9_000, 8: 2_400}                   # only the second limit, of twice as many blocks, is met
+    assert auto_block(600_000, few.get, {2: 220, 4: 90, 8: 24}.get) == 4
+    assert auto_block(_coarse_cmfd.LARGE_MESH, r8x40.get, lambda b: r8x40[b] / 40) == 1
+    assert auto_block(844_800, r8x40.get, lambda b: r8x40[b] / 40, otherwise_largest=True) == 8
 
 
 def test_block_count_is_the_number_of_blocks_used():

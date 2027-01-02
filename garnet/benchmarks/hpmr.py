@@ -1212,8 +1212,10 @@ def _extruded_problem(refine: int = 4, nz: int = 20, drum_angle_deg=0.0,
 #: the drums and their hexagons has 4 area / perimeter = 1.5 cm for a drum's six
 #: corners each on its own and 3.3 cm where three drums meet.
 CENTRAL_AXIAL_LIMIT, GAP_AXIAL_LIMIT = PITCH / 3.0, 0.7
-#: cm, for the heat pipes of a pin-resolved core: a third of their width, as in the central cell.
-PIPE_AXIAL_LIMIT = 2.0 * 0.97 / 3.0
+#: cm, for the heat pipes (1.94 cm wide) of a pin-resolved core, fitted to 3-D S_N at 90 degrees. 2D/1D minus S_N at
+#: refine 8 / 16: k +148 / +46 pcm, power per 20 cm within 0.6 / 1.2 %. A third of the width, the rule of the central
+#: cell, is too strict between thin walls (k +418 / +445, 5.7 / 6.8 %), no limit too loose (-243 / -1007, 5 / 13 %).
+PIPE_AXIAL_LIMIT = 3.0
 
 
 def hpmr_axial_diffusion_limit(problem, central: float = CENTRAL_AXIAL_LIMIT,

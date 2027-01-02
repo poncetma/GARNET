@@ -284,10 +284,14 @@ def test_every_builder_defaults_to_the_published_geometry():
 
 def test_the_pin_resolved_core_has_the_limits_of_the_homogenized_one():
     from garnet.benchmarks import hpmr_problem
+    from garnet.benchmarks.hpmr import hpmr_axial_diffusion_limit
     core, pins = hpmr_problem(4, 10, drums=30.0, data="placeholder"), hpmr_problem(4, 10, drums=30.0,
                                                                            pins=True)
+    hole = [np.isfinite(hpmr_axial_diffusion_limit(p, pipe=np.inf)[0]) & p.active for p in (core, pins)]
+    assert hole[0].any() and np.array_equal(*hole)
+    # by default the heat pipes as well (2027-01-01), which the homogenized core does not show
     limited = [np.isfinite(p.axial_diffusion_limit[0]) & p.active for p in (core, pins)]
-    assert limited[0].any() and np.array_equal(*limited)
+    assert np.array_equal(limited[0], hole[0]) and np.all(limited[1] >= hole[1]) and limited[1].sum() > hole[1].sum()
 
 
 def test_no_3d_script_solves_diffusion_without_the_axial_limits():

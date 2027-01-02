@@ -442,10 +442,15 @@ The work plan and its rationale are in
 
 ### Changed
 
-- **Axial diffusion in heat pipes is limited** in the pin-resolved 3-D HP-MR (2D/1D, diffusion, SP_N, SDP_N): a third of a
-  pipe's width, 0.65 cm, never below the D of the graphite around it, for the pipe's share of a cell's area
-  (`hpmr_axial_diffusion_limit(pipe=)`; `np.inf` for none). Without it the axial D of a fuel hexagon, and the leakage, grew
-  with every refinement: 3.09 cm at refine 8, 3.91 at 16, now 2.29 at both. **Results of these cores change**; S_N has no D.
+- **Less memory for 2D/1D and 3-D S_N**: the nodal axial solver keeps the responses of one group at a time, not of all, and
+  builds them in chunks; the corner currents of prism S_N use a fifth of the temporaries. Same results.
+- **Large 3-D S_N and 2D/1D cores always get CMFD blocks** (`cmfd_coarsening="auto"`). Above 500,000 cells the rule gave
+  up, and ran the CMFD on every cell, just where its memory hurts. HP-MR with its pins, 2D/1D at refine 8 with 40 layers:
+  170 s and 25 GB instead of 336 s and 39 GB. The coarse solve stays on the host up to 10,000 blocks (5,000 before). Same fixed point.
+- **Axial diffusion in heat pipes is limited** in the pin-resolved 3-D HP-MR (2D/1D, diffusion, SP_N, SDP_N): 3 cm,
+  fitted to 3-D S_N, never below the D of the graphite around it, for the pipe's share of a cell's area
+  (`hpmr_axial_diffusion_limit(pipe=)`; `np.inf` for none). Without it the leakage grew with every refinement: 2D/1D
+  lost 1,657 pcm from refine 8 to 16, S_N 918, and now 2D/1D 1,001. **Results of these cores change**; S_N has no D.
 - **A streaming channel beside SPH-corrected cells** exchanges what the true flux sends, not flux / factor
   (`StreamingCavity.with_wall_factors`, set by `sph()`).
 - **S_N and 2D/1D on a CPU take much less memory, same answers:** (1) the DSA's 3-D diffusion solves use CG with a

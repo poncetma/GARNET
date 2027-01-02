@@ -201,6 +201,8 @@ def _topological_sweep_levels(dependency_sources, dependency_targets, active_cel
 #: (CUDA_ERROR_ILLEGAL_ADDRESS) beyond 2**31 elements -- 3.5 M SCB cells x
 #: 256 directions x 3 corners, e.g. Takeda at n = 10, dz = 0.25 cm.
 _REDUCE_LIMIT = 2**31 - 1
+#: Values per temporary array of the prism corner currents (five such arrays of doubles: 1.2 GB; 6 GB until 2027-01-02).
+CURRENT_VALUES = 3.0e7
 
 
 def _corner_sum(xp, psi, M, K, nc, out):
@@ -519,7 +521,8 @@ class TriSNTransportSolver:
                     cell per triangle: blocks cost it sweeps), with the
                     smallest b = 1, 2, 4, 8, 16 that leaves at most
                     :data:`garnet._coarse_cmfd.HOST_MAX_CELLS` coarse cells
-                    and at least 100 blocks per layer;
+                    and at least 100 blocks per layer, above 500,000 cells also
+                    fewer or more (:func:`garnet._coarse_cmfd.auto_block`);
                     :attr:`cmfd_steady_blocks` is the b in use. It keeps 1
                     for an adjoint, a periodic lattice, or when
                     ``cmfd_eigen``, ``cmfd_solver`` or ``cmfd_reuse`` asks for
@@ -4725,7 +4728,7 @@ class TriSNTransportSolver:
         A = d["ax_sign"].shape[1]
         Jh = xp.zeros((K, nco, 2))
         Ja = xp.zeros((K, nco, A))
-        chunk = max(1, int(1.5e8 // max(1, K * nco * 2)))
+        chunk = max(1, int(CURRENT_VALUES // max(1, K * nco * 2)))          # five arrays of this size
         for m0 in range(0, M, chunk):
             m1 = min(M, m0 + chunk)
             ps, pf, w = psi3[m0:m1], pflat[m0:m1], c["w"][m0:m1]

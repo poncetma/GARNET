@@ -162,6 +162,10 @@ def node_response(D, A, h, u, v):
     return C @ xp.linalg.solve(Am, B)
 
 
+#: Nodes whose responses are computed at once: the dense systems take about 3 kB per node (SP3), the result 0.5 kB.
+RESPONSE_NODES = 100_000
+
+
 class AxialNodalSolver:
     """NEM axial currents of independent columns, U-form closures.
 
@@ -281,7 +285,11 @@ class AxialNodalSolver:
         if absorption is not None:
             # the implicit leakage adds to Sigma_0: A += c^(1) absorption
             A = A + self._c1 * absorption[..., None, None]
-        R = node_response(self._D[g], A, self._widths_dev, self._u, self._v)
+        step = max(1, RESPONSE_NODES // nz)                  # columns at a time
+        R = xp.empty((self.ncol, nz, 3 * m + 3, 2 * m + 3))
+        for c0 in range(0, self.ncol, step):
+            part = slice(c0, c0 + step)
+            R[part] = node_response(self._D[g][part], A[part], self._widths_dev, self._u, self._v)
         iL = [2 * i for i in range(m)]
         iR = [2 * i + 1 for i in range(m)]
         RLL = R[..., iL, :][..., iL]
@@ -449,13 +457,19 @@ class AxialNodalSolver:
             tl_mom = self.transverse_moments(tl)
             if split and tl_shape == "quadratic":
                 tl_mom = (full_mom, lam)      # corrected per sweep (lagged moments)
-        factors = [self._group(g, absorption[g]) if absorption[g] is not None else None
-                   for g in range(self.G)]
+        # the responses of one group at a time, unless several sweeps use them again (until 2027-01-02 of all
+        # groups: a quarter of the memory of a 2D/1D solve)
+        sweeps, kept = max(1, int(sweeps)), {}
         J = xp.empty((self.G, self.ncol, self.nz + 1))
-        for _ in range(max(1, int(sweeps))):
+        for _ in range(sweeps):
             for g in range(self.G):
-                J[g] = self.solve_group(g, self._source(g, phi0, k, tl, tl_mom),
-                                        factors[g])
+                factors = kept.get(g)
+                if factors is None and absorption[g] is not None:
+                    factors = self._group(g, absorption[g])
+                    if sweeps > 1:
+                        kept[g] = factors
+                J[g] = self.solve_group(g, self._source(g, phi0, k, tl, tl_mom), factors)
+                factors = None                               # before the next group's are built
         self.last_currents = J
         return J
 

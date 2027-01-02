@@ -478,7 +478,8 @@ class TriSN2D1DSolver:
                       not coarsened; same fixed point. "auto": the smallest
                       b = 1, 2, 4, 8, 16 with at most
                       :data:`garnet._coarse_cmfd.HOST_MAX_CELLS` coarse cells
-                      and at least 100 blocks per layer; 1 with ``cmfd_eigen="power"`` or the lagged axial
+                      and at least 100 blocks per layer, above 500,000 cells also fewer
+                      or more (:func:`garnet._coarse_cmfd.auto_block`); 1 with ``cmfd_eigen="power"`` or the lagged axial
                       coupling. Until 2026-12-28 the default was 1.
                       With "auto" or 1, a solve that meets a negative flux
                       sum on a face (no drift: the step would be rejected on
